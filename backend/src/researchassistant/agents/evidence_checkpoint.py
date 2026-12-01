@@ -47,6 +47,7 @@ from researchassistant.contracts.models import (
 )
 from researchassistant.contracts.source_recovery import AssessedSourceFinding
 from researchassistant.evidence.evidence_core import validate_snapshot_integrity
+from researchassistant.evidence.report_identity import captured_body_key, same_captured_body
 from researchassistant.providers.llm import LLMProvider, LLMRequest, LLMStage
 from researchassistant.providers.pricing import ModelPriceCap
 from researchassistant.providers.run_scheduler import POLICY, RunScheduler
@@ -726,7 +727,7 @@ class EarlyAssessment:
                 if item.snapshot.snapshot_id == source.snapshot_id
             )
             validate_snapshot_integrity(snapshot)
-            if not snapshot.truncated:
+            if captured_body_key(snapshot) is not None:
                 key = f"{CHECKPOINT_KEY}/exact-body-mirror/{source_id}"
                 saved = read_checkpoint(self.path, self.run_id, key, V2ExactBodyMirrorPlan)
                 # Repeated readiness callbacks retain their first proven owner,
@@ -753,11 +754,8 @@ class EarlyAssessment:
                         if item.snapshot.snapshot_id == retained.snapshot_id
                     )
                     validate_snapshot_integrity(original)
-                    if (
-                        source.direction == retained.direction
-                        and not original.truncated
-                        and snapshot.snapshot_sha256 == original.snapshot_sha256
-                        and snapshot.normalized_text == original.normalized_text
+                    if source.direction == retained.direction and same_captured_body(
+                        original, snapshot
                     ):
                         mirror = V2ExactBodyMirror(
                             source_id=source_id,

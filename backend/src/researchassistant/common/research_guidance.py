@@ -13,6 +13,11 @@ EXCERPT_GUIDANCE = (
     "For comparative costs, prefer labeled maintenance-only figures over marketing "
     "claims and distinguish maintenance from installation and replacement. Preserve "
     "population, units, comparison labels, uncertainty and material qualifications."
+    " Prioritize the exact claimed outcome over related outcomes in the same document. "
+    "For playing-time claims, distinguish permitted availability, recommended capacity, "
+    "and actual completed use; replacement lifespan is a separate outcome. Preserve "
+    "that distinction without discarding an availability comparison merely because "
+    "it does not measure completed use."
 )
 
 ANALYST_GUIDANCE = (

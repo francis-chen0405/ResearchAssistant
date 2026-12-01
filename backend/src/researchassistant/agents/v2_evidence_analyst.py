@@ -330,7 +330,9 @@ def _analyze_source(
                 following_context=parse_extracted_quote_block(
                     candidate.extracted_quote_block
                 ).following_context,
-                source_excerpts=source_context_excerpts(source_input.snapshot.normalized_text),
+                source_excerpts=source_context_excerpts(
+                    source_input.snapshot.normalized_text, exact_claim=batch_input.exact_claim
+                ),
             ),
             targeted_gap_ids=tuple(
                 dict.fromkeys(

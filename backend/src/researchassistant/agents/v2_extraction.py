@@ -223,7 +223,7 @@ def _extract_source(
     validate_snapshot_integrity(snapshot)
     try:
         selectable_text, exposed_sentences = extraction_source_view(
-            snapshot.normalized_text, focus_passages
+            snapshot.normalized_text, focus_passages, exact_claim=exact_claim
         )
     except ValueError as exc:
         return V2ExtractionSourceResult(

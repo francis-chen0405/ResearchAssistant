@@ -36,7 +36,12 @@ Fresh ranked follow-ups distinguish discovery from attempted acquisition, so an
 earlier unscouted or uncaptured source can remain eligible. Comparative financial
 reports receive an explicit method cue without publisher or stance preferences.
 Exact-body skips have a separate reason and are not reported as budget failures.
-Bounded source views retain main-result and methodological-caveat excerpts; the
+Whitespace-equivalent captures of substantial dated reports can share an analysis
+even when both are truncated. Changed text remains separate; matching report covers
+and near-identical prose produce an unconfirmed overlap notice despite different
+discovery titles. Every capture and its own quotation provenance remain retained.
+Bounded source views prioritize the exact claimed outcome alongside main-result and
+methodological-caveat excerpts, within the existing byte and context bounds; the
 Analyst receives that exact untrusted context and preserves missing exposure-data
 limitations in injury comparisons. Bibliography-only and hypothesis-only findings
 cannot supply substantive evidence for an outcome claim. Relationship guidance

@@ -270,6 +270,7 @@ def build_v2_source_selection_input(
                 bounded_excerpt, _selected_sentences = extraction_source_view(
                     source.snapshot.normalized_text,
                     tuple(passage.text for passage in selected_passages),
+                    exact_claim=exact_claim,
                 )
             except ValueError:
                 # Keep a conservative reservation when a source cannot make a

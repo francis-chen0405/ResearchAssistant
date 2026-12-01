@@ -64,6 +64,7 @@ from researchassistant.contracts.models import (
     V2SourceSelectionQueueResult,
 )
 from researchassistant.evidence.evidence_core import validate_snapshot_integrity
+from researchassistant.evidence.report_identity import captured_body_key
 from researchassistant.providers.llm import LLMProvider, LLMStage
 from researchassistant.providers.run_scheduler import POLICY, RunScheduler
 from researchassistant.providers.v2_budget import (
@@ -114,7 +115,7 @@ def exact_body_mirror_policy(path: str, run_id: UUID, now: datetime) -> bool:
 
 
 class V2ExactBodyMirror(StrictModel):
-    """An unmodified source location whose complete captured body is already queued."""
+    """An unmodified source location whose proven equivalent capture is already queued."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -149,7 +150,7 @@ def _exact_body_mirror_plan(
     assessed_source_ids: frozenset[UUID] = frozenset(),
 ) -> V2ExactBodyMirrorPlan:
     candidates = {item.source_id: item for item in queue_result.input.survivors}
-    seen: dict[tuple[object, str], UUID] = {}
+    seen: dict[tuple[object, tuple[str, str]], UUID] = {}
     mirrors: list[V2ExactBodyMirror] = []
     identities = []
     # Existing assessed ownership wins over later ranking. Historical assessed
@@ -173,16 +174,16 @@ def _exact_body_mirror_plan(
                 snapshot.truncated,
             )
         )
-        if not enabled or snapshot.truncated:
+        if not enabled:
             continue
-        key = (candidate.direction, snapshot.snapshot_sha256)
+        body_key = captured_body_key(snapshot)
+        if body_key is None:
+            continue
+        key = (candidate.direction, body_key)
         retained = seen.get(key)
         if retained is None:
             seen[key] = source_id
-        elif (
-            source_id not in assessed_source_ids
-            and snapshots[retained].normalized_text == snapshot.normalized_text
-        ):
+        elif source_id not in assessed_source_ids:
             mirrors.append(
                 V2ExactBodyMirror(
                     source_id=source_id,

@@ -331,6 +331,21 @@ explicitly identifies the same registered trial, cohort, or dataset as an input.
 Other overlaps remain unresolved. Historical prompt bytes, policy identities and
 the exact resume gate retain their existing behavior.
 
+Fresh analysis also skips whitespace-equivalent captured bodies in the same search
+direction. Incomplete captures require at least 1,000 captured words and the same
+substantial dated first-page cover and explicit revision labels. Common navigation
+alone is insufficient. Preserve symbols, numeric notation and changed text exactly;
+near-identical reports with extra text receive only an unconfirmed display notice.
+No quotation, Ledger statement or source family is reassigned to another snapshot.
+Already assessed ownership wins, and mirror decisions retain checkpointed replay.
+
+Extraction and Analyst context use deterministic claim-focused sentence windows
+alongside existing result, caveat and Probe cues, within the existing 8,000-byte
+extraction and six-excerpt context bounds. Sentence IDs and quotation offsets stay
+bound to the immutable full snapshot. The guidance distinguishes permitted playing
+time, recommended capacity and completed use from replacement lifespan. This adds
+no model calls and does not establish the truth of a finding or guarantee its selection.
+
 
 ## Mild pending-source scheduling preference
 

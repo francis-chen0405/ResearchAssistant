@@ -124,6 +124,7 @@ runtime validation.
 ## Find tests for an owner
 
 For early evidence feedback and source recovery, start with `test_source_loss_recovery.py`,
+`test_exact_body_mirrors.py`, `test_report_extraction_review.py`,
 `test_ranked_acquisition_integration.py`, `test_v2_deep_analysis_concurrency.py`, and
 `test_source_leads.py`. The provider-native prompt projection and completion allowance are
 covered alongside exact snapshot offsets, budget exhaustion, prior-source metadata isolation,

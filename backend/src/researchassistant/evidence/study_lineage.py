@@ -18,6 +18,7 @@ from pydantic import ConfigDict, Field, model_validator
 from researchassistant.contracts.model_contracts import NonEmptyStr, StrictModel
 from researchassistant.contracts.models import SourceSnapshot, V2SourceSelectionCandidate
 from researchassistant.evidence.evidence_core import validate_snapshot_integrity
+from researchassistant.evidence.report_identity import matching_report_covers, report_cover_key
 
 
 class StudyLineageNotice(StrictModel):
@@ -152,6 +153,7 @@ def build_study_lineage_notices(
         )
     if snapshots:
         signatures = {}
+        report_covers = {}
         for candidate in candidates:
             snapshot = snapshots.get(candidate.source_id)
             if snapshot is None:
@@ -160,10 +162,39 @@ def build_study_lineage_notices(
             if snapshot.source_url != candidate.source_url:
                 continue
             signatures[candidate.source_id] = _reported_sample_signature(snapshot.normalized_text)
+            report_covers[candidate.source_id] = report_cover_key(snapshot.normalized_text)
         for index, first in enumerate(candidates):
             for second in candidates[index + 1 :]:
                 source_ids = (first.source_id, second.source_id)
                 if any(set(source_ids) <= set(notice.source_ids) for notice in notices):
+                    continue
+                first_snapshot = snapshots.get(first.source_id)
+                second_snapshot = snapshots.get(second.source_id)
+                identifiers = {_normalized_doi(item.doi) for item in (first, second)} - {None}
+                if len(identifiers) > 1:
+                    continue
+                if (
+                    report_covers.get(first.source_id) is not None
+                    and report_covers.get(first.source_id) == report_covers.get(second.source_id)
+                    and first_snapshot is not None
+                    and second_snapshot is not None
+                    and first_snapshot.source_url == first.source_url
+                    and second_snapshot.source_url == second.source_url
+                    and matching_report_covers(first_snapshot, second_snapshot)
+                ):
+                    notices.append(
+                        StudyLineageNotice(
+                            source_ids=source_ids,
+                            basis="matching_title",
+                            explanation=(
+                                "These captures have matching dated report covers and "
+                                "near-identical text despite different discovery titles. "
+                                "They may be copies of one report. Extra or changed text "
+                                "remains separately assessed; the links do not establish "
+                                "independent replication."
+                            ),
+                        )
+                    )
                     continue
                 a = signatures.get(first.source_id)
                 b = signatures.get(second.source_id)
