@@ -54,6 +54,17 @@ def stage_python_source() -> Path:
             "README.md",
         )
     )
+    # Fail before staging if required retrieval assets are absent or corrupt.
+    from researchassistant.common.retrieval import offline_smoke
+
+    offline_smoke()
+    paths.extend(
+        path
+        for path in (source / "researchassistant/resources/retrieval").glob("*")
+        if path.is_file()
+        and path.name
+        in {"model_quantized.onnx", "tokenizer.json", "manifest.json", "reference.json", "NOTICE"}
+    )
     destination = DESKTOP / "build/source-data/backend"
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="python-source-", dir=destination.parent) as temporary:
@@ -122,6 +133,8 @@ def stage_acquisition(source: Path) -> None:
 
 
 def main() -> None:
+    # Validate retrieval assets before fetching or building other resources.
+    source_data = stage_python_source()
     RESOURCES.mkdir(parents=True, exist_ok=True)
     if "--backend-only" not in sys.argv:
         node = stage_node()
@@ -172,13 +185,44 @@ def main() -> None:
         "providers",
         "--collect-submodules",
         "frontend",
+        # The PyInstaller onnxruntime hook collects provider libraries. Avoid
+        # collecting its training, quantization and transformer tooling.
+        "--hidden-import",
+        "onnxruntime",
+        "--hidden-import",
+        "tokenizers",
+        "--collect-all",
+        "pdfplumber",
+        "--collect-all",
+        "pdfminer",
+        "--collect-all",
+        "pypdfium2",
+        "--collect-all",
+        "pypdfium2_raw",
+        # pdfplumber references pandas for type checking only. Pulling it in
+        # from a developer environment also bundles the optional Arrow stack.
+        "--exclude-module",
+        "pandas",
         "--exclude-module",
         "streamlit",
         "--exclude-module",
         "pytest",
     ]
+    # Include distribution metadata and bundled license notices in the frozen app.
+    for distribution in (
+        "onnxruntime",
+        "tokenizers",
+        "pdfplumber",
+        "pdfminer.six",
+        "pypdfium2",
+        "Pillow",
+        "cryptography",
+        "cffi",
+        "pycparser",
+        "charset-normalizer",
+    ):
+        command.extend(["--copy-metadata", distribution])
     # Source data retains the current backend ownership paths for frozen identity.
-    source_data = stage_python_source()
     source = source_data / "src"
     for name in ("cli.py", "models.py", "store.py"):
         command.extend(["--add-data", f"{source / name}{os.pathsep}backend/src"])
@@ -218,6 +262,7 @@ def main() -> None:
     environment["PATH"] = ""
     with tempfile.TemporaryDirectory(prefix="frozen-tls-check-") as temporary:
         run([str(executable), "--check-tls-runtime"], cwd=Path(temporary), env=environment)
+        run([str(executable), "--check-retrieval-runtime"], cwd=Path(temporary), env=environment)
     replace_tree(
         DESKTOP / "build/python/researchassistant-backend",
         RESOURCES / "backend",

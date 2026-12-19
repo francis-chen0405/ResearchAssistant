@@ -21,6 +21,19 @@ from researchassistant.evidence.evidence_core import validate_snapshot_integrity
 from researchassistant.evidence.report_identity import matching_report_covers, report_cover_key
 
 
+class LineageInput(StrictModel):
+    """The same read-only identity hints are usable beyond the V2 round ceiling."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    source_id: UUID
+    source_url: str
+    title: str | None = None
+    doi: str | None = None
+
+
+LineageSource = V2SourceSelectionCandidate | LineageInput
+
+
 class StudyLineageNotice(StrictModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -38,19 +51,19 @@ class StudyLineageNotice(StrictModel):
 
 
 def build_study_lineage_notices(
-    candidates: tuple[V2SourceSelectionCandidate, ...],
+    candidates: tuple[LineageSource, ...],
     *,
     snapshots: Mapping[UUID, SourceSnapshot] | None = None,
 ) -> tuple[StudyLineageNotice, ...]:
     """Disclose shared identifiers or possible mirrors without rewriting evidence."""
     if len({item.source_id for item in candidates}) != len(candidates):
         raise ValueError("study lineage requires unique source IDs")
-    doi_groups: dict[str, list[V2SourceSelectionCandidate]] = defaultdict(list)
-    title_groups: dict[str, list[V2SourceSelectionCandidate]] = defaultdict(list)
-    mirror_groups: dict[tuple[str, str], list[V2SourceSelectionCandidate]] = defaultdict(list)
-    archive_groups: dict[
-        str, list[tuple[V2SourceSelectionCandidate, str | None, Literal["osf", "repec"]]]
-    ] = defaultdict(list)
+    doi_groups: dict[str, list[LineageSource]] = defaultdict(list)
+    title_groups: dict[str, list[LineageSource]] = defaultdict(list)
+    mirror_groups: dict[tuple[str, str], list[LineageSource]] = defaultdict(list)
+    archive_groups: dict[str, list[tuple[LineageSource, str | None, Literal["osf", "repec"]]]] = (
+        defaultdict(list)
+    )
     for candidate in candidates:
         doi = _normalized_doi(candidate.doi)
         if doi:
@@ -298,7 +311,7 @@ def _normalized_study_title(value: str | None) -> str | None:
 
 
 def _dated_slug_and_title(
-    candidate: V2SourceSelectionCandidate,
+    candidate: LineageSource,
 ) -> tuple[str, str] | None:
     title = _normalized_study_title(candidate.title)
     if title is None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from decimal import Decimal, InvalidOperation
+from enum import StrEnum
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal
@@ -20,6 +21,8 @@ from researchassistant.providers.model_choices import (
     CONFIGURABLE_PROFILE_ID,
     DEFAULT_STAGE_MODELS,
     StageModelSelections,
+    V3SavedStageModels,
+    V3StageModelSelections,
 )
 from researchassistant.providers.model_profiles import ProfileId
 
@@ -125,23 +128,119 @@ def update_preferences(
     lock = FileLock(path.with_suffix(".lock"))
     if not lock.acquire(blocking=True):
         raise RuntimeError("Preferences are busy in another process")
-    temporary: Path | None = None
     try:
         previous = read_preferences(path)
         result = Preferences(
             interface=interface if interface is not None else previous.interface,
             provider_settings={**previous.provider_settings, **(provider_settings or {})},
         )
+        _write_preferences(path, result)
+        return result
+    finally:
+        lock.release()
+
+
+def _write_preferences(path: Path, preferences: Preferences | V3Preferences) -> None:
+    temporary: Path | None = None
+    try:
         with NamedTemporaryFile(
             mode="w", encoding="utf-8", dir=path.parent, delete=False
         ) as output:
             temporary = Path(output.name)
-            output.write(result.model_dump_json(indent=2))
+            output.write(preferences.model_dump_json(indent=2))
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, path)
-        return result
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+class CitationProvider(StrEnum):
+    CROSSREF = "crossref"
+    OPENALEX = "openalex"
+    SEMANTIC_SCHOLAR = "semantic_scholar"
+    OPENCITATIONS = "opencitations"
+    PUBMED_PMC = "pubmed_pmc"
+
+
+class V3InterfaceSettings(InterfaceSettings):
+    modelProfile: Literal["configurable-2026-09"] = CONFIGURABLE_PROFILE_ID
+    stageModels: V3SavedStageModels = Field(default_factory=V3SavedStageModels)
+    settingsVersion: Literal["research-settings-1"] = "research-settings-1"
+    semanticRetrieval: StrictBool = True
+    citationProviders: tuple[CitationProvider, ...] = ()
+    revision: int = Field(default=0, ge=0, strict=True)
+
+    @field_validator("citationProviders")
+    @classmethod
+    def unique_citation_providers(
+        cls, value: tuple[CitationProvider, ...]
+    ) -> tuple[CitationProvider, ...]:
+        if len(value) != len(set(value)):
+            raise ValueError("Citation providers must be unique")
+        return value
+
+    def require_complete_save(self) -> None:
+        if self.model_fields_set != set(type(self).model_fields) or (
+            self.stageModels.model_fields_set != set(type(self.stageModels).model_fields)
+        ):
+            raise ValueError("Save a complete, current set of preferences.")
+
+    def active_citation_providers(self) -> tuple[CitationProvider, ...]:
+        """Keep saved opt-ins while the overarching expansion switch is off."""
+        return self.citationProviders if self.seedExpansionEnabled else ()
+
+
+class V3Preferences(StrictModel):
+    version: Literal[1] = 1
+    interface: V3InterfaceSettings = Field(default_factory=V3InterfaceSettings)
+    provider_settings: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("provider_settings")
+    @classmethod
+    def allow_only_settings(cls, value: dict[str, str]) -> dict[str, str]:
+        return Preferences.allow_only_settings(value)
+
+
+class V3PreferenceConflict(ValueError):
+    """Another save changed preferences since this version was read."""
+
+
+def read_v3_preferences(path: Path) -> V3Preferences:
+    """Read V3 or decode older preferences without rewriting the file."""
+    if not path.exists():
+        return V3Preferences()
+    payload: object = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(payload, dict) and isinstance(payload.get("interface"), dict):
+        interface = payload["interface"]
+        if (
+            "settingsVersion" not in interface
+            and interface.get("modelProfile") == "standard-2026-09"
+        ):
+            interface["modelProfile"] = CONFIGURABLE_PROFILE_ID
+    result = V3Preferences.model_validate(payload)
+    if "settingsVersion" in result.interface.model_fields_set:
+        result.interface.require_complete_save()
+    return result
+
+
+def update_v3_preferences(*, path: Path, interface: V3InterfaceSettings) -> V3Preferences:
+    """Compare and replace under the same process lock used by V2 settings."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = FileLock(path.with_suffix(".lock"))
+    if not lock.acquire(blocking=True):
+        raise RuntimeError("Preferences are busy in another process")
+    try:
+        previous = read_v3_preferences(path)
+        if interface.revision != previous.interface.revision:
+            raise V3PreferenceConflict("Preferences changed; reload before saving")
+        V3StageModelSelections.model_validate(interface.stageModels.model_dump(mode="json"))
+        result = V3Preferences(
+            interface=interface.model_copy(update={"revision": interface.revision + 1}),
+            provider_settings=previous.provider_settings,
+        )
+        _write_preferences(path, result)
+        return result
+    finally:
         lock.release()

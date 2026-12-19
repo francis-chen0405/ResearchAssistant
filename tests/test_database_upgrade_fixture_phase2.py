@@ -85,6 +85,8 @@ def _downgrade_generated_database(path: Path, version: int) -> None:
 
     with sqlite3.connect(path) as connection:
         connection.row_factory = sqlite3.Row
+        if version < 19:
+            upgrade_smoke._remove_schema19_objects(connection)
         if version < 18:
             _restore_round_three_constraint(connection)
         if version < 16:
@@ -113,8 +115,8 @@ def _schema_state(path: Path) -> tuple[list[tuple[int, str]], set[str], set[str]
     return migrations, columns, triggers
 
 
-@pytest.mark.parametrize("version", [14, 15, 16])
-def test_generated_schema_14_and_16_convert_to_schema13_without_losing_prior_data(
+@pytest.mark.parametrize("version", [14, 15, 16, 17, 18, 19])
+def test_generated_schemas_convert_to_schema13_without_losing_prior_data(
     tmp_path: Path,
     version: int,
 ) -> None:
@@ -156,6 +158,20 @@ def test_generated_schema_14_and_16_convert_to_schema13_without_losing_prior_dat
         assert connection.execute("SELECT run_id FROM runs").fetchone() == (str(_RUN_ID),)
 
 
+def test_populated_v3_refuses_conversion_without_mutation(tmp_path: Path) -> None:
+    database = tmp_path / "v3-populated.sqlite3"
+    _generated_database(database)
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "INSERT INTO v3_runs VALUES (?, ?, ?, ?)",
+            (str(_RUN_ID), "{}", "0" * 64, _NOW.isoformat()),
+        )
+    before = database.read_bytes()
+    with pytest.raises(ValueError, match="Cannot discard populated V3 records"):
+        upgrade_smoke._prepare_schema13_fixture(database)
+    assert database.read_bytes() == before
+
+
 @pytest.mark.parametrize(
     "column,value",
     [
@@ -191,7 +207,7 @@ def test_unknown_or_incomplete_schema_refuses_conversion_without_mutation(tmp_pa
     _generated_database(database)
     with sqlite3.connect(database) as connection:
         connection.execute(
-            "INSERT INTO schema_migrations VALUES (19, 'unknown', '2026-10-04T00:00:00Z')"
+            "INSERT INTO schema_migrations VALUES (20, 'unknown', '2026-10-04T00:00:00Z')"
         )
         connection.commit()
     before = _schema_state(database)

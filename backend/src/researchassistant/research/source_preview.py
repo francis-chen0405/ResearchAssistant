@@ -21,6 +21,7 @@ from researchassistant.contracts.discovery_v2 import (
     discovery_id,
 )
 from researchassistant.contracts.model_contracts import SourceSnapshot
+from researchassistant.contracts.v3_capture import CAPTURE_VERSION, MappedSnapshot
 
 MAX_SPANS = 5
 MAX_SPAN_CHARS = 1200
@@ -184,10 +185,15 @@ def build_claim_preview(
     except ValidationError as exc:
         raise ValueError("preview request identity/ownership validation failed") from exc
     try:
-        snapshot = SourceSnapshot.model_validate(snapshot.model_dump(mode="python"))
+        snapshot = _checked_snapshot(snapshot)
     except ValidationError as exc:
         raise ValueError("preview snapshot validation failed") from exc
     _verify_request_snapshot(request, snapshot)
+    if (
+        isinstance(snapshot, MappedSnapshot)
+        and sha256(request.exact_claim.encode()).hexdigest() != snapshot.mapping.policy.claim_sha256
+    ):
+        raise ValueError("preview claim differs from capture")
     text = snapshot.normalized_text
     segments, observed = _segments(text, require_body=require_body)
     substantive_capture = any(
@@ -197,9 +203,9 @@ def build_claim_preview(
     content_classification = _classify_capture(segments, require_body=require_body)
     query_terms, phrases = _query_terms(request)
     candidates = _rank_candidates(segments, text, query_terms, phrases)
-    selected = _select_non_overlapping(candidates)
+    selected = _select_non_overlapping(_continuous(snapshot, candidates))
     relevance_score = _relevance_score(candidates)
-    spans = tuple(_to_span(text, item) for item in selected)
+    spans = tuple(_to_span(text, item, snapshot) for item in selected)
     missing = tuple(
         section
         for section in ("abstract", "methods", "results", "discussion", "conclusion")
@@ -274,7 +280,7 @@ def build_capture_windows(
 ) -> tuple[V2PreviewSpan, ...]:
     """Return bounded substantive passages for Probe without claim ranking."""
     try:
-        snapshot = SourceSnapshot.model_validate(snapshot.model_dump(mode="python"))
+        snapshot = _checked_snapshot(snapshot)
     except ValidationError as exc:
         raise ValueError("preview snapshot validation failed") from exc
     text = snapshot.normalized_text
@@ -284,7 +290,10 @@ def build_capture_windows(
     if not allow_abstract_only:
         segments = [segment for segment in segments if segment.section != "abstract"]
     candidates = _rank_candidates(segments, text, set(), (), allow_structural=True)
-    spans = tuple(_to_span(text, item) for item in _select_non_overlapping(candidates))
+    spans = tuple(
+        _to_span(text, item, snapshot)
+        for item in _select_non_overlapping(_continuous(snapshot, candidates))
+    )
     for span in spans:
         if (
             text[span.start : span.end] != span.text
@@ -903,7 +912,21 @@ def _select_non_overlapping(candidates: list[_Candidate]) -> list[_Candidate]:
     return sorted(selected, key=lambda item: item.start)
 
 
-def _to_span(text: str, candidate: _Candidate) -> V2PreviewSpan:
+def _checked_snapshot(snapshot: SourceSnapshot) -> SourceSnapshot:
+    if isinstance(snapshot, MappedSnapshot):
+        return MappedSnapshot.model_validate(snapshot)
+    if snapshot.normalization_version == CAPTURE_VERSION:
+        raise ValueError("missing capture map")
+    return SourceSnapshot.model_validate(snapshot.model_dump(mode="python"))
+
+
+def _continuous(snapshot: SourceSnapshot, candidates: list[_Candidate]) -> list[_Candidate]:
+    if not isinstance(snapshot, MappedSnapshot):
+        return candidates
+    return [c for c in candidates if snapshot.mapping.region(c.start, c.start + 1).end >= c.end]
+
+
+def _to_span(text: str, candidate: _Candidate, snapshot: SourceSnapshot) -> V2PreviewSpan:
     values: dict[str, object] = {
         "start": candidate.start,
         "end": candidate.end,
@@ -913,6 +936,14 @@ def _to_span(text: str, candidate: _Candidate) -> V2PreviewSpan:
         "context_after": _context_after(text, candidate.end),
         "relevance_signals": candidate.signals,
     }
+    if isinstance(snapshot, MappedSnapshot):
+        b = snapshot.mapping.region(candidate.start, candidate.end)
+        values["context_before"] = text[
+            max(b.start, candidate.start - len(values["context_before"])) : candidate.start
+        ]
+        values["context_after"] = text[
+            candidate.end : min(b.end, candidate.end + len(values["context_after"]))
+        ]
     values["omitted_before"] = candidate.start > 0
     values["omitted_after"] = candidate.end < len(text)
     return V2PreviewSpan.model_validate(values)

@@ -6,6 +6,7 @@ import { researchApi, type RunSnapshot, type V2EvidenceDisplay, type V2FinalRese
 import { briefWithReadingAid } from "./reading-aid";
 import { formatCost, formatShortDate, understandableAttemptMessage, understandableRunMessage } from "../shared/presentation";
 import { ResearchTrailDrawer } from "./trail";
+import { RankedSources, ResearchCounts } from "../research/ranked-sources";
 import { AllLiveSources } from "../research/live-sources";
 import { useResult } from "./use-result";
 import { findingsByRelationship, relationshipOrder, scopeLabel, type Relationship } from "./model";
@@ -140,7 +141,7 @@ export function ResultView({
   const tabs = [
     { id: "summary" as const, label: "Summary" },
     ...(hasV2 ? [{ id: "evidence" as const, label: "Evidence", count: relationshipOrder.reduce((sum, key) => sum + findings[key].length, 0) }] : []),
-    ...(hasV2 ? [{ id: "sources" as const, label: "Sources", count: v2Result?.all_surviving_sources.length }] : []),
+    ...(hasV2 || snapshot.v3_metrics ? [{ id: "sources" as const, label: "Sources", count: snapshot.v3_metrics?.analyzed_sources ?? v2Result?.all_surviving_sources.length }] : []),
     { id: "method" as const, label: "Method" },
   ];
 
@@ -184,6 +185,7 @@ export function ResultView({
             <Tabs tabs={tabs} value={tab} onChange={setTab} label="Result sections" idPrefix="result" />
           </div>
           <TabPanel idPrefix="result" id="summary" active={tab === "summary"}>
+            {snapshot.v3_metrics && <ResearchCounts snapshot={snapshot} />}
             {v2Result ? (
               <ResultSummary result={v2Result} evidence={v2Evidence} findings={findings} onOpenEvidence={openEvidence} />
             ) : snapshot.final_brief ? (
@@ -200,14 +202,19 @@ export function ResultView({
               />
             </TabPanel>
           )}
+          {snapshot.v3_metrics && (
+            <TabPanel idPrefix="result" id="sources" active={tab === "sources"}>
+              <RankedSources final releaseHash={snapshot.rendered_brief_hash} runId={snapshot.run_id} database={snapshot.db_path} watching={false} />
+            </TabPanel>
+          )}
           {hasV2 && v2Result && (
             <TabPanel idPrefix="result" id="sources" active={tab === "sources"}>
               <SourcesTab result={v2Result} evidence={v2Evidence} run={snapshot} />
             </TabPanel>
           )}
           <TabPanel idPrefix="result" id="method" active={tab === "method"}>
-            <MethodTab snapshot={snapshot} result={v2Result} evidence={v2Evidence} onOpenTrail={() => void openTrail()} />
-            {!hasV2 && (
+            {snapshot.v3_metrics ? <ResearchCounts snapshot={snapshot} /> : <MethodTab snapshot={snapshot} result={v2Result} evidence={v2Evidence} onOpenTrail={() => void openTrail()} />}
+            {!snapshot.v3_metrics && !hasV2 && (
               <section className="method-sources">
                 <h3>All sources found</h3>
                 <AllLiveSources runId={snapshot.run_id} database={snapshot.db_path} />
@@ -272,11 +279,11 @@ function IncompleteRun({
         </div>
         <div>
           <h3>What was saved</h3>
-          <p>
+          {snapshot.v3_metrics ? <ResearchCounts snapshot={snapshot} /> : <p>
             {found} source{found === 1 ? "" : "s"} found, {read} page{read === 1 ? "" : "s"} read,{" "}
             {snapshot.model_calls_used} model call{snapshot.model_calls_used === 1 ? "" : "s"} ({formatCost(snapshot.known_cost_subtotal_usd)}).
             Saved progress stays in History.
-          </p>
+          </p>}
         </div>
         <div>
           <h3>What to do next</h3>
@@ -288,11 +295,13 @@ function IncompleteRun({
       </div>
       <div className="row">
         {resumeFirst ? [resume, retry] : [retry, resume]}
-        <Button variant="ghost" icon="history" onClick={onOpenTrail}>Research trail</Button>
+        {!snapshot.v3_metrics && <Button variant="ghost" icon="history" onClick={onOpenTrail}>Research trail</Button>}
       </div>
       <div className="incomplete-sources">
-        <h3>Sources saved so far</h3>
-        <AllLiveSources runId={snapshot.run_id} database={snapshot.db_path} />
+        {snapshot.v3_metrics ? <RankedSources runId={snapshot.run_id} database={snapshot.db_path} watching={false} /> : <>
+          <h3>Sources saved so far</h3>
+          <AllLiveSources runId={snapshot.run_id} database={snapshot.db_path} />
+        </>}
       </div>
     </section>
   );
@@ -314,11 +323,11 @@ function ExportMenu({ snapshot, brief, notify }: { snapshot: RunSnapshot; brief:
       document.removeEventListener("keydown", close);
     };
   }, [open]);
-  const exportFile = async (format: "pdf" | "docx") => {
+  const exportFile = async (format: "pdf" | "docx" | "markdown") => {
     setBusy(format);
     try {
-      const blob = await researchApi.exportBrief(snapshot.run_id, snapshot.db_path, format);
-      saveFile(blob, `research-brief-${snapshot.run_id}.${format}`);
+      const blob = await researchApi.exportBrief(snapshot.run_id, snapshot.db_path, format, snapshot.v3_metrics ? snapshot.rendered_brief_hash : null);
+      saveFile(blob, `research-brief-${snapshot.run_id}.${format === "markdown" ? "md" : format}`);
       setOpen(false);
     } catch (error) {
       notify(error instanceof Error ? error.message : "The export could not be created.", "error");
@@ -337,6 +346,7 @@ function ExportMenu({ snapshot, brief, notify }: { snapshot: RunSnapshot; brief:
             type="button"
             className="menu-item"
             onClick={() => {
+              if (snapshot.v3_metrics) return void exportFile("markdown");
               saveFile(new Blob([brief], { type: "text/markdown;charset=utf-8" }), `research-brief-${snapshot.run_id}.md`);
               setOpen(false);
             }}

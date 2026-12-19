@@ -10,6 +10,7 @@ import re
 import sqlite3
 from collections.abc import Callable
 from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
@@ -20,7 +21,9 @@ from researchassistant.storage.sqlite_policy import connect_database, is_busy_er
 if TYPE_CHECKING:
     from researchassistant.storage.database_recovery import BackupPolicy
 
-CURRENT_SCHEMA_VERSION = 18
+CURRENT_SCHEMA_VERSION = 19
+
+V3_FINDINGS_SCHEMA_VERSION = 19
 
 ROUND_FOUR_ADMISSIONS_SCHEMA_VERSION = 18
 
@@ -88,6 +91,7 @@ MIGRATION_DESCRIPTIONS = {
     16: "protect same-run provenance ownership and keys on update",
     17: "index history ordering and native evidence trail lookups",
     18: "allow round-four v2 Ledger admissions without changing historical rows",
+    19: "immutable V3 run, finding and restart journals",
 }
 
 # Every relationship protected by a migration-4 insert guard. Ownership and
@@ -223,6 +227,17 @@ _REQUIRED_INDEXES = {
 }
 
 
+def _validate_upgrade_hashes(conn: sqlite3.Connection, versions: set[int]) -> None:
+    """Check recorded immutable bytes before accepting them as a recovery baseline."""
+    queries = ["SELECT normalized_text, snapshot_sha256 FROM snapshots"]
+    if V2_PHASE1_SCHEMA_VERSION in versions:
+        queries.append("SELECT payload_json, payload_sha256 FROM v2_artifacts")
+    for query in queries:
+        for payload, expected in conn.execute(query):
+            if not isinstance(payload, str) or sha256(payload.encode()).hexdigest() != expected:
+                raise sqlite3.DatabaseError("immutable payload SHA-256 mismatch before upgrade")
+
+
 def initialize_database(
     db_path: str,
     *,
@@ -253,6 +268,7 @@ def initialize_database(
                 if versions == set(MIGRATION_DESCRIPTIONS):
                     return  # No DDL, ledger update, backup, or write-capable open.
                 if version:
+                    _validate_upgrade_hashes(source, versions)
                     recovery_path = database_recovery.create_upgrade_backup(
                         path, source, version, policy=backup_policy
                     ).path
@@ -782,7 +798,83 @@ def _migration_steps() -> tuple[tuple[int, Callable[[sqlite3.Connection], None]]
         (16, _apply_update_provenance_migration),
         (17, _apply_query_indexes_migration),
         (18, _apply_round_four_admissions_migration),
+        (19, _apply_v3_findings_migration),
     )
+
+
+# Append-only projections of the typed journal. Rebuild and compare them on replay.
+_V3_TABLES = {
+    "v3_runs": """
+        run_id TEXT PRIMARY KEY NOT NULL REFERENCES runs(run_id),
+        payload_json TEXT NOT NULL, payload_sha256 TEXT NOT NULL, created_at TEXT NOT NULL""",
+    "v3_journal": """
+        run_id TEXT NOT NULL REFERENCES v3_runs(run_id),
+        revision INTEGER NOT NULL CHECK(revision>0),
+        artifact_key TEXT NOT NULL, artifact_type TEXT NOT NULL, payload_json TEXT NOT NULL,
+        payload_sha256 TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY(run_id, revision), UNIQUE(run_id, artifact_key)""",
+    "v3_assignments": """
+        run_id TEXT NOT NULL, source_id TEXT NOT NULL, snapshot_id TEXT NOT NULL UNIQUE,
+        work_id TEXT NOT NULL, snapshot_sha256 TEXT NOT NULL, assignment_sha256 TEXT NOT NULL,
+        discovery_round INTEGER NOT NULL CHECK(discovery_round BETWEEN 1 AND 6),
+        revision INTEGER NOT NULL, PRIMARY KEY(run_id, source_id),
+        UNIQUE(run_id, source_id, snapshot_id),
+        FOREIGN KEY(run_id, revision) REFERENCES v3_journal(run_id, revision)""",
+    "v3_findings": """
+        run_id TEXT NOT NULL, source_id TEXT NOT NULL, snapshot_id TEXT NOT NULL,
+        group_id TEXT NOT NULL, finding_id TEXT NOT NULL, state TEXT NOT NULL,
+        ledger_id TEXT UNIQUE, item_sha256 TEXT NOT NULL, revision INTEGER NOT NULL,
+        CHECK((state='admitted') = (ledger_id IS NOT NULL)),
+        PRIMARY KEY(run_id, finding_id),
+        FOREIGN KEY(run_id, source_id, snapshot_id)
+            REFERENCES v3_assignments(run_id, source_id, snapshot_id),
+        FOREIGN KEY(run_id, revision) REFERENCES v3_journal(run_id, revision)""",
+    "v3_quotes": """
+        run_id TEXT NOT NULL, finding_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK(role IN ('primary','supporting','contextual')),
+        sentence_id INTEGER NOT NULL, start_char INTEGER NOT NULL, end_char INTEGER NOT NULL,
+        text_sha256 TEXT NOT NULL, PRIMARY KEY(run_id, finding_id, role),
+        FOREIGN KEY(run_id, finding_id) REFERENCES v3_findings(run_id, finding_id)""",
+    "v3_completions": """
+        run_id TEXT NOT NULL, source_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        PRIMARY KEY(run_id,source_id),
+        FOREIGN KEY(run_id,source_id) REFERENCES v3_assignments(run_id,source_id),
+        FOREIGN KEY(run_id,revision) REFERENCES v3_journal(run_id,revision)""",
+    "v3_releases": """
+        run_id TEXT PRIMARY KEY NOT NULL, revision INTEGER NOT NULL,
+        order_sha256 TEXT NOT NULL, release_sha256 TEXT NOT NULL,
+        FOREIGN KEY(run_id,revision) REFERENCES v3_journal(run_id,revision)""",
+}
+
+
+def _apply_v3_findings_migration(conn: sqlite3.Connection) -> None:
+    if conn.execute("SELECT 1 FROM schema_migrations WHERE version=19").fetchone():
+        return
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for table, columns in _V3_TABLES.items():
+            conn.execute(f"CREATE TABLE IF NOT EXISTS {table} ({columns})")
+            for operation in ("UPDATE", "DELETE"):
+                trigger = f"{table}_immutable_{operation.lower()}"
+                sql = _immutable_trigger_sql(trigger, table, operation, f"{table} is immutable")
+                conn.execute(sql.replace("CREATE TRIGGER ", "CREATE TRIGGER IF NOT EXISTS "))
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS v3_exclude_v2
+            BEFORE INSERT ON v2_run_identities
+            WHEN EXISTS(SELECT 1 FROM v3_runs WHERE run_id=NEW.run_id)
+            BEGIN SELECT RAISE(ABORT, 'incompatible V3 run identity'); END""")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS v3_exclude_history
+            BEFORE INSERT ON v3_runs
+            WHEN EXISTS(SELECT 1 FROM v2_run_identities WHERE run_id=NEW.run_id)
+              OR EXISTS(SELECT 1 FROM provider_run_contracts WHERE run_id=NEW.run_id)
+            BEGIN SELECT RAISE(ABORT, 'incompatible historical run identity'); END""")
+        conn.execute(
+            "INSERT INTO schema_migrations VALUES (?, ?, ?)",
+            (19, MIGRATION_DESCRIPTIONS[19], "2026-12-13T00:00:00+00:00"),
+        )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 def _apply_round_four_admissions_migration(conn: sqlite3.Connection) -> None:
@@ -1957,6 +2049,16 @@ def validate_recorded_database(conn: sqlite3.Connection, *, allow_pending: bool 
             conn, latest, pending_migrations=frozenset(set(MIGRATION_DESCRIPTIONS) - versions)
         )
         validate_same_run_provenance(conn, versions)
+        if latest < V3_FINDINGS_SCHEMA_VERSION:
+            for table in _V3_TABLES:
+                if ("table", table) in objects and (
+                    latest == 18 or conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+                ):
+                    raise sqlite3.DatabaseError("unrecorded V3 schema or data")
+        elif conn.execute(
+            "SELECT 1 FROM v3_runs JOIN v2_run_identities USING(run_id) LIMIT 1"
+        ).fetchone():
+            raise sqlite3.DatabaseError("conflicting run identities")
     except sqlite3.DatabaseError as exc:
         if is_busy_error(exc):
             raise

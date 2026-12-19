@@ -1,7 +1,5 @@
 """Credentials HTTP routes; application dependencies are supplied by assembly."""
 
-from __future__ import annotations
-
 from fastapi import APIRouter, HTTPException
 
 from researchassistant.api.application_services.configuration import (
@@ -15,6 +13,8 @@ from researchassistant.api.http_contracts import (
     ConnectionCheckInput,
     CredentialSetupRequest,
     CredentialSetupResponse,
+    V3ConnectionCheckInput,
+    V3CredentialSetupRequest,
 )
 from researchassistant.api.provider_connections import ConnectionCheck
 from researchassistant.api.runtime import ApiRuntime
@@ -28,12 +28,15 @@ from researchassistant.providers.model_choices import CONFIGURABLE_PROFILE_ID, D
 
 def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRouter:
     router = APIRouter()
+    internal = dependencies.v3_preferences_path is not None
+    CheckInput = V3ConnectionCheckInput if internal else ConnectionCheckInput
+    SetupInput = V3CredentialSetupRequest if internal else CredentialSetupRequest
 
     @router.post("/api/credentials/{name}/check", response_model=ConnectionCheck)
-    def validate_connection(
-        name: str, payload: ConnectionCheckInput | None = None
-    ) -> ConnectionCheck:
+    def validate_connection(name: str, payload: CheckInput | None = None) -> ConnectionCheck:
         try:
+            if internal and payload is None:
+                raise HTTPException(422, "Supply the current model selection.")
             if payload is None:
                 try:
                     interface = dependencies.read_preferences().interface
@@ -81,7 +84,7 @@ def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRoute
 
     @router.post("/api/credentials", response_model=CredentialSetupResponse)
     def store_credentials(
-        payload: CredentialSetupRequest,
+        payload: SetupInput,
         use_serpsearch: bool = True,
         use_exa: bool = True,
         use_openalex: bool = True,

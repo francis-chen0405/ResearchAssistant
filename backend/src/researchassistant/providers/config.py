@@ -73,6 +73,13 @@ class WigoloConfig(StrictModel):
         return value.rstrip("/")
 
 
+class CaptureConfig(WigoloConfig):
+    """Internal V3 injection only. Legacy Wigolo settings preserve their earlier caps."""
+
+    max_pdf_pages: int = Field(default=150, ge=1, le=150)
+    max_words: int = Field(default=100_000, ge=1, le=100_000)
+
+
 class ExaConfig(StrictModel):
     """Required Exa discovery configuration for new live runs."""
 

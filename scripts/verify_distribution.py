@@ -20,6 +20,34 @@ SOURCE = BACKEND / "src"
 PACKAGES = ("researchassistant", "agents", "providers", "frontend")
 MODULES = ("cli.py", "models.py", "store.py")
 
+# Run in each isolated installation from an unrelated working directory. The
+# capture owns a subprocess, so this also checks that its parser is packaged.
+TABLE_SMOKE = """
+from io import BytesIO
+from reportlab.pdfgen import canvas
+from reportlab.platypus import Table, TableStyle
+from researchassistant.contracts.v3_capture import CapturePolicy
+from researchassistant.providers.normalization import capture_pdf
+
+out = BytesIO()
+page = canvas.Canvas(out)
+page.drawString(72, 750, "Table 1. Costs")
+table = Table([["Site", "Cost (USD/year)"], ["North", "-42"]], colWidths=[120, 160])
+table.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 1, "black")]))
+table.wrapOn(page, 400, 400)
+table.drawOn(page, 72, 680)
+page.save()
+doc = capture_pdf(out.getvalue(), policy=CapturePolicy.for_claim("Exact Claim"))
+assert doc.mapping.tables, "installed worker failed to capture the ruled table"
+"""
+
+
+RETRIEVAL_SMOKE = """
+import json
+from researchassistant.common.retrieval import offline_smoke
+print(json.dumps(offline_smoke(), sort_keys=True))
+"""
+
 
 def expected_payloads(root: Path) -> dict[str, bytes]:
     source = root / "backend/src"
@@ -30,6 +58,13 @@ def expected_payloads(root: Path) -> dict[str, bytes]:
     paths.extend(
         source / "researchassistant/evidence/fonts" / name
         for name in ("unifont-15.0.01.ttf", "UNIFONT-LICENSE.txt", "README.md")
+    )
+    paths.extend(
+        path
+        for path in (source / "researchassistant/resources/retrieval").glob("*")
+        if path.is_file()
+        and path.name
+        in {"model_quantized.onnx", "tokenizer.json", "manifest.json", "reference.json", "NOTICE"}
     )
     result = {path.relative_to(source).as_posix(): path.read_bytes() for path in paths}
     result["researchassistant/_distribution/pyproject.toml"] = (
@@ -158,6 +193,8 @@ def verify(work: Path, *, constraints: Path | None, wheelhouse: Path | None) -> 
             cwd=cwd,
             env=env,
         )
+        run([str(python), "-I", "-c", TABLE_SMOKE], cwd=cwd, env=env)
+        run([str(python), "-I", "-c", RETRIEVAL_SMOKE], cwd=cwd, env=env)
     print(f"Verified exact {len(inventory)}-file wheel and both isolated installs: {work}")
 
 

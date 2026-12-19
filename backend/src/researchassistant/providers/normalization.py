@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import unicodedata
+from collections.abc import Callable
 from html.parser import HTMLParser
 from io import BytesIO
 from typing import Literal
@@ -20,6 +21,7 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from researchassistant.contracts.models import SegmentOffset, StrictModel
+from researchassistant.contracts.v3_capture import MAX_RESULT_BYTES, CapturedDocument, CapturePolicy
 
 NORMALIZATION_VERSION = "ra-normalization-v1"
 PDF_POLICY_VERSION = "ra-digital-pdf-v4"
@@ -155,10 +157,43 @@ def normalize_pdf(
     deadline_seconds: float = 30.0,
 ) -> NormalizedDocument:
     """Bound the entire untrusted parse in a separately owned process."""
-    if not 0 < deadline_seconds <= 120 or not math.isfinite(deadline_seconds):
-        raise ValueError("PDF deadline must be finite and within 120 seconds")
     if not 1 <= max_pages <= 100 or not 3 <= max_words <= PDF_CAPTURE_WORD_LIMIT:
         raise ValueError("PDF normalization bounds are invalid")
+    result = _pdf_process(
+        payload, deadline_seconds, {"max_words": max_words, "max_pages": max_pages}
+    )
+    assert isinstance(result, NormalizedDocument)
+    return result
+
+
+def capture_pdf(
+    payload: bytes,
+    *,
+    policy: CapturePolicy,
+    deadline_seconds: float = 30.0,
+    check_cancelled: Callable[[], None] | None = None,
+) -> CapturedDocument:
+    policy = CapturePolicy.model_validate(policy)
+    result = _pdf_process(
+        payload, deadline_seconds, {"policy": policy.model_dump()}, check_cancelled
+    )
+    assert isinstance(result, CapturedDocument)
+    if (
+        result.mapping.policy != policy
+        or result.mapping.source_sha256 != hashlib.sha256(payload).hexdigest()
+    ):
+        raise NormalizationError("unsupported_pdf", "PDF worker input mismatch")
+    return result
+
+
+def _pdf_process(
+    payload: bytes,
+    deadline_seconds: float,
+    options: dict[str, object],
+    check_cancelled: Callable[[], None] | None = None,
+) -> NormalizedDocument | CapturedDocument:
+    if not 0 < deadline_seconds <= 120 or not math.isfinite(deadline_seconds):
+        raise ValueError("PDF deadline must be finite and within 120 seconds")
     if len(payload) > 25 * 1024 * 1024:
         raise NormalizationError(NormalizationFailureCode.UNSUPPORTED_PDF, "PDF exceeds byte limit")
     command = (
@@ -166,12 +201,9 @@ def normalize_pdf(
         if getattr(sys, "frozen", False)
         else [sys.executable, "-m", "researchassistant.providers.pdf_worker"]
     )
-    header = (
-        json.dumps(
-            {"max_words": max_words, "max_pages": max_pages, "deadline_seconds": deadline_seconds}
-        ).encode()
-        + b"\n"
-    )
+    header = json.dumps({**options, "deadline_seconds": deadline_seconds}).encode() + b"\n"
+    if check_cancelled:
+        check_cancelled()
     started = time.monotonic()
     job = None
     process = None
@@ -185,16 +217,35 @@ def normalize_pdf(
         )
         if job is not None:
             job.attach(int(process._handle))
-        remaining = deadline_seconds - (time.monotonic() - started)
-        if remaining <= 0:
-            raise subprocess.TimeoutExpired(command, deadline_seconds)
-        output, _ = process.communicate(header + payload, timeout=remaining)
+        data = header + payload
+        while True:
+            if check_cancelled:
+                check_cancelled()
+            remaining = deadline_seconds - (time.monotonic() - started)
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(command, deadline_seconds)
+            try:
+                output, _ = process.communicate(
+                    data, timeout=min(remaining, 0.1) if check_cancelled else remaining
+                )
+                break
+            except subprocess.TimeoutExpired:
+                if not check_cancelled:
+                    raise
+                data = None
         if time.monotonic() - started >= deadline_seconds:
             raise subprocess.TimeoutExpired(command, deadline_seconds)
-        if process.returncode != 0 or len(output) > 8 * 1024 * 1024:
+        if process.returncode != 0 or len(output) > (
+            MAX_RESULT_BYTES if "policy" in options else 8 * 1024 * 1024
+        ):
             raise NormalizationError(
                 NormalizationFailureCode.UNSUPPORTED_PDF, "PDF worker failed safely"
             )
+        if "policy" in options and not output.startswith(b'{"error"'):
+            doc = CapturedDocument.model_validate_json(output)
+            if time.monotonic() - started >= deadline_seconds:
+                raise subprocess.TimeoutExpired(command, deadline_seconds)
+            return doc
         result = json.loads(output)
         if "error" in result:
             raise NormalizationError(
@@ -419,15 +470,16 @@ def _document_from_text(
     )
 
 
-def _normalize_visible_text(text: str) -> str:
+def _normalize_visible_text(text: str, *, remove_boilerplate: bool = True) -> str:
     normalized = unicodedata.normalize("NFC", text)
     normalized = normalized.replace("\r\n", "\n").replace("\r", "\n").replace("\u00a0", " ")
     normalized = "\n".join(
         _HORIZONTAL_SPACE.sub(" ", line).strip() for line in normalized.split("\n")
     )
-    normalized = "\n".join(
-        line for line in normalized.split("\n") if line.casefold() not in _BOILERPLATE_LINES
-    )
+    if remove_boilerplate:
+        normalized = "\n".join(
+            line for line in normalized.split("\n") if line.casefold() not in _BOILERPLATE_LINES
+        )
     normalized = _BLANK_LINES.sub("\n\n", normalized).strip()
     return normalized
 

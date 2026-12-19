@@ -22,6 +22,10 @@ from researchassistant.providers.model_profiles import (
 
 
 def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRouter:
+    if dependencies.v3_preferences_path is not None:
+        from researchassistant.api.routes.v3_settings import settings_router
+
+        return settings_router(runtime, dependencies)
     router = APIRouter()
 
     @router.get("/api/preferences", response_model=InterfaceSettings)

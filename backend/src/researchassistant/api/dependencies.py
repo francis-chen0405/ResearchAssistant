@@ -26,3 +26,5 @@ class ApiDependencies:
     check_connection: Callable[..., ConnectionCheck] = check_connection
     remove_credential: Callable[[str], None] = remove_credential
     import_history: Callable[[Path], HistoryImportResult] = import_history
+    # Only test-owned compositions provide a path until the fresh workflow is ready.
+    v3_preferences_path: Path | None = None

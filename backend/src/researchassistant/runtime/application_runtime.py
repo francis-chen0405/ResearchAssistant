@@ -68,6 +68,12 @@ def repository_identity(root: Path | None = None) -> str:
     candidates = [source / name for name in EXECUTABLE_ROOT_MODULES] + [configuration]
     candidates.extend(sorted((source / "researchassistant/evidence/fonts").glob("*.ttf")))
     candidates.extend(sorted((source / "researchassistant/prompts").glob("*.md")))
+    # Bind expected assets, not machine availability. A saved selection stays
+    # readable after loss of a local accelerator or a damaged model file.
+    candidates.extend(
+        source / "researchassistant/resources/retrieval" / name
+        for name in ("manifest.json", "reference.json")
+    )
     for directory in EXECUTABLE_PACKAGES:
         candidates.extend(sorted((source / directory).rglob("*.py")))
     if getattr(sys, "frozen", False):

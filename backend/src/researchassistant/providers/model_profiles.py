@@ -11,10 +11,13 @@ from pydantic import ConfigDict
 from researchassistant.contracts.models import StrictModel
 from researchassistant.providers.config import ProviderConfigurationError
 from researchassistant.providers.model_choices import (
+    ACTIVE_MODEL_STAGES,
     CONFIGURABLE_PROFILE_ID,
     DEFAULT_STAGE_MODELS,
     MODEL_OPTIONS,
     StageModelSelections,
+    V3StageModelSelections,
+    v3_option_for,
 )
 
 ProfileId = Literal["standard-2026-09", "configurable-2026-09"]
@@ -85,7 +88,7 @@ CONFIGURABLE_PROFILE = ModelProfile(
 def profile_environment(
     environment: Mapping[str, str],
     profile: ProfileId | None,
-    stage_models: StageModelSelections | None = None,
+    stage_models: StageModelSelections | V3StageModelSelections | None = None,
 ) -> dict[str, str]:
     """Resolve a run-local environment; never mutate credentials or saved settings.
 
@@ -104,6 +107,10 @@ def profile_environment(
             for option in MODEL_OPTIONS
             if option.id in set(selections.model_dump().values())
         }
+        if isinstance(selections, V3StageModelSelections):
+            required_providers = {
+                v3_option_for(selections.for_stage(stage)).provider for stage in ACTIVE_MODEL_STAGES
+            }
         if (
             "openai" in required_providers
             and resolved.get("LUNA_BASE_URL", "https://api.openai.com/v1").rstrip("/")

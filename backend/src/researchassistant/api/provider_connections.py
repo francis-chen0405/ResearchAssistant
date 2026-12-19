@@ -11,7 +11,9 @@ from researchassistant.contracts.models import StrictModel
 from researchassistant.providers.model_choices import (
     ACTIVE_MODEL_STAGES,
     StageModelSelections,
+    V3StageModelSelections,
     option_for,
+    v3_option_for,
 )
 from researchassistant.providers.model_profiles import STANDARD_PROFILE, ProfileId
 
@@ -27,7 +29,7 @@ def check_connection(
     environment: Mapping[str, str],
     *,
     model_profile: ProfileId,
-    stage_models: StageModelSelections,
+    stage_models: StageModelSelections | V3StageModelSelections,
     client: httpx.Client | None = None,
 ) -> ConnectionCheck:
     names = {
@@ -60,6 +62,12 @@ def check_connection(
             STANDARD_PROFILE.models[:2] if name == "mimo" else STANDARD_PROFILE.models[2:]
         )
         required = {model.model for model in profile_models}
+    elif isinstance(stage_models, V3StageModelSelections):
+        required = {
+            option.model
+            for stage in ACTIVE_MODEL_STAGES
+            if (option := v3_option_for(stage_models.for_stage(stage))).provider == name
+        }
     else:
         required = {
             option.model

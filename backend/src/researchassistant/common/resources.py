@@ -5,6 +5,10 @@ from importlib.resources import files
 from importlib.resources.abc import Traversable
 
 PROMPT_NAMES = (
+    "v3_analysis_v1.md",
+    "v3_director_v1.md",
+    "v3_search_v1.md",
+    "v3_findings_v1.md",
     "analyst.md",
     "extractor.md",
     "gap_analysis.md",
@@ -53,3 +57,7 @@ def prompt_resource(name: str) -> Traversable:
 
 def pdf_font_resource() -> Traversable:
     return _resource_root().joinpath("evidence/fonts/unifont-15.0.01.ttf")
+
+
+def retrieval_directory() -> Traversable:
+    return _resource_root().joinpath("resources/retrieval")

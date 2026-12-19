@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
@@ -12,6 +12,7 @@ from fastapi.responses import Response
 
 from researchassistant.api.application_services.live_sources import read_live_sources
 from researchassistant.api.application_services.result_reads import read_evidence, read_result
+from researchassistant.api.application_services.v3_live import StalePage, V3Page
 from researchassistant.api.dependencies import ApiDependencies
 from researchassistant.api.http_errors import _inspection_http_error
 from researchassistant.api.inspection_contracts import V2EvidenceDisplay
@@ -76,15 +77,30 @@ def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRoute
         except Exception as exc:
             raise _inspection_http_error(exc) from exc
 
-    @router.get("/api/research/{run_id}/live-sources", response_model=LiveSourcesPage)
+    @router.get("/api/research/{run_id}/live-sources", response_model=LiveSourcesPage | V3Page)
     def live_sources(
         run_id: UUID,
         db_path: str = Query(min_length=1),
-        known: str | None = Query(default=None, pattern=r"^[0-9]{1,19}$"),
+        known: str | None = Query(default=None, pattern=r"^([0-9]{1,19}|[0-9a-f]{64})$"),
         offset: int | None = Query(default=None, ge=0, le=1200),
-    ) -> LiveSourcesPage:
+        cursor: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_-]{43}$"),
+        scope: Literal["live", "all", "trail"] = "live",
+        limit: int = Query(default=25, ge=1, le=25),
+        work_id: str | None = Query(default=None, min_length=1, max_length=4096),
+    ) -> LiveSourcesPage | V3Page:
         try:
-            return read_live_sources(db_path, run_id, known=known, offset=offset)
+            return read_live_sources(
+                db_path,
+                run_id,
+                known=known,
+                offset=offset,
+                cursor=cursor,
+                limit=limit,
+                scope=scope,
+                work_id=work_id,
+            )
+        except StalePage as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Research run not found.") from exc
         except Exception as exc:
@@ -105,6 +121,7 @@ def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRoute
     def export_brief(
         run_id: UUID,
         export_format: Annotated[BriefExportFormat, Query(alias="format")],
+        release_sha256: str | None = Query(default=None, pattern=r"^[a-f0-9]{64}$"),
         db_path: str = Query(min_length=1),
     ) -> Response:
         """Read-only: re-verify a released run and return a fresh export file."""
@@ -113,7 +130,9 @@ def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRoute
         try:
             with TemporaryDirectory(prefix="researchassistant-export-") as directory:
                 destination = Path(directory) / filename
-                export_released_brief(db_path, str(run_id), destination, export_format)
+                result = export_released_brief(db_path, str(run_id), destination, export_format)
+                if release_sha256 and result.metadata.rendered_brief_hash != release_sha256:
+                    raise ValueError("Published brief changed. Reopen the saved result.")
                 payload = destination.read_bytes()
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Research run not found.") from exc

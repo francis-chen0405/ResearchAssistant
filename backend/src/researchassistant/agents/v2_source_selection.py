@@ -78,6 +78,8 @@ from researchassistant.providers.v2_budget import (
     read_v2_physical_call_audit,
 )
 from researchassistant.providers.v2_routing import V2RoutingConfig
+from researchassistant.providers.v3_admission import Decision, RunBudget
+from researchassistant.providers.v3_budget import Work
 from researchassistant.research.metadata_ranking import CLAIM_RANKING_IDENTITIES
 from researchassistant.research.metadata_ranking import RANKING_IDENTITY as RANKING_IDENTITY
 from researchassistant.research.source_preview import build_claim_preview
@@ -835,6 +837,29 @@ def _bounded_selection_request(
         ),
     )
     return fitted_request, audit
+
+
+def protect_v3_source_queue(
+    budget: RunBudget,
+    *,
+    plan_id: UUID,
+    ordered: tuple[tuple[Work, Work], ...],
+    selector: Work,
+) -> Decision:
+    """Try all-fit before selection. Otherwise protect the longest viable prefix.
+
+    The caller supplies the existing stable survivor priority, after removing
+    mirrors, settled sources and work already owned by the early queue.
+    """
+    if (
+        selector.stage != "source_selection"
+        or not ordered
+        or any(
+            e.stage != "extractor" or a.stage != "analyst" or a.owner != e.owner for e, a in ordered
+        )
+    ):
+        raise ValueError("expected selection and ordered source pairs")
+    return budget.protect_sources(ordered, selector=selector, plan_id=plan_id)
 
 
 def calculate_v2_deep_analysis_queue(

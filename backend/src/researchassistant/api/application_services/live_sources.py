@@ -22,6 +22,7 @@ from researchassistant.agents.v2_stage_checkpoint import (
     V2StageAttemptCheckpoint,
     V2StageOutcomeCheckpoint,
 )
+from researchassistant.api.application_services import v3_live
 from researchassistant.contracts.acquisition_capture import (
     V2AcquisitionCaptureCompletion,
 )
@@ -62,6 +63,7 @@ from researchassistant.storage.store import (
     read_run,
     read_snapshot_connection,
 )
+from researchassistant.storage.v3_transactions import optional_snapshot, replay_snapshot
 
 _FIRST_PASS = "/first-pass-v1"
 _SCOUT_PLAN = "scout-checkpoint-v1/"
@@ -606,17 +608,47 @@ def _shortlist(works: list[_Work]) -> tuple[LiveSourceCard, ...]:
 
 
 def read_live_sources(
-    db_path: str | Path, run_id: UUID, *, known: str | None = None, offset: int | None = None
-) -> LiveSourcesPage:
+    db_path: str | Path,
+    run_id: UUID,
+    *,
+    known: str | None = None,
+    offset: int | None = None,
+    cursor: str | None = None,
+    limit: int = 25,
+    scope: str = "live",
+    work_id: str | None = None,
+) -> LiveSourcesPage | v3_live.V3Page:
     with open_read_only_store(db_path) as store:
         with read_snapshot_connection(store.connection):
-            read_run(store.connection, run_id)
-            revision, values = _load(store.connection, run_id, known if offset is None else None)
-            if values is None:
-                return LiveSourcesPage(
-                    run_id=run_id, revision=revision, unchanged=True, items=(), total=0
+            manifest = read_run(store.connection, run_id)
+            snapshot = optional_snapshot(store, run_id)
+            if snapshot is not None:
+                stat = store.path.stat()
+                database = f"{store.path}/{stat.st_dev}/{stat.st_ino}"
+            else:
+                if cursor or work_id or scope != "live" or (known and len(known) == 64):
+                    raise v3_live.StalePage("Source family changed.")
+                revision, values = _load(
+                    store.connection, run_id, known if offset is None else None
                 )
-            admitted = _admissions(store.connection, values)
+                if values is None:
+                    return LiveSourcesPage(
+                        run_id=run_id, revision=revision, unchanged=True, items=(), total=0
+                    )
+                admitted = _admissions(store.connection, values)
+    if snapshot is not None:
+        if offset is not None:
+            raise v3_live.StalePage("Use a revision-bound cursor for V3.")
+        return v3_live.page(
+            replay_snapshot(snapshot).checkpoint(),
+            database,
+            manifest.status.value,
+            known=known,
+            cursor=cursor,
+            limit=limit,
+            scope=scope,
+            work_id=work_id,
+        )
     analysis = {
         value.source_id: value
         for value in values.values()

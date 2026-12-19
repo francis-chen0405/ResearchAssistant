@@ -3,6 +3,8 @@
 import hashlib
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,10 +14,14 @@ from providers.llm import load_prompt_file
 from researchassistant.common.resources import PROMPT_NAMES, prompt_directory
 from researchassistant.research.discovery_policy import discovery_contract_schema_hash
 from researchassistant.runtime import application_runtime
-from scripts.verify_distribution import expected_payloads
+from scripts.verify_distribution import TABLE_SMOKE, expected_payloads
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "backend/src"
+
+
+def test_distribution_table_smoke_uses_owned_worker_from_unrelated_cwd(tmp_path: Path) -> None:
+    subprocess.run([sys.executable, "-I", "-c", TABLE_SMOKE], cwd=tmp_path, check=True)
 
 
 def test_wheel_rebuild_discards_retired_modules_and_preserves_configuration(
@@ -82,7 +88,12 @@ def test_wheel_build_refuses_cleanup_outside_managed_build_directory(
 
 
 def test_all_historical_prompt_bytes_are_present_in_one_canonical_directory() -> None:
-    recorded = json.loads((ROOT / "tests/fixtures/packaging/prompt-hashes.json").read_text())
+    # The V2 evaluation pins the historical inventory byte for byte.
+    fixtures = ROOT / "tests/fixtures/packaging"
+    recorded = json.loads((fixtures / "prompt-hashes.json").read_text())
+    additions = json.loads((fixtures / "v3-prompt-hashes.json").read_text())
+    assert recorded.keys().isdisjoint(additions)
+    recorded.update(additions)
     resources = prompt_directory()
     actual = {
         path.name: hashlib.sha256(path.read_bytes()).hexdigest()
@@ -171,3 +182,59 @@ def test_frozen_resources_use_backend_owned_source_data(
         == (ROOT / "backend/src/researchassistant/evidence/fonts/unifont-15.0.01.ttf").read_bytes()
     )
     assert {path.name for path in resources.iterdir()} == set(PROMPT_NAMES)
+
+
+def test_distribution_retrieval_payload_is_explicit(tmp_path: Path) -> None:
+    resources = tmp_path / "backend/src/researchassistant/resources/retrieval"
+    resources.mkdir(parents=True)
+    for name in (
+        "model_quantized.onnx",
+        "tokenizer.json",
+        "manifest.json",
+        "reference.json",
+        "NOTICE",
+        "secret.txt",
+    ):
+        (resources / name).write_bytes(b"fixture")
+    # Copy only the small mandatory source surfaces required by the auditor.
+    for name in ("cli.py", "models.py", "store.py"):
+        (tmp_path / "backend/src" / name).write_bytes(b"")
+    fonts = tmp_path / "backend/src/researchassistant/evidence/fonts"
+    fonts.mkdir(parents=True)
+    for name in ("unifont-15.0.01.ttf", "UNIFONT-LICENSE.txt", "README.md"):
+        (fonts / name).write_bytes(b"")
+    (tmp_path / "backend/pyproject.toml").write_bytes(b"")
+    entries = {
+        Path(name).name for name in expected_payloads(tmp_path) if "/resources/retrieval/" in name
+    }
+    assert entries == {
+        "model_quantized.onnx",
+        "tokenizer.json",
+        "manifest.json",
+        "reference.json",
+        "NOTICE",
+    }
+
+
+@pytest.mark.parametrize("damage", ["missing", "corrupt"])
+def test_packaged_retrieval_smoke_rejects_bad_assets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    from researchassistant.common import retrieval
+
+    source = SOURCE / "researchassistant/resources/retrieval"
+    for name in (
+        "manifest.json",
+        "model_quantized.onnx",
+        "tokenizer.json",
+        "reference.json",
+        "NOTICE",
+    ):
+        shutil.copyfile(source / name, tmp_path / name)
+    if damage == "corrupt":
+        (tmp_path / "tokenizer.json").write_bytes(b"corrupt tokenizer")
+    else:
+        (tmp_path / "model_quantized.onnx").unlink()
+    monkeypatch.setattr(retrieval, "retrieval_directory", lambda: tmp_path)
+    with pytest.raises(retrieval.RetrievalUnavailable):
+        retrieval.offline_smoke()

@@ -104,7 +104,7 @@ export function ProviderSetup({
     currentStageModelsKey.current = stageModelsKey;
   }, [stageModelsKey]);
   const beginAction = () => {
-    if (actionPending.current) return false;
+    if (locked || actionPending.current) return false;
     actionPending.current = true;
     setBusy(true);
     return true;
@@ -203,7 +203,7 @@ export function ProviderSetup({
       await researchApi.saveCredentials(
         {
           luna_base_url: "https://api.openai.com/v1",
-          luna_model: "gpt-5.6-luna",
+          luna_model: settings?.settingsVersion ? "gpt-6-luna" : "gpt-5.6-luna",
         },
         stageModels,
         selectedProviders,
@@ -295,7 +295,7 @@ export function ProviderSetup({
                         type="password"
                         autoComplete="off"
                         spellCheck={false}
-                        disabled={busy}
+                        disabled={locked || busy}
                         value={keys[row.field] || ""}
                         placeholder={saved ? "Enter a key to replace the saved key" : "Paste your API key"}
                         onChange={(event) =>
@@ -307,10 +307,10 @@ export function ProviderSetup({
                   <div className="provider-row-actions">
                     {row.field && row.vault && (
                       <>
-                        <button type="button" className="btn btn-secondary btn-sm" disabled={busy || !saved} onClick={() => void check(row.id)}>
+                        <button type="button" className="btn btn-secondary btn-sm" disabled={locked || busy || !saved} onClick={() => void check(row.id)}>
                           {row.id === "mimo" || row.id === "openai" ? "Check connection" : "Check key status"}
                         </button>
-                        <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !saved} onClick={() => void remove(row.vault as string, row.id)}>
+                        <button type="button" className="btn btn-ghost btn-sm" disabled={locked || busy || !saved} onClick={() => void remove(row.vault as string, row.id)}>
                           Remove key
                         </button>
                       </>
@@ -352,7 +352,7 @@ export function ProviderSetup({
           <button
             className="btn btn-primary"
             type="submit"
-            disabled={busy || !Object.values(keys).some((value) => value.trim())}
+            disabled={locked || busy || !Object.values(keys).some((value) => value.trim())}
           >
             {busy ? "Working…" : "Save keys securely"}
           </button>
@@ -362,7 +362,7 @@ export function ProviderSetup({
         <summary><span className="disclosure-summary">Connection troubleshooting</span></summary>
         <div className="disclosure-body">
           <p>If macOS asks for Keychain access, enter your Mac login password.</p>
-          <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void restoreStandardRoute()}>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={locked || busy} onClick={() => void restoreStandardRoute()}>
             Reset OpenAI endpoint
           </button>
         </div>

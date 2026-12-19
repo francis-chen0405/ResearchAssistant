@@ -8,7 +8,7 @@ import math
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime
-from decimal import ROUND_CEILING, Decimal
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal, TypeVar
 from uuid import UUID
@@ -54,6 +54,15 @@ from researchassistant.contracts.search import (
     metadata_page_size,
 )
 from researchassistant.providers.discovery_transport import RequestKind, observe_physical_requests
+from researchassistant.providers.query_prices import (
+    COSTS as _COSTS,
+)
+from researchassistant.providers.query_prices import (
+    PROVIDER_CAPS as _PROVIDER_CAPS,
+)
+from researchassistant.providers.query_prices import (
+    request_cost as _request_cost,
+)
 from researchassistant.providers.search import SearchProvider, SearchProviderError, page_parameters
 from researchassistant.providers.web_search import web_result_records
 from researchassistant.research.discovery_policy import build_discovery_binding
@@ -67,26 +76,6 @@ from researchassistant.storage.discovery_store import (
     read_discovery_binding,
     reserve_provider_attempt,
 )
-
-_PROVIDER_CAPS = {
-    DiscoveryProvider.OPENALEX: 10,
-    DiscoveryProvider.ARXIV: 6,
-    DiscoveryProvider.PUBMED: 6,
-    DiscoveryProvider.EXA: 18,
-    DiscoveryProvider.SERPSEARCH: 12,
-    DiscoveryProvider.BRAVE: 6,
-    DiscoveryProvider.SERPER: 6,
-}
-# Distinct mode price bases are frozen even when current documented rates coincide.
-_COSTS = {
-    DiscoveryProvider.OPENALEX: Decimal("0.001"),
-    DiscoveryProvider.EXA: Decimal("0.01"),
-    DiscoveryProvider.SERPSEARCH: Decimal("0.01"),
-    DiscoveryProvider.BRAVE: Decimal("0.005"),
-    DiscoveryProvider.SERPER: Decimal("0.001"),
-    DiscoveryProvider.ARXIV: Decimal("0"),
-    DiscoveryProvider.PUBMED: Decimal("0"),
-}
 
 _Query = TypeVar("_Query", V2RoundOneSearchQuery, V2AdaptiveSearchQuery)
 
@@ -258,15 +247,6 @@ def read_query_first_pass(
     ):
         raise ValueError("first-pass handoff differs from its verified parsed pages")
     return tuple((by_action[operation_id], pages[operation_id]) for operation_id in owned)
-
-
-def _request_cost(provider: DiscoveryProvider, depth: int) -> Decimal:
-    """Freeze an upper bound for metadata-only auto searches, without widening totals."""
-    if provider is DiscoveryProvider.EXA:
-        count = min(depth, get_query_capabilities(provider).max_metadata_per_operation)
-        documented = Decimal("0.007") + Decimal("0.001") * max(0, count - 10)
-        return max(Decimal("0.01"), documented.quantize(Decimal("0.01"), rounding=ROUND_CEILING))
-    return _COSTS[provider]
 
 
 def _cost_identity(provider: DiscoveryProvider, mode: SearchMode, depth: int) -> str:

@@ -149,3 +149,104 @@ Credential writes/removals are blocked while research is active. Existing native
 storage, loopback authentication, renderer isolation and per-run immutable snapshots
 are unchanged. No new dependency, provider, account system, database migration or cloud
 service was introduced.
+
+## Internal seven-stage catalog
+
+Public documentation reviewed on 2026-12-12 Pacific time, without account or generation
+probes. These settings remain internal until the fresh workflow is connected. The ordinary
+desktop, CLI and research-start API keep their existing selections and historical decoders.
+
+The catalog in `providers/model_choices.py` is `research-models-2026-12-v1`. Its price
+policy is `standard-text-2026-12-12`. Stable OpenAI IDs append one of `-low`, `-medium`,
+`-high`, `-xhigh` or `-max` to the exact model below. The two MiMo IDs have no suffix.
+No label participates in routing. Prices are USD per million text tokens. The last
+column shows conservative reservation rates for the selected transport.
+
+| Physical model | Input | Cache read | Write 30 min | Write 12 h | Output | Input / output caps |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [gpt-6-luna](https://developers.openai.com/api/docs/models/gpt-6-luna) | 0.10 | 0.01 | 0.125 | 0.25 | 0.50 | 0.25 / 0.75 |
+| [gpt-6.1-terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) | 1 | 0.05 | 1.25 | 2.50 | 5 | 2.50 / 7.50 |
+| [gpt-6.2-sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) | 2 | 0.10 | 2.50 | 5 | 10 | 5 / 15 |
+| [gpt-6.3-astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) | 8 | 0.40 | 10 | 20 | 40 | 20 / 60 |
+| [mimo-v2.6-pro](https://mimo.mi.com/models/en-US/mimo-v2.6-pro) | 0.435 | 0.0036 | — | — | 0.87 | 0.50 / 1 |
+| [mimo-v2.6-flash](https://mimo.mi.com/models/en-US/mimo-v2.6-flash) | 0.14 | 0.0028 | — | — | 0.28 | 0.15 / 0.30 |
+
+### Transport limits and price assumptions
+
+- The [OpenAI models](https://developers.openai.com/api/docs/models) use
+  [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+  at `https://api.openai.com/v1/chat/completions`. Send `model`, `messages`,
+  `max_completion_tokens`, `stream: false`, `response_format` of type `json_object`,
+  `reasoning_effort` and `service_tier: default`. Omit sampling controls, tools, persistent
+  reasoning and cache overrides. The adapter tests non-strict `json_schema` serialization
+  separately. No current route selects that path or assumes strict schema compatibility.
+  The total context is 1,050,000 tokens with up to 128,000 output. Sol and Astra also
+  limit input to 922,000. Always leave room for the configured completion.
+- [Standard global pricing](https://developers.openai.com/api/docs/pricing) applies.
+  Above 272,000 input tokens the entire request uses twice the input and cache rates
+  and 1.5 times the output rate. Reservations keep these margins at every length and
+  allow every input token to be a [30-minute cache write](https://developers.openai.com/api/docs/guides/prompt-caching).
+  A 12-hour write doubles that write rate. Only the pricing helper can quote 12 hours.
+  The selected Chat transport uses the default retention. Completed usage can take
+  a discount only for matching identity, tier and consistent counts. Missing write
+  counts charge all uncached tokens as writes. Missing or invalid hit counts retain caps.
+- No account-specific pricing is inferred. Excluded modes include Fast at twice Standard,
+  Sol Ultrafast at three times Standard during the current promotion, Batch and eligible
+  Flex at half price, and discounted background windows. Regional processing and FedRAMP
+  each add 10% with a combined 10% on Astra. Private Inference alpha adds 40%. Do not
+  use this policy for accounts or endpoints requiring premiums. Recheck tariffs before
+  activating new modes or changing the price version.
+- The existing [MiMo interface](https://mimo.mi.com/docs/en-US/api/chat/openai-api-post)
+  uses `https://api.xiaomimimo.com/v1/chat/completions`, JSON object output and
+  `thinking.type: enabled` with no OpenAI effort or service tier. Keep the existing
+  completion parameter and fixed thinking behavior. The documented ceiling for
+  `max_completion_tokens` is 131,072 including reasoning. The catalog uses a
+  conservative 1,000,000 context and 128,000 output limit. [Overseas real-time rates](https://mimo.mi.com/docs/en-US/price/pay-as-you-go)
+  currently waive extra cache-write charges for a limited time. No retention
+  duration is assumed for MiMo. No user-selected retention or alternate schema
+  mode is enabled. Account access and actual provider responses remain untested.
+
+### Internal configuration and handoff
+
+Inject a disposable `ApiDependencies.v3_preferences_path` to exercise the alternate
+Settings contracts. No public switch selects this composition. Its research-start route
+returns 409. `GET /api/model-options` supplies the catalog, defaults, retired efforts,
+citation capability reasons and local fallback. The generated renderer fallback comes
+from that same response. `GET /api/preferences` reads without writing. A complete
+`POST /api/preferences` compares the revision under the native file lock and advances it
+once on atomic save. A stale editor receives 409. A failed read requires retry.
+
+Passing the internal offline configuration check does not activate V3. Ordinary
+research still selects V2 settings; the V2 runner refuses a V3 stage-model catalog
+rather than silently running historical stages with new model routes.
+
+The non-secret `interface` keeps ordinary provider flags and adds
+`settingsVersion: "research-settings-1"`, `revision` (initially zero),
+`semanticRetrieval` (initially true with keyword fallback) and `citationProviders`
+(initially empty). The allowed permissions are `crossref`, `openalex`,
+`semantic_scholar`, `opencitations` and `pubmed_pmc`. All five lookups remain
+unavailable until their owners connect them. Turning off `seedExpansionEnabled`
+suppresses all saved citation permissions without erasing them. Text search and
+Crossref metadata enrichment remain independent. No additional credential is needed
+for these inactive permissions.
+
+The seven `stageModels` keys are `planner`, `scout`, `research_director`, `search_agent`,
+`source_selection`, `extractor` and `analyst`. Scout and Exact Extractor default to Luna
+High and the others to Luna XHigh. A saved `gap_analysis: "mimo-v2.6-pro"` becomes
+Research Director with fixed thinking. A saved `gpt-6-sol-high` or `gpt-5.6-terra-high`
+requires an explicit replacement in that row. Older GPT-5.6 Luna IDs also remain
+visible for replacement. Choosing another GPT preserves compatible effort.
+`parse_v3_settings` applies the same IDs to a copy of preferences, for example
+`--model research_director=gpt-6.1-terra-max --text-provider exa --text-provider serper --citation-provider openalex --no-semantic-retrieval`.
+
+`POST /api/configuration/check` calls `v3_stage_checks`. A blocked result names
+the resource and remedy. A conditional result describes the maximum input before
+other spending. This does not guarantee a whole run. Use `check_v3_start_reservation`
+with the actual claim and validated `V3StageModelSelections` before worker creation.
+It also renders Planner. Dispatch rechecks the complete serialized input, including
+schema and adapter overhead, and reserves the full output with Decimal arithmetic.
+Scout gets 4,096 tokens, Director and Analyst 16,384, and the other stages 8,192.
+At the default $0.20 cap, Director on Sol requires $0.24576 for output alone under
+the margin. Astra needs $0.65536 even at Standard short-context rates and reserves
+$0.98304 before input. Change the model or cap explicitly. The route fingerprint
+includes the pair, allowances, endpoint, catalog and price identity for exact resume.

@@ -178,6 +178,7 @@ in [README](../README.md#install-and-develop).
 
 ```sh
 python -m pip install -c desktop/constraints.txt -e "./backend[dev]" -r desktop/requirements-build.txt
+python scripts/prepare_retrieval.py
 python scripts/verify_distribution.py --constraints desktop/constraints.txt
 pnpm --dir frontend install --frozen-lockfile
 npm ci --prefix desktop
@@ -187,6 +188,13 @@ python desktop/smoke.py desktop/build/resources
 node desktop/ui-smoke.cjs
 CSC_IDENTITY_AUTO_DISCOVERY=false npm run package --prefix desktop
 ```
+
+The retrieval preparation step downloads the pinned tokenizer and quantized ONNX
+file into the source resource directory only when their hashes differ or files are
+missing. It is a build prerequisite. The frozen backend runs an offline FTS5 and
+BGE self-test with an empty tool path. No model download runs at app startup.
+See the [distribution gate](../docs/project/DECISIONS.md#offline-retrieval-for-internal-v3-runs)
+before distributing builds outside development.
 
 Artifacts are written under `desktop/dist/`; intermediate runtimes under `desktop/build/`
 are ignored by Git. The build downloads a checksum-verified standalone Node distribution,
@@ -351,3 +359,21 @@ The checkout transition launcher `desktop/Launch ResearchAssistant.command` has 
 seconds and the remaining deadline. Failed readiness reports the existing startup
 error and stops only children started by that launcher. This does not change the
 bundled Electron startup/shutdown watchdogs above.
+
+## Offline retrieval resources
+
+Run `python scripts/prepare_retrieval.py` before building the desktop package.
+The build verifies the pinned model and tokenizer, bundles the ONNX Runtime and
+tokenizer native libraries, then runs the retrieval smoke test from an unrelated
+temporary directory. Missing or altered assets fail the build. The wheel verifier
+performs the same test in isolated wheel and editable installations.
+
+For a local frozen-backend check without replacing any existing desktop staging,
+copy `backend/src`, `backend/pyproject.toml`, `desktop/build.py`, and
+`desktop/backend.py` into the same relative locations in a disposable directory.
+Use the checkout's development Python with `PYTHONPATH` pointing to the copied
+`backend/src` and `PYINSTALLER_CONFIG_DIR` pointing into that directory, then run
+`desktop/build.py --backend-only` there. This verifies the frozen Python resources,
+TLS and retrieval runtime away from the development path. It does not build or
+verify the Electron shell, Chromium, OS credential access, installer or signed
+release. A valid resource package does not itself activate the staged V3 executor.

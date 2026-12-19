@@ -46,14 +46,19 @@ from researchassistant.providers.llm import (
 )
 from researchassistant.providers.model_choices import (
     ACTIVE_MODEL_STAGES,
+    V3_CATALOG_VERSION,
     StageModelSelections,
+    V3ModelOption,
+    V3StageModelSelections,
     completion_limit_for,
     option_for,
+    v3_option_for,
 )
 from researchassistant.providers.pricing import (
     DIRECT_MIMO_PRICE_CAP,
     ModelPriceCap,
     price_cap_from_environment,
+    v3_price_cap,
 )
 
 V2_ROUTING_FINGERPRINT_VERSION = "researchassistant-v2-phase-2-routing-v1"
@@ -180,6 +185,22 @@ class V2RoutingPreflight(StrictModel):
         )
         if output_tokens < 1:
             raise ValueError("output limit must be positive")
+        if route.adapter_version.startswith(V3_CATALOG_VERSION):
+            option = v3_option_for(route.logical_alias)
+            if output_tokens != completion_limit_for(stage):
+                raise ValueError("The configured stage completion allowance must be preserved")
+            if (
+                input_tokens > option.max_input_tokens
+                or input_tokens + output_tokens > option.context_window
+            ):
+                raise ValueError(
+                    f"{stage.value} exceeds the {option.label} context limit. "
+                    "Reduce input or choose another model."
+                )
+            if route.adapter_version != option.adapter_identity or route.price_cap != v3_price_cap(
+                option.model, price_version=option.price_version
+            ):
+                raise ValueError("Stale model pricing. Refresh the catalog before dispatch.")
         return V2ModelReservation(
             stage=stage,
             logical_alias=route.logical_alias,
@@ -202,7 +223,7 @@ class V2RoutingConfig(StrictModel):
     mimo_v25_price_cap: ModelPriceCap | None = None
     mimo_v25_pro_price_cap: ModelPriceCap | None = None
     luna_price_cap: ModelPriceCap | None = None
-    stage_models: StageModelSelections | None = None
+    stage_models: StageModelSelections | V3StageModelSelections | None = None
     stage_configurations: tuple[V2StageConfiguration, ...] = ()
     repository_revision: str = Field(min_length=1)
 
@@ -217,6 +238,24 @@ class V2RoutingConfig(StrictModel):
                 for item in self.stage_configurations
             ):
                 raise ValueError("selected route identity must match its stage choice")
+            if isinstance(self.stage_models, V3StageModelSelections):
+                for item in self.stage_configurations:
+                    option = v3_option_for(self.stage_models.for_stage(item.stage))
+                    if (
+                        item.route.adapter_version != option.adapter_identity
+                        or item.config.base_url != option.base_url
+                        or item.route.base_url != option.base_url
+                        or item.config.model != option.model
+                        or item.route.provider_name != item.config.provider_name
+                        or isinstance(item.config, OpenAIChoiceConfig)
+                        != (option.provider == "openai")
+                        or item.route.max_completion_tokens != completion_limit_for(item.stage)
+                        or item.route.price_cap
+                        != v3_price_cap(option.model, price_version=option.price_version)
+                    ):
+                        raise ValueError(
+                            "Selected adapter, price or allowance differs from the V3 catalog"
+                        )
             return self
         if any(
             value is None
@@ -253,7 +292,7 @@ class V2RoutingConfig(StrictModel):
         environment: Mapping[str, str],
         *,
         repository_revision: str,
-        stage_models: StageModelSelections | None = None,
+        stage_models: StageModelSelections | V3StageModelSelections | None = None,
     ) -> V2RoutingConfig:
         if stage_models is not None:
             return cls(
@@ -511,9 +550,14 @@ def _mimo_route(
 
 
 def _selected_stage_configurations(
-    environment: Mapping[str, str], stage_models: StageModelSelections
+    environment: Mapping[str, str], stage_models: StageModelSelections | V3StageModelSelections
 ) -> tuple[V2StageConfiguration, ...]:
-    selected = tuple(option_for(stage_models.for_stage(stage)) for stage in ACTIVE_MODEL_STAGES)
+    selected = tuple(
+        v3_option_for(stage_models.for_stage(stage))
+        if isinstance(stage_models, V3StageModelSelections)
+        else option_for(stage_models.for_stage(stage))
+        for stage in ACTIVE_MODEL_STAGES
+    )
     needs_openai = any(option.provider == "openai" for option in selected)
     needs_mimo = any(option.provider == "mimo" for option in selected)
     openai_key = environment.get("LUNA_API_KEY", "").strip()
@@ -542,10 +586,14 @@ def _selected_stage_configurations(
     configurations: list[V2StageConfiguration] = []
     for stage, option in zip(ACTIVE_MODEL_STAGES, selected, strict=True):
         allowance = completion_limit_for(stage)
-        price_cap = ModelPriceCap(
-            model=option.model,
-            input_usd_per_token=option.input_cap_per_million / Decimal(1_000_000),
-            output_usd_per_token=option.output_cap_per_million / Decimal(1_000_000),
+        price_cap = (
+            v3_price_cap(option.model, price_version=option.price_version)
+            if isinstance(option, V3ModelOption)
+            else ModelPriceCap(
+                model=option.model,
+                input_usd_per_token=option.input_cap_per_million / Decimal(1_000_000),
+                output_usd_per_token=option.output_cap_per_million / Decimal(1_000_000),
+            )
         )
         if option.provider == "openai":
             config: MimoChoiceConfig | OpenAIChoiceConfig = OpenAIChoiceConfig(
@@ -562,7 +610,9 @@ def _selected_stage_configurations(
         route = V2PhysicalModelRoute(
             logical_alias=ModelAlias(option.id.value),
             provider_name=config.provider_name,
-            adapter_version=config.adapter_version,
+            adapter_version=option.adapter_identity
+            if isinstance(option, V3ModelOption)
+            else config.adapter_version,
             base_url=config.base_url,
             physical_model=option.model,
             max_completion_tokens=allowance,

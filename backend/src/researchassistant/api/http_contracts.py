@@ -15,13 +15,19 @@ from researchassistant.contracts.model_contracts import ProviderRequestLimits
 from researchassistant.contracts.models import ResearchDirections, StrictModel
 from researchassistant.contracts.research_policy import V2_MAX_TOTAL_TOKENS
 from researchassistant.platform_support.credential_store import ProviderCredentials
+from researchassistant.platform_support.desktop_settings import CitationProvider
 from researchassistant.providers.model_choices import (
     CONFIGURABLE_PROFILE_ID,
     DEFAULT_STAGE_MODELS,
     ModelChoice,
+    ReasoningEffort,
     StageModelSelections,
+    V3ModelOption,
+    V3SavedStageModels,
+    V3StageModelSelections,
 )
 from researchassistant.providers.model_profiles import ProfileId
+from researchassistant.providers.v2_budget import StagePreflight
 
 
 class ApiHealth(StrictModel):
@@ -192,3 +198,41 @@ class CancelResponse(StrictModel):
 
 class HistoryResponse(StrictModel):
     items: tuple[LiveHistoryItem, ...]
+
+
+class CitationCapability(StrictModel):
+    id: CitationProvider
+    label: str
+    available: bool
+    reason: str
+
+
+class V3ModelOptionsResponse(StrictModel):
+    catalog_version: str
+    choices: tuple[V3ModelOption, ...]
+    retired_efforts: dict[str, ReasoningEffort]
+    defaults: V3StageModelSelections
+    citation_providers: tuple[CitationCapability, ...]
+    semantic_fallback: str
+
+
+class V3ConfigurationCheckInput(ConfigurationCheckInput):
+    model_profile: Literal["configurable-2026-09"] = CONFIGURABLE_PROFILE_ID
+    stage_models: V3SavedStageModels = V3SavedStageModels()
+    max_tokens: int = Field(default=V2_MAX_TOTAL_TOKENS, ge=1, le=V2_MAX_TOTAL_TOKENS)
+    max_cost_usd: Decimal = Field(default=Decimal("0.20"), gt=0, le=Decimal("20"))
+    max_llm_calls: int = Field(default=160, ge=1, le=160)
+
+
+class V3ConfigurationResponse(ConfigurationResponse):
+    stage_checks: tuple[StagePreflight, ...]
+
+
+class V3ConnectionCheckInput(ConnectionCheckInput):
+    model_profile: Literal["configurable-2026-09"] = CONFIGURABLE_PROFILE_ID
+    stage_models: V3StageModelSelections
+
+
+class V3CredentialSetupRequest(CredentialSetupRequest):
+    model_profile: Literal["configurable-2026-09"] = CONFIGURABLE_PROFILE_ID
+    stage_models: V3StageModelSelections = V3StageModelSelections()

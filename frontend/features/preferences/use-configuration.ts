@@ -25,8 +25,12 @@ export function useConfiguration(
     null,
   );
   const requestId = useRef(0);
+  const [checkedKey, setCheckedKey] = useState("");
   const selection = useMemo(() => ({
     stageModels: { ...settings.stageModels },
+    limits: settings.settingsVersion ? {
+      maxTokens: settings.maxTokens, maxCost: settings.maxCost, maxCalls: settings.maxCalls,
+    } : undefined,
     providers: {
       use_serpsearch: settings.useSerpSearch,
       use_exa: settings.useExa,
@@ -36,7 +40,7 @@ export function useConfiguration(
       use_brave: settings.useBrave,
       use_serper: settings.useSerper,
     },
-  }), [settings.stageModels, settings.useSerpSearch, settings.useExa,
+  }), [settings.settingsVersion, settings.maxTokens, settings.maxCost, settings.maxCalls, settings.stageModels, settings.useSerpSearch, settings.useExa,
     settings.useOpenAlex, settings.useArxiv, settings.usePubmed, settings.useBrave, settings.useSerper]);
   const selectionKey = JSON.stringify(selection);
   const currentSelection = useRef({ selection, key: selectionKey });
@@ -59,14 +63,16 @@ export function useConfiguration(
           selected.selection.stageModels,
           selected.selection.providers,
           signal,
+          selected.selection.limits,
         );
         if (!isCurrent()) return;
+        setCheckedKey(selected.key);
         setConfiguration(result);
         setOffline(false);
-        setSettings((current) => ({
+        setSettings((current) => current.dbPath ? current : {
           ...current,
-          dbPath: current.dbPath || result.default_db_path,
-        }));
+          dbPath: result.default_db_path,
+        });
       } catch {
         if (isCurrent()) setOffline(true);
       }
@@ -106,5 +112,6 @@ export function useConfiguration(
       );
     }
   };
-  return { configuration, refreshConfiguration, updateService, changeService };
+  const confirmed = !settings.settingsVersion || selectionKey === checkedKey;
+  return { configuration: confirmed ? configuration : null, refreshConfiguration, updateService, changeService };
 }

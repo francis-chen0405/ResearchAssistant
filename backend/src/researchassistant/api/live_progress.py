@@ -32,6 +32,7 @@ from researchassistant.api.live_contracts import (
 )
 from researchassistant.common.money import add_usd, nonnegative_difference_usd
 from researchassistant.contracts.artifact_keys import V2_ACQUISITION_PROBE_ARTIFACT_KEY
+from researchassistant.contracts.model_contracts import RunManifest
 from researchassistant.contracts.models import (
     DEFAULT_RESEARCH_CONTROLS,
     DiscoveryProvider,
@@ -79,6 +80,7 @@ from researchassistant.storage.store import (
     read_run,
     read_v2_artifact,
 )
+from researchassistant.storage.v3_transactions import JournalSnapshot, replay_snapshot
 
 
 class V2LiveUsageSummary(StrictModel):
@@ -997,4 +999,82 @@ def snapshot_from_v2_result(
             ),
         ),
         v2_diagnostics=diagnostics,
+    )
+
+
+def snapshot_from_v3_checkpoint(
+    db_path: str, manifest: RunManifest, saved: JournalSnapshot
+) -> LiveRunSnapshot:
+    """Project one validated checkpoint without executing or mutating research."""
+    from researchassistant.providers.v3_budget import ServiceBound
+    from researchassistant.storage.v3_metrics import metrics, terminal_status
+    from researchassistant.storage.v3_projection import validated
+
+    run_id = manifest.run_id
+    state = replay_snapshot(saved).checkpoint()
+    view = validated(state)
+    values = metrics(state, view)
+    status = terminal_status(state, manifest.status, view)
+    publication = state.release.publication if state.release else None
+    money = state.budget.balance("model/usd")
+    tokens = state.budget.balance("model/tokens")
+    failed = {f.physical_id for f in state.budget.finishes if f.state == "pre_dispatch_failure"}
+    starts = [s for s in state.budget.starts if s.physical_id not in failed]
+    models = {s.physical_id for s in starts if not isinstance(s.quote.work.bound, ServiceBound)}
+    complete = not models.intersection((*state.budget.unresolved, *state.budget.unmeasured))
+    captures = sum(s.quote.work.stage == "capture" for s in starts)
+    directions = state.identity.settings.directions
+    released = manifest.status is RunStatus.COMPLETED and publication is not None
+    classification: LiveClassification = {
+        RunStatus.PLANNED: "starting",
+        RunStatus.RUNNING: "running",
+        RunStatus.COMPLETED: "released" if released else "blocked",
+        RunStatus.BLOCKED: "blocked",
+        RunStatus.CANCELLED: "cancelled",
+        RunStatus.FAILED: "failed",
+    }[status]
+    stage = manifest.current_stage.value
+    if starts and not released:
+        step = starts[-1].quote.work.stage
+        stage = {"page": "discovery", "citation": "discovery", "capture": "acquisition"}.get(
+            step, step
+        )
+    return LiveRunSnapshot(
+        run_id=run_id,
+        db_path=db_path,
+        raw_claim=manifest.raw_claim,
+        classification=classification,
+        persisted_status=manifest.status.value,
+        stage=stage,
+        current_research_round=max(1, values.rounds),
+        message=f"Research is {classification}.",
+        diagnostic_component="v3-production",
+        progress_percent=100 if released else 0,
+        exit_code={
+            "released": CLIExitCode.RELEASED,
+            "blocked": CLIExitCode.BLOCKED,
+            "failed": CLIExitCode.FAILED,
+            "cancelled": CLIExitCode.CANCELLED,
+        }.get(classification),
+        model_calls_used=len(models),
+        retrieval_attempts_used=captures,
+        unassigned_retrieval_attempts_used=captures,
+        total_tokens=int(tokens.spent) if complete else None,
+        total_cost_usd=money.spent if complete else None,
+        known_token_subtotal=int(tokens.spent),
+        known_cost_subtotal_usd=money.spent,
+        cost_budget_limit_usd=money.limit,
+        token_usage_complete=complete,
+        cost_usage_complete=complete,
+        conservative_reserved_tokens=int(tokens.spent + tokens.committed),
+        conservative_reserved_cost_usd=add_usd(money.spent, money.committed),
+        supporting=_empty_progress("supporting").model_copy(
+            update={"status": "shared" if directions.support_enabled else "disabled"}
+        ),
+        opposing=_empty_progress("opposing").model_copy(
+            update={"status": "shared" if directions.challenge_enabled else "disabled"}
+        ),
+        final_brief=publication.text if released else None,
+        rendered_brief_hash=state.release.release_sha256 if released and state.release else None,
+        v3_metrics=values,
     )

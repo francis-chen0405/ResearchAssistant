@@ -173,8 +173,8 @@ def test_v2_migration_is_additive_idempotent_and_persists_canonical_artifacts(
             row[0]
             for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
-    assert CURRENT_SCHEMA_VERSION == 18
-    assert versions == list(range(1, 19))
+    assert CURRENT_SCHEMA_VERSION == 19
+    assert versions == list(range(1, 20))
     assert {"v2_run_identities", "v2_artifacts"} <= tables
     assert persisted.payload_json == canonical_v2_artifact_json(plan)
     assert persisted.payload_sha256 == v2_artifact_fingerprint(plan)

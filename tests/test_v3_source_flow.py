@@ -1,0 +1,225 @@
+"""Offline source-flow boundary regression."""
+
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+import pytest
+from pydantic import SecretStr
+from researchassistant.contracts.research_discovery import ScoutBatch, ScoutDecision, ScoutItem
+from researchassistant.providers.config import ExaConfig
+from researchassistant.providers.exa import ExaSearchAdapter
+from researchassistant.research.v3_source_flow import SourceFlow
+
+from test_v3_coordinator import next_round, session
+from test_v3_scout import FakeScout
+
+
+class SkipScout(FakeScout):
+    def generate(self, request):
+        self.sends += 1
+        return ScoutBatch(
+            run_id=request.run_id,
+            items=tuple(
+                ScoutItem(
+                    item_id=item.item_id, decision=ScoutDecision.SKIP, rationale="Not relevant"
+                )
+                for item in request.input_artifact.candidates
+            ),
+        )
+
+
+def test_skipped_page_completes_without_capture(tmp_path: Path) -> None:
+    with session(tmp_path / "flow.db", uuid4()) as (owner, _):
+        opened = next_round(owner, 1)
+        search = opened.searches[0]
+        client = httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200,
+                    json={
+                        "costDollars": {"total": 0.007},
+                        "results": [{"url": "https://example.org/report", "title": "Study"}],
+                    },
+                )
+            ),
+            base_url="https://api.exa.ai",
+        )
+        adapter = ExaSearchAdapter(ExaConfig(api_key=SecretStr("fake")), client=client)
+        page = owner.page(search, adapter).result()
+        scout = SkipScout(owner.budget)
+
+        def no_capture(*args):
+            raise AssertionError("skip must not capture")
+
+        flow = SourceFlow(owner, scout, no_capture, None, no_capture)
+        assert flow.process_page(search, page, capacity=1).outcome == "empty"
+        assert scout.sends == 1
+
+
+@pytest.mark.parametrize("count,denied", [(1, False), (2, False), (2, True)])
+def test_page_capture_analysis_and_replay(
+    tmp_path: Path, count: int, denied: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from researchassistant.contracts.v3_analysis import AnalysisResponse
+    from researchassistant.contracts.v3_common import fingerprint
+    from researchassistant.contracts.v3_findings import FindingsResponse
+    from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
+    from researchassistant.providers.config import CaptureConfig
+    from researchassistant.providers.llm import LLMStage
+
+    from test_v3_budget import Adapter
+    from test_v3_coordinator import capacity
+    from test_v3_grouped import judgment
+
+    class EmptyExtractor(Adapter):
+        def generate(self, request):
+            self.sends += 1
+            if request.stage == LLMStage.EXTRACTOR:
+                return FindingsResponse(
+                    candidates=[
+                        dict(
+                            measurement="effect",
+                            period="study period",
+                            scope="sites",
+                            kind="observed",
+                            proposition="The study measured an effect across sites.",
+                            primary=dict(sentence_id=2, end_id=2),
+                            supporting=None,
+                            contextual=None,
+                            material=False,
+                            pointers=[],
+                        )
+                    ]
+                )
+            return AnalysisResponse(
+                assessments=[judgment(fid) for fid, _ in request.input_artifact.findings]
+            )
+
+    run_id = uuid4()
+    with session(tmp_path / "capture.db", run_id) as (owner, _):
+        from researchassistant.research.v3_capacity import bounded_model_template
+
+        cap = capacity(owner.budget, 1)
+        scout_template = bounded_model_template(
+            cap.scout.model_copy(update={"size": count}), max_serialized_input_bytes=16000
+        )
+        opened = owner.advance(
+            cap.model_copy(update={"scout": scout_template, "available": count})
+        ).result()
+        search = opened.searches[0]
+        client = httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200,
+                    json={
+                        "costDollars": {"total": 0.007},
+                        "results": [
+                            {"url": f"https://example.org/report-{i}", "title": f"Study {i}"}
+                            for i in range(count)
+                        ],
+                    },
+                )
+            ),
+            base_url="https://api.exa.ai",
+        )
+        page = owner.page(
+            search, ExaSearchAdapter(ExaConfig(api_key=SecretStr("fake")), client=client)
+        ).result()
+        html = (
+            "<h2>Results</h2><p>Exact Claim measured a 5% effect in Zürich across the "
+            "participating sites during the complete study period, with researchers observing "
+            "comparable groups and carefully recording outcomes for all participants. "
+            + "The groups were similar at baseline. " * 50
+            + "</p>"
+        )
+        captures = []
+
+        def fetch(req):
+            captures.append(req)
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                content=(html + f"<p>Source {req.url.path}</p>").encode(),
+            )
+
+        acquisition = WigoloAcquisitionAdapter(
+            CaptureConfig(provider_name="fixture"),
+            source_client=httpx.Client(transport=httpx.MockTransport(fetch)),
+            host_resolver=lambda _: ("93.184.216.34",),
+        )
+
+        def quote(action, index, request):
+            base = capacity(owner.budget, 1).capture
+            return base.model_copy(
+                update={
+                    "owner": action.action_id,
+                    "index": index,
+                    "round_number": action.round_number,
+                    "bound": base.bound.model_copy(
+                        update={
+                            "request_sha256": fingerprint(
+                                acquisition.capture_input(request, owner.budget.run.raw_claim)
+                            )
+                        }
+                    ),
+                }
+            )
+
+        scout = FakeScout(owner.budget)
+        model = EmptyExtractor(owner.budget)
+        flow = SourceFlow(owner, scout, lambda: model, acquisition, quote)
+        if denied:
+            from decimal import Decimal
+
+            from researchassistant.providers.v3_admission import AdmissionDenied
+            from researchassistant.providers.v3_budget import Shortfall
+
+            reserve = flow._reserve_capture
+
+            def limited(work, work_id):
+                if work.index == 1:
+                    raise AdmissionDenied(
+                        Shortfall(
+                            resource="model/tokens",
+                            reason="limit",
+                            required=Decimal(1),
+                            available=Decimal(0),
+                            held=Decimal(0),
+                            committed=Decimal(1),
+                        )
+                    )
+                reserve(work, work_id)
+
+            monkeypatch.setattr(flow, "_reserve_capture", limited)
+        expected = count - int(denied)
+        first = flow.process_page(search, page, capacity=count)
+        assert first.outcome == "settled" and len(first.source_ids) == expected
+        assert len(set(first.source_ids)) == expected
+        from researchassistant.contracts.v3_pursuit import Target
+
+        assignment = owner.director.checkpoint().assignments[0]
+        target = Target(url=assignment.source.work_id.removeprefix("url:"))
+        assert flow._existing_source(target, assignment.direction).source == assignment.source
+        assert flow.process_page(search, page, capacity=count) == first
+        assert len(captures) == expected and scout.sends == 1
+        assert model.sends == 2 * expected
+        assert owner.director.checkpoint().settlements
+        from researchassistant.providers.v3_budget import BudgetRebind
+
+        with owner.budget._transaction() as (_, replay):
+            rebinds = [e for e in replay.events.values() if isinstance(e, BudgetRebind)]
+            assert len(rebinds) == 1
+            transferred = rebinds[0]
+            assert transferred.source.source_id == first.source_ids[0]
+            assert all(key in replay.budget.closed for key in transferred.keys)
+            assert all(key not in replay.budget.holds for key in transferred.keys)
+
+    with session(tmp_path / "capture.db", run_id) as (owner, _):
+        scout = FakeScout(owner.budget)
+        model = EmptyExtractor(owner.budget)
+        flow = SourceFlow(owner, scout, lambda: model, acquisition, quote)
+        if not denied:
+            assert flow.process_page(search, page, capacity=count) == first
+            assert scout.sends == model.sends == 0
+            assert len(captures) == count

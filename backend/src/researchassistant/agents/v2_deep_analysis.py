@@ -34,6 +34,7 @@ from researchassistant.agents.v2_evidence_analyst import (
 from researchassistant.agents.v2_extraction import run_v2_exact_extraction, snapshots_by_source
 from researchassistant.agents.v2_source_selection import _source_reservation
 from researchassistant.agents.v2_stage_checkpoint import checkpoint_hash, read_checkpoint
+from researchassistant.agents.v3_passages import PassageTask, frozen_request, prepare_source
 from researchassistant.common.money import add_usd, nonnegative_difference_usd
 from researchassistant.contracts.extraction import V2ExactExtractionResult, V2ExtractionState
 from researchassistant.contracts.models import (
@@ -63,9 +64,10 @@ from researchassistant.contracts.models import (
     V2SourceSelectionCandidate,
     V2SourceSelectionQueueResult,
 )
+from researchassistant.contracts.v3_actions import Assignment
 from researchassistant.evidence.evidence_core import validate_snapshot_integrity
 from researchassistant.evidence.report_identity import captured_body_key
-from researchassistant.providers.llm import LLMProvider, LLMStage
+from researchassistant.providers.llm import LLMProvider, LLMRequest, LLMStage
 from researchassistant.providers.run_scheduler import POLICY, RunScheduler
 from researchassistant.providers.v2_budget import (
     V2BudgetExceededError,
@@ -78,8 +80,10 @@ from researchassistant.providers.v2_budget import (
     read_v2_physical_call_audit,
 )
 from researchassistant.providers.v2_routing import V2RoutingConfig
+from researchassistant.providers.v3_admission import RunBudget
 from researchassistant.storage.sqlite_policy import overlapping_database_writes
 from researchassistant.storage.store import insert_v2_artifact, read_v2_artifact
+from researchassistant.storage.v3_checkpoint import Checkpoint
 
 V2_DEEP_ANALYSIS_BACKFILL_ARTIFACT_KEY = "phase-13-deep-analysis-backfill-analyzer-admission"
 V2_DEEP_ANALYSIS_MAX_WORKERS = POLICY.analysis.maximum
@@ -1639,3 +1643,28 @@ def _aware(value: datetime) -> datetime:
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def prepare_v3_analysis(budget: RunBudget, task: PassageTask) -> tuple[Assignment, LLMRequest]:
+    """Final queue and early workers share the same one-shot extraction assignment."""
+    assignment = prepare_source(
+        budget,
+        task.source,
+        task.origin_ids,
+        task.analyst,
+        preview=task.preview,
+        terms=task.terms,
+        measurements=task.measurements,
+        comparisons=task.comparisons,
+        input_limit=task.input_limit,
+    )
+    return assignment, frozen_request(budget, assignment)
+
+
+def analyze_v3_sources(
+    budget: RunBudget, assignments: tuple[Assignment, ...], provider: Callable[[], LLMProvider]
+) -> Checkpoint:
+    """Shared by early, ordinary and follow-up assignments under internal V3 execution."""
+    from researchassistant.agents.v3_group_workers import analyze
+
+    return analyze(budget, assignments, provider)

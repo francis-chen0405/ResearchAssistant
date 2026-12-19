@@ -1,0 +1,485 @@
+"""One Planner and one adaptive query path with the existing run budget."""
+
+from __future__ import annotations
+
+from collections import Counter
+from uuid import UUID, uuid5
+
+from pydantic import Field
+
+from researchassistant.agents.post_analysis_round import protect_v3_followup
+from researchassistant.agents.v2_initial_planner import (
+    _assemble_initial_plan,
+    load_initial_planner_prompt,
+)
+from researchassistant.agents.v3_director import Director, open_gaps, strategy_request
+from researchassistant.agents.v3_director_view import build_director_view
+from researchassistant.agents.v3_strategy_attempt import strategy_attempt
+from researchassistant.contracts.discovery_v2 import (
+    V2CompiledQueryAction,
+    V2ConceptGroup,
+    V2ProductDiscoveryPolicy,
+    V3ConceptualQuery,
+    discovery_id,
+)
+from researchassistant.contracts.model_contracts import DiscoveryProvider, SearchIntent
+from researchassistant.contracts.query_compiler import compile_query, conceptual_signature
+from researchassistant.contracts.query_planning import V2InitialPlannerConceptsOutput
+from researchassistant.contracts.research_planning import (
+    V2InitialPlannerInput,
+    V2InitialPlannerPolicy,
+)
+from researchassistant.contracts.search import SearchRequest, V3SearchRequest, metadata_page_size
+from researchassistant.contracts.v3_actions import Action, Gap, Proposal
+from researchassistant.contracts.v3_common import V3Model, digest, fingerprint
+from researchassistant.contracts.v3_director import Authorization
+from researchassistant.contracts.v3_transition import (
+    OpenRound,
+    SearchAction,
+    SearchAnswer,
+    SearchBrief,
+    SearchIntentRecord,
+)
+from researchassistant.providers.llm import GenerationSettings, LLMProvider, LLMRequest, LLMStage
+from researchassistant.providers.query_prices import request_cost
+from researchassistant.providers.v3_admission import RunBudget
+from researchassistant.providers.v3_budget import BudgetHold, BudgetRelease, ServiceBound, Work
+from researchassistant.research.v3_pages import page_work
+from researchassistant.storage import v3_transactions as journal
+from researchassistant.storage.v3_checkpoint import Checkpoint
+from researchassistant.storage.v3_progress import freeze_progress
+from researchassistant.storage.v3_transitions import two_misses
+
+
+class Capacity(V3Model):
+    """Complete adapter templates supplied by the downstream worker owners."""
+
+    scout: Work
+    capture: Work
+    extraction: Work
+    analysis: Work
+    selector: Work | None = None
+    available: int = Field(ge=0, le=60)
+
+
+class Unavailable(RuntimeError):
+    pass
+
+
+def providers(cp: Checkpoint) -> tuple[DiscoveryProvider, ...]:
+    remaining = {b.resource: b.remaining for b in cp.budget.balances}
+    return tuple(
+        p
+        for p in DiscoveryProvider
+        if any(
+            s.enabled
+            and s.provider == p.value
+            and s.request_limit
+            > sum(
+                1
+                for start in cp.budget.starts
+                if start.quote.work.stage == "page" and start.quote.work.bound.provider == p.value
+            )
+            and remaining.get(f"provider/{p.value}/calls", 0) > 0
+            and remaining.get(f"provider/{p.value}/usd", 0) >= request_cost(p, 1)
+            for s in cp.identity.settings.providers
+        )
+    )
+
+
+def policy(cp: Checkpoint) -> V2ProductDiscoveryPolicy:
+    thresholds = {s.name: s.value for s in cp.identity.settings.thresholds}
+    return V2ProductDiscoveryPolicy(
+        metadata_depth=thresholds.get("policy.metadata_depth", 50),
+        sources_per_direction_per_round=thresholds.get(
+            "policy.sources_per_direction_per_round", 20
+        ),
+        seed_expansion_enabled=cp.identity.settings.expansion_permissions.seed_expansion_enabled,
+    )
+
+
+def initial(
+    b: RunBudget, provider: LLMProvider, cp: Checkpoint
+) -> tuple[V2CompiledQueryAction, ...]:
+    run = b.run
+    # Derive Planner lanes from immutable controls, including on replay after a hold.
+    enabled = tuple(
+        p
+        for p in DiscoveryProvider
+        if any(
+            x.provider == p.value and x.enabled and x.request_limit for x in run.settings.providers
+        )
+    )
+    if not enabled:
+        raise Unavailable("capacity")
+    directions = run.settings.directions
+    data = V2InitialPlannerInput(
+        run_id=run.run_id,
+        raw_claim=run.raw_claim,
+        directions=directions,
+        discovery_providers=enabled,
+        search_lanes=V2InitialPlannerPolicy().search_lanes(directions, enabled, expanded_web=True),
+    )
+    prompt = load_initial_planner_prompt()
+    stage = LLMStage.PLANNER
+    request = LLMRequest(
+        run_id=run.run_id,
+        stage=stage,
+        prompt=prompt,
+        rendered_prompt=prompt.text + "\n" + data.model_dump_json(),
+        input_artifact=data,
+        input_artifact_ids=(run.run_id,),
+        requested_output_type=V2InitialPlannerConceptsOutput,
+        model_alias=b.routing.preflight().for_stage(stage).logical_alias,
+        generation=GenerationSettings(temperature=None),
+    )
+    response = V2InitialPlannerConceptsOutput.model_validate(
+        strategy_attempt(
+            b,
+            request,
+            provider,
+            owner=run.run_id,
+            round_number=1,
+            pre_dispatch=b.scheduler.check_cancelled,
+        )
+    )
+    plan = _assemble_initial_plan(
+        planner_input=data,
+        response=response,
+        prompt_version=prompt.version,
+        planned_at=b.clock(),
+        query_modes={p: mode(b, p) for p in enabled},
+        discovery_policy=policy(cp),
+    )
+    for focus in plan.claim_coverage_focus:
+        if focus.searchable:
+            for direction in directions.enabled_directions:
+                journal.append(
+                    b.path,
+                    run,
+                    Gap(
+                        run=run.ref,
+                        direction=direction,
+                        dimension=focus.dimension,
+                        unsupported_component=focus.claim_component,
+                    ),
+                    b.clock(),
+                )
+    return tuple(q.compiled_query for q in plan.searches if q.compiled_query)
+
+
+def mode(b: RunBudget, p: DiscoveryProvider) -> str:
+    return next(s.mode for s in b.run.settings.providers if s.provider == p.value)
+
+
+def page_request(s: SearchAction) -> SearchRequest:
+    c = s.compiled
+    p = c.conceptual_query.provider
+    return V3SearchRequest(
+        run_id=c.run_id,
+        provider=p,
+        intent=SearchIntent.ACADEMIC_STUDY
+        if p in {DiscoveryProvider.OPENALEX, DiscoveryProvider.ARXIV, DiscoveryProvider.PUBMED}
+        else SearchIntent.BROAD_WEB,
+        semantic=c.mode == "semantic",
+        query_text=c.query_text,
+        limit=s.limit,
+        compiled_query=c,
+    )
+
+
+def path_hold(
+    b: RunBudget,
+    plan_id: UUID,
+    capacity: Capacity,
+    pages: tuple[Work, ...],
+    search: Work | None,
+    targeted: bool,
+) -> BudgetHold:
+    n = pages[0].round_number
+
+    def slot(template: Work, owner: UUID) -> Work:
+        return template.model_copy(update={"owner": owner, "round_number": n})
+
+    owners = tuple(dict.fromkeys(p.owner for p in pages))
+    source = uuid5(plan_id, "source")
+    decision = protect_v3_followup(
+        b,
+        plan_id=plan_id,
+        director=None,
+        search_agent=search,
+        selector=slot(capacity.selector, plan_id) if capacity.selector else None,
+        pages=pages,
+        scout_batches=tuple(slot(capacity.scout, o) for o in owners),
+        capture=slot(capacity.capture, owners[0]),
+        extraction=slot(capacity.extraction, source),
+        analysis=slot(capacity.analysis, source),
+        scout_capacity=capacity.available,
+        targeted=targeted,
+    )
+    if not decision.hold:
+        raise Unavailable(
+            "capacity" if decision.rejected[-1].reason == "scout_capacity" else "budget"
+        )
+    return decision.hold
+
+
+def adaptive(
+    d: Director, provider: LLMProvider, auth: Authorization, cp: Checkpoint, capacity: Capacity
+) -> tuple[V2CompiledQueryAction, ...]:
+    b = d.budget
+    n = auth.origin_round + 1
+    owner = uuid5(auth.review_id, "search")
+    record = next(
+        (
+            e
+            for e in cp.rounds
+            if isinstance(e, SearchIntentRecord)
+            and e.review_id == auth.review_id
+            and e.brief.round_number == n
+        ),
+        None,
+    )
+    if not record:
+        enabled = providers(cp)
+        if not enabled:
+            raise Unavailable("capacity")
+        current = d.opportunities(cp)
+        view = build_director_view(
+            cp,
+            closed_gap_ids=tuple(
+                g.gap_id
+                for g in cp.history.gaps
+                if g.gap_id not in open_gaps(cp) or g.gap_id in current.closed
+            ),
+            leads=current.leads,
+            pending=current.pending,
+        )
+        previous = tuple(
+            s.compiled.query_text[:200]
+            for o in cp.rounds
+            if isinstance(o, OpenRound)
+            for s in o.searches
+        )
+        brief = SearchBrief(
+            view=view,
+            gap_ids=tuple(g.gap_id for g in view.gaps),
+            priorities=auth.decision.priorities,
+            strategy=auth.decision.strategy,
+            providers=enabled,
+            previous_queries=previous[-24:],
+            round_number=n,
+        )
+        record = SearchIntentRecord(review_id=auth.review_id, owner=owner, brief=brief)
+        journal.append(b.path, b.run, record, b.clock())
+    if record.review_id != auth.review_id:
+        raise Unavailable("stale")
+    request = strategy_request(
+        b, owner, record.brief, SearchAnswer, LLMStage.SEARCH_AGENT, "v3_search_v1.md"
+    )
+    plan_id = uuid5(owner, "minimum")
+    search = b.model_work(request, owner=owner, round_number=n)
+    if not any(s.quote.work.key == search.key for s in cp.budget.starts) and not any(
+        h.plan_id == plan_id for h in cp.budget.holds
+    ):
+        # A provisional page protects the cheapest eligible path until the model chooses lanes.
+        for p in sorted(record.brief.providers, key=lambda p: request_cost(p, 1)):
+            price = request_cost(p, 1)
+            bound = ServiceBound(
+                provider=p.value,
+                request_sha256=digest(str(owner)),
+                max_cost_usd=price,
+                basis="documented_free" if not price else "configured_upper_bound",
+                depth=1,
+            )
+            pages = tuple(
+                Work(owner=plan_id, round_number=n, stage="page", index=i, bound=bound)
+                for i in range(2 if p == DiscoveryProvider.PUBMED else 1)
+            )
+            try:
+                path_hold(b, plan_id, capacity, pages, search, True)
+                break
+            except Unavailable:
+                continue
+        else:
+            raise Unavailable("budget")
+
+    def current() -> None:
+        latest = d.checkpoint()
+        if d.current(latest) != auth or two_misses(latest.rounds):
+            raise Unavailable("stale")
+
+    output = SearchAnswer.model_validate(
+        strategy_attempt(b, request, provider, owner=owner, round_number=n, pre_dispatch=current)
+    )
+    cp = d.checkpoint()
+    hold = next((h for h in cp.budget.holds if h.plan_id == plan_id), None)
+    if hold:
+        pid = next(s.physical_id for s in cp.budget.starts if s.quote.work.key == search.key)
+        finish = next(f for f in cp.budget.finishes if f.physical_id == pid)
+        b.release(
+            BudgetRelease(
+                run=b.run.ref,
+                plan_id=plan_id,
+                keys=tuple(q.work.key for q in hold.quotes),
+                reason="planned",
+                evidence_sha256=fingerprint(finish),
+            )
+        )
+    current()
+    gaps = {g.gap_id: g for g in cp.history.gaps}
+    compiled = []
+    for i, item in enumerate(output.queries):
+        if (
+            item.gap_id not in {p.gap_id for p in record.brief.priorities}
+            or item.provider not in record.brief.providers
+        ):
+            raise ValueError("foreign search lane")
+        key = f"search/{n}/{i}"
+        c = item.concepts
+        q = V3ConceptualQuery(
+            run_id=b.run.run_id,
+            artifact_id=discovery_id(b.run.run_id, "V3ConceptualQuery", key),
+            identity_key=key,
+            required_concepts=tuple(
+                V2ConceptGroup(concept=g.concept, synonyms=g.aliases) for g in c.required_concepts
+            ),
+            methods=c.methods,
+            outcomes=c.outcomes,
+            purpose="gap",
+            provider=item.provider,
+            direction=gaps[item.gap_id].direction,
+            round_number=n,
+            target_gap_ids=(item.gap_id,),
+        )
+        compiled.append(
+            compile_query(
+                q,
+                mode=mode(b, item.provider),
+                requested_depth=policy(cp).metadata_depth,
+                policy=policy(cp),
+            )
+        )
+    return tuple(compiled)
+
+
+def transition(
+    d: Director, provider: LLMProvider, capacity: Capacity, auth: Authorization | None
+) -> OpenRound:
+    b = d.budget
+    cp = d.checkpoint()
+    opened = [o for o in cp.rounds if isinstance(o, OpenRound)]
+    n = len(opened) + 1
+    if (
+        n > 6
+        or two_misses(cp.rounds)
+        or not capacity.available
+        or capacity.scout.size > capacity.available
+        or len(cp.assignments) >= b.run.settings.round_limits.survivors_per_run
+    ):
+        raise Unavailable("capacity")
+    if not providers(cp) and not any(
+        q.work.round_number == n and q.work.stage == "page"
+        for h in cp.budget.holds
+        for q in h.quotes
+    ):
+        raise Unavailable("capacity")
+    if n > 1 and (
+        not auth
+        or auth != d.current(cp)
+        or auth.origin_round != n - 1
+        or auth.decision.intent not in {"broad", "targeted"}
+    ):
+        raise Unavailable("stale")
+    if n == 1 and auth:
+        raise ValueError("initial plan cannot consume a Director decision")
+    plans = adaptive(d, provider, auth, cp, capacity) if auth else initial(b, provider, cp)
+    plan_id = uuid5(b.run.run_id, f"round/{n}")
+    cp = d.checkpoint()
+    prior = [s.compiled for o in opened for s in o.searches]
+
+    def keys(c: V2CompiledQueryAction) -> tuple[object, ...]:
+        q = c.conceptual_query
+        return (
+            (q.provider, c.query_text.casefold()),
+            (q.provider, conceptual_signature(q, c.mode)),
+        )
+
+    seen = {k for c in prior for k in keys(c)}
+    lanes = Counter()
+    searches = []
+    pages = []
+    limits = b.run.settings.round_limits
+    remaining = min(
+        limits.raw_per_round, limits.raw_per_run - sum(s.limit for o in opened for s in o.searches)
+    )
+    for c in plans:
+        q = c.conceptual_query
+        lane = q.direction, q.provider
+        if not remaining or seen.intersection(keys(c)):
+            continue
+        if n >= 4 and (
+            lanes[lane] >= 2 or (not lanes[lane] and sum(k[0] == q.direction for k in lanes) >= 2)
+        ):
+            continue
+        if q.provider not in providers(cp) and not any(
+            h.plan_id == plan_id for h in cp.budget.holds
+        ):
+            continue
+        limit = min(
+            remaining,
+            c.effective_depth,
+            metadata_page_size(c),
+            25 if q.provider == DiscoveryProvider.EXA else 50,
+        )
+        # A smaller first page may be the only useful choice at the current provider balance.
+        if q.provider == DiscoveryProvider.EXA and not any(
+            h.plan_id == plan_id for h in cp.budget.holds
+        ):
+            available = cp.budget.balance("provider/exa/usd").remaining
+            while limit > 1 and request_cost(q.provider, limit) > available:
+                limit -= 1
+        action = Action(
+            run=b.run.ref,
+            action_id=uuid5(plan_id, fingerprint(c)),
+            kind="search",
+            round_number=n,
+            direction=q.direction,
+            input_sha256=fingerprint(c),
+            proposal=Proposal(
+                gap_ids=q.target_gap_ids,
+                rationale=auth.decision.strategy if auth else "Initial Planner",
+            ),
+            authorized_by="director" if auth else "planner",
+            reason="material_gap" if auth else "initial",
+        )
+        search = SearchAction(action=action, compiled=c, limit=limit)
+        req = page_request(search)
+        pages.append(page_work(b, action, req))
+        if q.provider == DiscoveryProvider.PUBMED:
+            pages.append(page_work(b, action, req, "metadata"))
+        searches.append(search)
+        remaining -= limit
+        lanes[lane] += 1
+        seen.update(keys(c))
+    if not searches:
+        raise Unavailable("no_path")
+    hold = path_hold(
+        b, plan_id, capacity, tuple(pages), None, bool(auth and auth.decision.intent == "targeted")
+    )
+    accepted = {q.work.owner for q in hold.quotes if q.work.stage == "page"}
+    if auth and d.current(d.checkpoint()) != auth:
+        raise Unavailable("stale")
+    with journal.budget_transaction(b.path, b.run) as (conn, replay):
+        b.scheduler.check_cancelled()
+        result = OpenRound(
+            baseline=freeze_progress(replay.checkpoint()),
+            number=n,
+            review_id=auth.review_id if auth else None,
+            plan_id=plan_id,
+            searches=tuple(s for s in searches if s.action.action_id in accepted),
+        )
+        journal.publish(conn, replay, result, b.clock())
+        for s in result.searches:
+            journal.publish(conn, replay, s.action, b.clock())
+    return result

@@ -34,7 +34,15 @@ from researchassistant.providers.llm import (
     ModelAlias,
     V2CancellationRequested,
 )
-from researchassistant.providers.pricing import conservative_token_estimate
+from researchassistant.providers.mimo import v3_minimum_input_tokens
+from researchassistant.providers.model_choices import (
+    ACTIVE_MODEL_STAGES,
+    V3SavedStageModels,
+    completion_limit_for,
+    v3_option_for,
+    v3_stage_key,
+)
+from researchassistant.providers.pricing import conservative_token_estimate, v3_price_cap
 from researchassistant.providers.run_scheduler import RunScheduler
 from researchassistant.providers.v2_routing import V2RoutingConfig
 from researchassistant.storage.store import (
@@ -67,6 +75,120 @@ class V2RunCeilings(StrictModel):
         default=V2_DEFAULT_TOTAL_COST_USD, gt=0, le=Decimal("20.00")
     )
     policy_identity: str = V2_BUDGET_POLICY_IDENTITY
+
+
+class StagePreflight(StrictModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    stage: str
+    choice: str
+    output_tokens: int
+    status: Literal["blocked", "conditional", "fits"]
+    resource: Literal["credential", "model", "cost", "tokens", "context"]
+    message: str
+    max_input_tokens: int = 0
+    output_reservation_usd: Decimal | None = None
+
+
+def v3_stage_checks(
+    selections: V3SavedStageModels,
+    ceilings: V2RunCeilings,
+    environment: Mapping[str, str],
+    *,
+    planner_input_tokens: int | None = None,
+) -> tuple[StagePreflight, ...]:
+    """Offline per-request feasibility, never authorization to spend or a run forecast."""
+    return tuple(
+        _stage_check(
+            stage,
+            selections,
+            ceilings,
+            environment,
+            planner_input_tokens if stage is LLMStage.PLANNER else None,
+        )
+        for stage in ACTIVE_MODEL_STAGES
+    )
+
+
+def _stage_check(
+    stage: LLMStage,
+    selections: V3SavedStageModels,
+    ceilings: V2RunCeilings,
+    environment: Mapping[str, str],
+    known_input: int | None,
+) -> StagePreflight:
+    key = v3_stage_key(stage)
+    label = {
+        "research_director": "Research Director",
+        "analyst": "Evidence Analyst",
+        "extractor": "Exact Extractor",
+    }.get(key, key.replace("_", " ").title())
+    alias = selections.for_stage(stage)
+    allowance = completion_limit_for(stage)
+    cost = ceilings.max_total_cost_usd
+    tokens = ceilings.max_total_tokens
+    if stage in (LLMStage.EXTRACTOR, LLMStage.ANALYST):
+        tokens = min(tokens, V2_DEEP_ANALYSIS_SOURCE_TOKEN_CAP)
+    prefix = f"{label} ({alias.value}, {allowance:,} output tokens, ${cost} cap)"
+    try:
+        option = v3_option_for(alias)
+    except ValueError as exc:
+        return StagePreflight(
+            stage=key,
+            choice=alias.value,
+            output_tokens=allowance,
+            status="blocked",
+            resource="model",
+            message=f"{prefix}. {exc}",
+        )
+    cap = v3_price_cap(option.model, price_version=option.price_version)
+    output = cap.upper_bound(0, allowance)
+    money_limit = int((cost - output) // cap.input_usd_per_token)
+    limits = {
+        "cost": money_limit,
+        "tokens": tokens - allowance,
+        "context": min(option.max_input_tokens, option.context_window - allowance),
+    }
+    resource = min(limits, key=limits.__getitem__)
+    limit = limits[resource]
+    credential, name = (
+        ("LUNA_API_KEY", "OpenAI") if option.provider == "openai" else ("MIMO_API_KEY", "MiMo")
+    )
+    minimum = known_input or v3_minimum_input_tokens(option, allowance)
+    if limit < minimum:
+        status = "blocked"
+        if resource == "cost":
+            required = cap.upper_bound(minimum, allowance)
+            detail = (
+                f"Reserving output costs ${output:f}. With input, reserve at least ${required:f}. "
+            )
+            detail += "Raise the model budget or select a cheaper model."
+        elif resource == "tokens":
+            detail = (
+                f"The {tokens:,} token limit cannot cover input and output. Raise the token limit."
+            )
+        else:
+            detail = "The context limit is exceeded. Shorten the input or choose a larger context."
+    elif not environment.get(credential, "").strip():
+        status, resource = "blocked", "credential"
+        detail = f"Add the {name} key in Search providers or choose a configured provider."
+    elif known_input is None:
+        status = "conditional"
+        detail = f"Up to {limit:,} input tokens before other spending. "
+        detail += "Actual requests are checked at dispatch."
+    else:
+        status = "fits"
+        detail = f"The initial {known_input:,} input token reservation fits."
+    return StagePreflight(
+        stage=key,
+        choice=alias.value,
+        output_tokens=allowance,
+        status=status,
+        resource=resource,
+        max_input_tokens=max(0, limit),
+        output_reservation_usd=output,
+        message=f"{prefix}. {detail}",
+    )
 
 
 class V2PhysicalCallStart(StrictModel):

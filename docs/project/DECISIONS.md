@@ -107,7 +107,7 @@ The user-approved [A–G fixes](../../.agent/plans/alpr-run-fixes-2026-10-01.md)
 The user-approved [discrimination-run fixes](../../.agent/plans/discrimination-run-fixes-2026-10-01.md) exclude unrelated findings from new claim admission under versioned policy. Ordinary attributed/scoped statements pass the existing qualification gate; a qualification repair stays within the bounded Analyst allowance. Extraction retains the complete source once in the rendered input and uses the original snapshot for exact quotations. Oversized sources remain subject to existing caps; source cap blocks may be skipped while run-wide exhaustion still stops work. No passage truncation or increased allowance is introduced. Optional cache-write telemetry distinguishes reported counts from conservative pricing assumptions; historical unknown values remain unknown. UI source counts and stopping disclosures are derived read-only, and conservative mirror warnings never merge immutable source families or imply independent replication.
 
 - Exact quotations, source provenance, separate Evidence Quality and Claim Fit scores, immutable Ledger/output artifacts, and deterministic final validation remain required. Analyzer Admission checks structure and policy; it is not independent proof of entailment.
-- The completed [database integrity verification](../verification/database-integrity-fixes.md) added schema 14 for nullable cache-token accounting fields. The [database review](../../.agent/plans/database-review-2026-10-03.md) advances writable databases through schema 18: migration 15 preserves cache-write tokens/cost basis, and migration 16 protects same-run ownership and referenced keys. Migration 17 adds measured history/evidence indexes. The approved October 15 fixes add migration 18 for v2 round-four admissions, preserving historical declarations, rows, triggers and indexes; read-only inspection supports schemas 7–18. Shared preflight rejects damaged schemas without repair; recognized writable upgrades retain verified recovery copies. History and status inspection use validated read-only access. Public reads own one validated snapshot; polling does not overlap requests. Retain full request-time validation and rollback journaling by default: the measured WAL speedup does not establish a safe checkpoint/sidecar lifecycle. Both modes have coherent-reader coverage. The default one-second SQLite wait produces retryable contention diagnostics without replaying provider calls or reservations. V2 research writes use a five-second SQLite wait while the run owns the database lock, from initialization and Planner startup through terminal publication. This covers progress-reader overlap before any provider dispatch; idle inspection keeps its one-second bound. Contention never replays an operation or provider request. See [SQLite status polling](../../.agent/plans/sqlite-status-polling.md).
+- The completed [database integrity verification](../verification/database-integrity-fixes.md) added schema 14 for nullable cache-token accounting fields. The [database review](../../.agent/plans/database-review-2026-10-03.md) advances writable databases through schema 18: migration 15 preserves cache-write tokens/cost basis, and migration 16 protects same-run ownership and referenced keys. Migration 17 adds measured history/evidence indexes. The approved October 15 fixes add migration 18 for v2 round-four admissions, preserving historical declarations, rows, triggers and indexes. Migration 19 adds V3 tables. Read-only inspection supports schemas 7–19. Shared preflight rejects damaged schemas without repair; recognized writable upgrades retain verified recovery copies. History and status inspection use validated read-only access. Public reads own one validated snapshot; polling does not overlap requests. Retain full request-time validation and rollback journaling by default: the measured WAL speedup does not establish a safe checkpoint/sidecar lifecycle. Both modes have coherent-reader coverage. The default one-second SQLite wait produces retryable contention diagnostics without replaying provider calls or reservations. V2 research writes use a five-second SQLite wait while the run owns the database lock, from initialization and Planner startup through terminal publication. This covers progress-reader overlap before any provider dispatch; idle inspection keeps its one-second bound. Contention never replays an operation or provider request. See [SQLite status polling](../../.agent/plans/sqlite-status-polling.md).
 - Desktop credentials remain in native macOS Keychain or Windows Credential Manager. Secrets are not placed in browser storage, logs, SQLite, exports, or child arguments. OpenAlex and optional PubMed API keys are sent to their respective upstream services in HTTPS query strings. Runtime data remains outside the application bundle and checkout.
 - Package metadata uses the Python distribution name `researchassistant`, version `0.1.0`; user-facing CLI and application copy use `ResearchAssistant`. Streamlit remains outside the base install and is installed only through `backend/requirements-legacy.txt`. The `dev` dependency set includes `httpx2` for Starlette tests; versions are constrained in `desktop/constraints.txt`.
 - Backend implementation modules use canonical `researchassistant.*` imports grouped by contracts, research, evidence, storage, platform support, runtime, and common helpers. Installed `models.py` and `store.py` facades in `backend/src/` preserve legacy imports; `backend/src/cli.py` preserves the script launcher after installation. The identity surface must cover the organized package sources and bundled PDF font bytes. If a source or executable change alters the exact run identity, new research must use a new run; saved history is never rewritten and remains available for inspection/export.
@@ -436,3 +436,337 @@ access problem. Provider errors, skipped work and missing parse outcomes cannot 
 research absence. Freeze one shared planning input before dispatch and replay it on
 resume. Existing novelty, recovery, continuation, pending-capture and budget gates
 remain the work authorization boundary; this context cannot admit evidence or close gaps.
+
+## Staged V3 run identity and round consumers
+
+The internal run owner selects the exact `researchassistant-v3` family only with
+an explicitly supplied settings snapshot. Historical strings ending in v3 still
+belong to their recorded families. Bind the original claim and executable bytes
+alongside resolved settings. Expansion actions inherit the parent's search round.
+The six rounds share 240 survivors, 1,000 raw results and the configured model
+ceilings. Each selection input still fits 24,000 tokens including overhead.
+
+Keep the following V2-only consumers on their original validators until the
+corresponding V3 reader and writer are connected together.
+
+| Phase | Consumers of bounded rounds and identities |
+| --- | --- |
+| 05–06 | Capture journals and acquisition ranking, discovery_v2, metadata_ranking, paper_identity, query_retrieval, v2_discovery, v2_acquisition, query_execution and page replay |
+| 07–08 | model_contracts query rounds, research_selection, model_evidence, v2_source_selection, v2_evidence_analyst, admission and ranking projections |
+| 09 | research_planning, research_gaps, research_coverage, research_round_four, adaptive handoffs/summaries, post_analysis_round, round_four_* authorization and reconciliation, discovery_store and v2_orchestrator diagnostics and replay |
+| 10 | neighborhood, seed_expansion, expansion origins and provider receipts |
+| 11 | source_leads keys and filters, live_contracts, live_progress, discovery_diagnostics, live_history, evidence_projection, result_reads, v2_final_output, release/export validators and generated renderer types for progress, leads and results |
+| 12 | Integrated startup and resume dispatch after the consumers above are ready |
+
+
+Schema 19 keeps the V2 run/source uniqueness rule. Only an intentional writable
+open can upgrade. The V3 manifest and identity are created together after the
+family check. `storage.v3_transactions.append` owns the transaction, including
+the journal revision and immutable finding, quotation, completion and release
+projections. The original revision survives exact replay. A receipt with
+`inserted=False` never grants another dispatch. A new intent still needs the
+run owner's capacity and spending authorization. An intent without a known
+outcome blocks automatic restart until reconciled.
+
+`read_checkpoint` reconstructs one run inside one validated read-only snapshot.
+Every group uses finding IDs bound to the saved selection and source, so the
+second group can settle independently. Completion requires an explicit outcome
+for every group, including withheld items. An empty extraction has no groups.
+The order record binds the prior live revision and release hash. Final content
+generation and verification belong to phase 11.
+
+## Progressive spending for internal V3 runs
+
+Use `research.v2_orchestrator._v3_budget_scope` for budgeted work under the run
+lock. Its `RunBudget` owns the one scheduler. A dispatch uses a raw adapter,
+without a V2 budget wrapper or a second route reservation. The policy identity
+is `researchassistant-v3-progressive-v1`. V2 still follows its original Governor,
+selection, early assessment and round-specific checks.
+
+- Build the complete templates with `model_work`. Identify a source before its
+  first hold and retain that UUID through assignment. Analyst index 0 or 1
+  identifies its position in the immutable extraction partition. Other steps
+  use stable action IDs. Give each physical service subrequest its own index,
+  adapter fee bound and digest. A zero fee needs an explicit free basis.
+- Use `protect_v3_followup` with pending Director, Search and selection steps.
+  Pass `None` for decisions already completed or selection skipped by all-fit.
+  Include every request needed for a provider page, a Scout batch per query,
+  capture and one source pair. Supply extra expected batches for forecast
+  sizing only. Use `protect_v3_source_queue` on the ordered outstanding pairs.
+  It tries all-fit first, then charges for selection and protects a viable prefix.
+- `choose` tests competing plans in downstream priority order. A hold protects
+  its concrete bounds. Only `dispatch_model` and `dispatch_service` acquire a
+  physical slot and convert work to a durable start. Recheck after settlement,
+  using the scheduler notification when a pending charge can make work fit.
+  A saved decision, repeated receipt or forecast never grants transport.
+- The journal binds a source start to its exact attempt and commits the outcome,
+  projections and accounting together. A missing outcome blocks automatic
+  resume. Reconcile a known response by its physical ID without resending.
+  Unknown usage keeps the whole commitment. Release only remaining planning
+  holds against the recorded reason and receipt. Cancellation closes unused
+  slots, leaving physical charges intact.
+- Use `read_checkpoint(...).budget.progress()` for numeric balances, forecast
+  errors, missing measurements and unusable results. The complete checkpoint
+  also contains private results. Each stage uses the latest 50 compatible
+  measured calls including this run once. Below ten observations the default
+  is the full selected bound. Otherwise reprice observed outputs at the new
+  uncached input with write fees and use nearest-rank p90. Physical admission
+  always uses the maximum. Historical V2 calls lack comparable identities.
+
+## Mapped capture for internal V3 runs
+
+Keep the legacy text-only normalization, response caps and snapshots for V2.
+Use `CaptureConfig` for V3. Bind the service request to
+`fingerprint(adapter.capture_input(request, run.raw_claim))`. After the
+action and hold, call `agents.v3_capture.capture_source` with the same work
+key, provider and request. The scheduler owns transport and browser leases.
+Each known alternate uses a separate authorized attempt. Read the completed
+`BudgetFinish.capture.snapshot` from the checkpoint. Missing outcomes remain
+unresolved. A failed parse or a page without readable text is an access limit.
+
+- `researchassistant-v3-select-v1` binds the exact claim digest and uses its
+  first 512 characters for inexpensive clues. The owned worker inspects up to
+  512 outline nodes and two opening pages already charged to the page budget.
+  With no useful structure it samples the first and last pages and evenly
+  spaced interior positions, rounding ties down. One slot takes the first page.
+  `extracted_pages` counts every pypdf extraction including missing or failed
+  text. `prescan_pages` is a subset. `table_pages` records separate layout work
+  on at most 12 retained candidates. Limits include 50,000 page references,
+  150 extraction calls, 100,000 whitespace-delimited source words, 4 MiB of
+  normalized text and 16 MiB of worker output. Tighter settings still bind.
+- `MappedSnapshot` preserves the normalized text SHA-256. Its ID additionally
+  binds the run, attempt, resolved URL and map fingerprint, including the
+  input bytes' digest, parser identity, selection policy and structural data.
+  `mapping.blocks` uses one-based PDF pages or null for web text. Coordinates
+  are zero-based Unicode character offsets with an exclusive end. Two newlines
+  separate blocks. Never quote across that join. `mapping.omissions` uses
+  inclusive physical page ranges. An optional start and end identify the lost
+  suffix in normalized page-local coordinates. `losses` records conversion,
+  parsing and other limits. Missing fields and unobserved sections are unknown.
+- For phase 06 use `contracts.v3_actions.mapped_passages(snapshot)` for ordered
+  sentence IDs and `snapshot.verify_span(start, end, text)` for an exact slice.
+  Probe windows and their immediate context must fit a single block. Never put
+  an entire large capture into a prompt simply because it was retained.
+- For phase 07 use `mapping.tables` and one-based `table.numeric_context(row,
+  column)` only after snapshot validation. It returns located cells and the
+  literal unit, currency and time markers it recognizes. Inspect the separate
+  title and note ranges too. PDF boxes are left, top, right, bottom in page
+  points. Unmapped cells and uncertain associations are for inspection only.
+  Never quote a serialized row or transfer a header to the next page.
+- For phase 10 use `mapping.links` for labels, spans and untrusted destinations.
+  Resolve relative destinations separately and reapply authorization, public
+  address validation and redirect policy. Converted Markdown has its own input
+  digest and cannot establish the original markup.
+
+## Offline retrieval for internal V3 runs
+
+- Use the run owner's `budget.retrieval.score(documents, queries)` for passages,
+  discovery or future reference matching. For isolated tests use a context-managed
+  `common.retrieval.LocalSearch(retrieval_settings())`. Each row corresponds to
+  a document, with one column per distinct query in first occurrence order.
+  The status gives the resource fingerprint, mode and reason. An evaluated miss
+  earns zero. Missing signals have no weight. If neither engine works, handle
+  `RetrievalUnavailable` as a capability failure. A failed lookup says nothing
+  about the claim. Only use this interface on appropriately bounded inputs.
+- Build with `python scripts/prepare_retrieval.py`. The resource manifest,
+  reference vector and NOTICE live in `backend/src/researchassistant/resources/retrieval`.
+  Verify the full distribution before packaging. The [base model](https://huggingface.co/BAAI/bge-small-en-v1.5)
+  declares MIT. Confirm redistribution rights for the [specific ONNX export](https://huggingface.co/Xenova/bge-small-en-v1.5/tree/ea104dacec62c0de699686887e3f920caeb4f3e3)
+  before shipping externally. The exporter does not give a separate license.
+  ONNX Runtime 1.20.1 has a macOS 13+ universal wheel. Validate the reference
+  vector on each target CPU. Packaged smoke requires both engines.
+- Early and final analysis share `agents.v3_passages.PassageTask`. Provide the
+  owned snapshot reference, recorded terms, completed preview when available,
+  origins and a measured first Analyst template. The assignment freezes
+  original offsets, segment and parent sentence IDs, component scores, preview,
+  mode, omissions and exact adapter hash. `frozen_request` supplies the identical
+  extraction view for repair. Never rebuild it from a search index.
+- Authorize each physical page through `research.v3_pages.page_work`, including
+  the PubMed summary step. Use `execute_pages` for the eligible set, then
+  `agents.v3_discovery.prepare_page_scout` with the owned query and page pairs.
+  The frozen plan holds ordinary ranks alongside adjusted ranks and excerpt
+  digests. Use `enhanced=False` in a separate matched test run for the ordinary
+  metadata control. Submit a batch with `scout_batch` and hand its result to
+  the rolling capture owner. Recovery reads completed results without replaying
+  callback side effects. Discovery text never supplies a capture or quotation.
+- Optional fields default off. Freeze `discovery.<provider>.extras`,
+  `.capability_verified` and `.price_verified` in ranking settings only after
+  confirming account access and no incremental charge under the standard Search
+  tariff. [Exa](https://exa.ai/pricing) auto search reserves the existing rounded
+  depth rate, with an explicit entitlement for depths over 25
+  (`discovery.exa.extended_depth_verified`). Use only [highlights](https://exa.ai/docs/reference/highlights)
+  in the same search. [Brave](https://brave.com/search/api/pricing/) web search
+  reserves $0.005 per request, including permitted extra snippets. Leave
+  `discovery.<provider>.storage` false without verified retention rights.
+  [Brave requires a custom plan](https://brave.com/search/api/) for storage.
+  Without retained bytes an interrupted page cannot be reconstructed from a
+  digest. Stop at that boundary if the original input is unavailable.
+
+## Internal V3 findings
+
+Use the shared early or final passage assignment with
+`agents.v3_analysis.analyst_template` for the minimum downstream route and
+schema hold. Call `agents.v2_deep_analysis.analyze_v3_sources` with assignments
+in priority order and a factory for independent, unbudgeted routed adapters.
+Every concrete request is priced and admitted through the same run owner.
+Ordinary V2 execution and historical contract-only checkpoints stay separate.
+
+- The Extractor requests inclusive segment IDs. Only continuous selected text
+  from one capture block can supply a role. Roles are displayed separately
+  in document order. The primary occurrence, proposition, measurement, period,
+  scope, kind and assignment determine identity. Attaching another verified
+  repetition cannot renumber siblings. Duplicate merging requires matching
+  explicit fields, proposition and literal numeric details. Attribution pointers
+  bind visible text only. They confer no authority to access a destination.
+- Read extraction failures and dropped spans from the attempt or extraction
+  issues. A measured, wholly invalid response can consume the second attempt.
+  A repair uses the identical adapter input. Each group has one Analyst attempt.
+  GroupSchedule freezes the ordered partition, input hashes, bounds and physical
+  IDs before work. Use Checkpoint.budget starts and finishes keyed by physical ID
+  for receipts, and source/<UUID>/calls and source/<UUID>/tokens for balances.
+  A pending intent is never permission to repeat a call.
+- Use `storage.v3_projection.read_evidence` for admitted items in frozen order.
+  It separates withheld records, unfinished groups, mirror and study warnings.
+  The journal remains authoritative. Damage to one derived quote or finding row
+  removes that finding from inspection. A broken journal or run identity blocks
+  the entire read. Pass `releasing=True` for strict pre-release and export
+  checks. Final order additionally checks assessed direction and admission IDs.
+  Use only the evidence collection for ranking. Count sources by ID, never by
+  group or quotation. Admission makes no study-independence claims.
+  Numeric matching is literal and limited to recognized notation. It
+  cannot establish truth, causal inference or semantic equivalence.
+
+## Internal V3 source ranking
+
+Use `storage.v3_projection.validated(checkpoint)` or `read_evidence(path, run_id)`
+for live order. Use `final_order(checkpoint, release_sha256)` to bind the same
+projection to the pre-release revision. The journal recomputes the entire
+order at write and replay. The enclosing brief's digest remains the release
+owner's responsibility. Contract-only assignments without retrieval retain
+their historical membership checks.
+
+- `recommendations.policy` is `researchassistant-v3-ranking-v1`. Iterate
+  `recommendations.combined` once per work. Its ordered finding references
+  include assessed relationship, integer hundredths and admission binding.
+  Resolve each against `evidence` by finding ID and source ID for the actual
+  quotes, limitations and search direction. Preserve work warnings and
+  `recommendations.limitations`. Shared data never changes the score.
+- Index `rankings` by work ID and direction. Each entry holds its one-based
+  position, recommendation flag, top contributor IDs, exact score and five
+  axis sums in Analyst order. The source is the best contributor's source.
+  Each finding retains its own provenance. Use `.display` and `.axes.display`
+  for half-up rendering. Use the exact ratio for Director comparisons.
+- Assessed support and challenge compete separately. Score ties within a
+  work prefer entailment, quality, original primary page and offsets, then
+  finding ID. The best three use 60, 25 and 15 divided by the weights present.
+  Work ties prefer the leading finding's score, entailment and quality, then
+  work ID. Combined order uses each work's best enabled result, followed by
+  unscored works in ID order. Source Selection never supplies ranking inputs.
+
+## Internal V3 Director and rounds
+
+Use one `_v3_round_scope` inside `_v3_budget_scope`. The latter owns the database
+lock, scheduler, retrieval runtime and accounting until workers drain. The old
+Gap Analysis stage name selects the Research Director route for its versioned
+prompt. V2 still uses its own Gap Analysis, Governor and four-round contracts.
+`V3SearchRequest` accepts the six-round conceptual query family separately.
+
+- Supply a current `Opportunities` projection and complete downstream `Capacity`
+  templates. The projection must be safe to call on the worker thread. Use
+  `advance` on changes and scheduler wakes, including when a returned future
+  completes. An empty startup queue has no review. Depletion or a transition
+  can prompt a decision after the four early assessments. Routine reviews use
+  five assessed sources and then eight more with material change. The last
+  journaled invocation uses an aware timestamp. Only durations use a local
+  monotonic clock. Re-evaluate after the 20-second routine cooldown.
+- Read `checkpoint.reviews` for frozen inputs, invocations, outcomes and
+  invalidations. Only a current `Authorization` can initiate follow-up.
+  An AI priority override must name a supplied eligible action and explain why.
+  A decision grants no physical transport. Replaying a paid response requires
+  matching request identity. Unknown exposure blocks further sends.
+- Read `checkpoint.rounds` for `SearchIntentRecord`, `OpenRound` and work
+  disposition. Round 1 consumes Planner concepts. Every subsequent round
+  consumes a Director decision and uses Search Agent. The model sees saved
+  observations and balances. Current admission protects a useful path, then
+  checks concrete requests. The owner reserves first-page capacity conservatively.
+  Hand a ready `page` result to `prepare_scout` without waiting for other pages.
+  Feed eligible survivors into the existing passage and analysis owners.
+  `refill` checks assignments and prior ownership before reserving a prefix.
+- `register_link` accepts verified, permitted phase 10 targets. A child
+  retains its parent's round and direction. A single `ExpansionGrant` can
+  cover an explicit second generation. Phase 10 owns target identification,
+  deduplication across provider identities and provider-specific quotas.
+  `recover` requires a frozen `RecoveryPlan` with at most two permitted
+  alternatives recorded in prior observations. Preserve every snapshot and
+  use the latest `RecoveryBinding` before assignment.
+- Call `complete(ActionDone(...))` only when an action can no longer produce
+  assignments. `reconcile` waits for those assignments and physical work.
+  `RoundSettled` records its action frontier and progress relative to the
+  starting evidence. Compare exact directional ratios against a quarter point.
+  An explicit admitted addressed-gap ID retires that gap from further searches.
+  Leads and access failures cannot retire it. Two adjacent settled misses stop
+  further searches regardless of arrival order. `Stopping` closes new work.
+  After drain, `FinalSettlement` records the terminal reason, unresolved gaps
+  and completed sources for later release consumers. An unknown outcome
+  cannot become an ordinary completed settlement.
+
+## Internal V3 citations and originals
+
+The internal round owner can investigate the current assignment locally and
+expand a specified relation. Keep these calls on the locked run. Ordinary
+research remains on V2. Use the following boundaries when connecting results
+and the product runner.
+
+- Read `checkpoint.pursuits` for parent, context, relation, pointer, target,
+  uncertainty and decision. Multiple origins can share one work. Schedule
+  only a pursuit with an action, using `prepare_link_scout`, the existing
+  Scout batch worker and `capture_link`, then the ordinary evidence pipeline.
+  Provider rows and link text cannot serve as quotations.
+- `Visits` reconstructs aliases, depths and distinct charges from the journal.
+  Freeze local decisions and their actions in one transaction. Screen up to
+  100 references, allow six automatic citation seeds with three targets each
+  across relations and two separate attributed traces per document. Automatic
+  depth is one. One Director extension names a parent and target up to depth
+  two. Neither a duplicate nor a restart creates a new allowance.
+- Use `citation_permissions` with explicitly cleared storage policies, shared
+  provider allowances and native credentials supplied only at dispatch.
+  Crossref validates exact bibliographies. OpenAlex supports exact records
+  and all three graph directions. PubMed/PMC and OpenCitations support links
+  in both directions. Semantic Scholar is fixture-only pending license and
+  retention clearance. Consult `providers/v3_citations.py` for pacing and
+  ceilings. Recheck terms, prices and eligibility before product activation.
+- Read `checkpoint.lookups` for intent, parsed receipts and skip reasons.
+  A lookup owns a versioned public request and a shared physical reservation.
+  Replay checks the stored bounded response and recomputes the targets.
+  Missing outcomes block dispatch. A known failure may supply the previous
+  receipt to request another eligible method. Never turn a trace into a search.
+- Exact resolution requires a consistent identifier or a unique normalized
+  full title, first author and year. Use `original_pairs` for presentation.
+  Preserve both citations and independent assessments, even if values,
+  denominators, scope or attribution differ.
+
+## Internal V3 publication and source reads
+
+The live-sources route selects the saved family. Its V3 revision binds the database,
+manifest status and checkpoint. Cursors bind that revision to the scope and page size.
+Live, all and trail reads use the same validated evidence projection. Only admitted
+findings appear in usable evidence. Missing study attribution stays unknown.
+
+The round owner publishes a validated `researchassistant-v3-release-v1` publication
+inside FinalOrder, with its ranking, evidence and settlement hashes. The terminal
+manifest update shares the journal transaction. A rank-only checkpoint cannot
+authorize export. Replay reconstructs publication before trusting the text, and
+recovery can restore the completion marker without starting research.
+
+## Fresh execution cutover boundary
+
+Settings preflight and the ability to read a saved V3 journal do not grant
+production execution authority. Until the existing run owner drives the V3
+discovery-to-release lifecycle under its shared lock, scheduler and accounting
+journal, keep normal desktop/API/CLI research on the existing V2 policy. Do
+not label a V2 run as V3 or execute V2 stages using V3 model routes. A supplied
+run ID is checked under the database lock before normal API/CLI provider
+construction; exact V2 claim and executable checks remain in the orchestrator.
+No user-visible mode switch is introduced. A durable cancellation request
+prevents the V3 release transaction from completing the manifest even if an
+in-memory cancellation callback has not yet observed it.

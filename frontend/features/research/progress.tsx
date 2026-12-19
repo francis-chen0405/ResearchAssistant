@@ -4,6 +4,7 @@ import type { RunSnapshot } from "@/lib/api";
 import { Meter } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { CancelRun, ResearchRecovery, type ResearchRecoveryProps } from "./connection";
+import { RankedSources, ResearchCounts } from "./ranked-sources";
 import { LiveSourceShortlist } from "./live-sources";
 import { formatCost } from "../shared/presentation";
 import { activitySentence, formatElapsed, phaseOf, phases } from "./phases";
@@ -52,20 +53,20 @@ export function ProgressView({
           <p className="activity" key={snapshot.stage + String(round)}>{activitySentence(snapshot.stage, round)}</p>
         </div>
         <div className="progress-hero-side">
-          <div className="spend">
+          {snapshot.v3_metrics ? <ResearchCounts snapshot={snapshot} /> : <div className="spend">
             <span className="spend-label">
               <strong>{formatCost(spent)}</strong>
               {cap != null && <> of {formatCost(cap)}</>} spent
             </span>
             {cap != null && <Meter value={spent} max={cap} label={`Model spend ${formatCost(spent)} of ${formatCost(cap)} cap`} />}
             {!snapshot.cost_usage_complete && <small className="subtle">Some usage is not reported yet; the cap still holds.</small>}
-          </div>
+          </div>}
           <CancelRun cancellation={recovery.cancellation} onCancel={recovery.onCancel} canCancel={recovery.canCancel} />
         </div>
       </header>
 
       <ol className="phases" aria-label="Research phases">
-        {phases.map((label, index) => (
+        {(snapshot.v3_metrics ? phases.map((v,i)=>i===6?"Research Director":v) : phases).map((label, index) => (
           <li
             key={label}
             className={current !== null && index < current ? "done" : index === current ? "current" : ""}
@@ -80,21 +81,21 @@ export function ProgressView({
       </ol>
 
       <dl className="counters">
-        <div><dt>Sources found</dt><dd>{found}</dd></div>
-        <div><dt>Sources read</dt><dd>{read}</dd></div>
-        <div><dt>Findings so far</dt><dd>{findings ?? "—"}</dd></div>
+        <div><dt>Sources found</dt><dd>{snapshot.v3_metrics ? snapshot.v3_metrics.unique_works ?? "—" : found}</dd></div>
+        <div><dt>Sources read</dt><dd>{snapshot.v3_metrics?.captures ?? read}</dd></div>
+        <div><dt>Findings so far</dt><dd>{snapshot.v3_metrics?.admitted_findings ?? findings ?? "—"}</dd></div>
       </dl>
 
       <div className="usage-row">
         <ModelUsageDisclosure snapshot={snapshot} />
       </div>
 
-      <LiveSourceShortlist
+      {snapshot.v3_metrics ? <RankedSources runId={snapshot.run_id} database={snapshot.db_path} watching={live} /> : <LiveSourceShortlist
         key={JSON.stringify([snapshot.db_path, snapshot.run_id])}
         runId={snapshot.run_id}
         database={snapshot.db_path}
         watching={live}
-      />
+      />}
     </motion.section>
   );
 }

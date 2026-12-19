@@ -8,7 +8,7 @@ from decimal import ROUND_UP, Decimal
 from pydantic import ConfigDict, Field
 
 from researchassistant.contracts.models import StrictModel
-from researchassistant.providers.model_choices import MODEL_OPTIONS
+from researchassistant.providers.model_choices import MODEL_OPTIONS, V3_PRICE_VERSION, V3ModelOption
 
 DIRECT_MIMO_PRICING_POLICY_VERSION = "xiaomi-mimo-price-cap-2026-08-10-v2"
 
@@ -163,3 +163,71 @@ def price_cap_from_environment(
 def conservative_token_estimate(text: str) -> int:
     """Return a deliberately conservative UTF-8 input estimate (one token/byte)."""
     return max(1, len(text.encode("utf-8")))
+
+
+def _v3_price_option(model: str, price_version: str) -> V3ModelOption:
+    # Consult the catalog at call time; historical V2 prices remain separate.
+    from researchassistant.providers.model_choices import V3_MODEL_OPTIONS
+
+    if price_version != V3_PRICE_VERSION:
+        raise ValueError("V3 pricing version is stale or unsupported; refresh the model catalog")
+    for option in V3_MODEL_OPTIONS:
+        if option.model == model and option.price_version == price_version:
+            return option
+    raise ValueError(f"No current V3 pricing for model {model!r}")
+
+
+def _validate_v3_tariff(provider: str, cache_retention: str, service_tier: str) -> None:
+    if service_tier != "default":
+        raise ValueError("Only the default V3 service tier is priced")
+    if cache_retention not in ("30m", "12h"):
+        raise ValueError("Unsupported V3 cache retention")
+    if provider != "openai" and cache_retention != "30m":
+        raise ValueError("Extended cache retention is not priced for this provider")
+
+
+def v3_price_cap(
+    model: str,
+    *,
+    price_version: str = V3_PRICE_VERSION,
+    cache_retention: str = "30m",
+    service_tier: str = "default",
+) -> ModelPriceCap:
+    """Conservative V3 reservation independent of any assumed cache hits.
+
+    Catalog caps cover the full-input long-context and write rates and retain
+    the existing output margin; the extended write tariff doubles input.
+    """
+    option = _v3_price_option(model, price_version)
+    _validate_v3_tariff(option.provider, cache_retention, service_tier)
+    input_multiplier = Decimal(2) if cache_retention == "12h" else Decimal(1)
+    return ModelPriceCap(
+        model=model,
+        input_usd_per_token=option.input_cap_per_million * input_multiplier / Decimal(1_000_000),
+        output_usd_per_token=option.output_cap_per_million / Decimal(1_000_000),
+    )
+
+
+def v3_cache_prices_for_route(
+    base_url: str,
+    model: str,
+    *,
+    price_version: str = V3_PRICE_VERSION,
+    cache_retention: str = "30m",
+    service_tier: str = "default",
+) -> CacheTokenPrices | None:
+    """Return exact standard rates only for a verified V3 endpoint and tariff."""
+    option = _v3_price_option(model, price_version)
+    _validate_v3_tariff(option.provider, cache_retention, service_tier)
+    if base_url != option.base_url:
+        return None
+    write_multiplier = Decimal("1.25") if option.provider == "openai" else Decimal(1)
+    if cache_retention == "12h":
+        write_multiplier *= 2
+    return CacheTokenPrices(
+        input_per_million=option.input_per_million,
+        cached_per_million=option.cached_input_per_million,
+        output_per_million=option.output_per_million,
+        cache_write_multiplier=write_multiplier,
+        long_context_threshold=272_000 if option.provider == "openai" else None,
+    )

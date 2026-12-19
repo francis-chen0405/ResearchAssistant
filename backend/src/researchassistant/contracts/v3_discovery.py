@@ -1,0 +1,132 @@
+"""Frozen discovery ranking. Excerpt digests permit replay without persisting text."""
+
+from typing import Literal, Self
+from uuid import UUID
+
+from pydantic import Field, model_validator
+
+from researchassistant.contracts.discovery_v2 import V3CompiledQueryAction
+from researchassistant.contracts.metadata_ranking import MetadataIdentityConflict, MetadataRank
+from researchassistant.contracts.model_contracts import DiscoveryProvider
+from researchassistant.contracts.research_directions import ResearchDirection
+from researchassistant.contracts.v3_common import Digest, Round, V3Model, V3RunRef
+from researchassistant.contracts.v3_pursuit import Target
+from researchassistant.contracts.v3_retrieval import RetrievalMode
+
+
+class V3PageQuery(V3Model):
+    """Typed query identity attached to one or more physical discovery pages."""
+
+    version: Literal["v3-page-query-v1"] = "v3-page-query-v1"
+    query_id: UUID
+    compiled_query: V3CompiledQueryAction
+
+    @property
+    def run_id(self) -> UUID:
+        return self.compiled_query.run_id
+
+    @property
+    def round_number(self) -> int:
+        return self.compiled_query.conceptual_query.round_number
+
+    @property
+    def direction(self) -> ResearchDirection:
+        return self.compiled_query.conceptual_query.direction
+
+    @property
+    def provider(self) -> DiscoveryProvider:
+        return self.compiled_query.conceptual_query.provider
+
+    @property
+    def query_text(self) -> str:
+        return self.compiled_query.query_text
+
+    @property
+    def targeted_gap_ids(self) -> tuple[str, ...]:
+        return self.compiled_query.conceptual_query.target_gap_ids
+
+
+class ExcerptVote(V3Model):
+    item_id: UUID
+    selected_sha256: Digest | None
+    bonus_points: float = Field(ge=0, le=5)
+    state: Literal["selected", "missing", "metadata_only", "retrieval_unavailable"]
+
+
+class LinkedDiscoveryPlan(V3Model):
+    """Frozen Scout assignment for a linked work, with no invented search query."""
+
+    run: V3RunRef
+    owner: UUID
+    round_number: Round
+    input_sha256: Digest
+    batches: tuple[tuple[UUID, ...], ...] = Field(min_length=1, max_length=10)
+    request_hashes: tuple[Digest, ...]
+
+    @model_validator(mode="after")
+    def valid_batches(self) -> Self:
+        ids = [item for batch in self.batches for item in batch]
+        if (
+            len(self.batches) != len(self.request_hashes)
+            or any(not 1 <= len(batch) <= 6 for batch in self.batches)
+            or len(ids) != len(set(ids))
+        ):
+            raise ValueError("invalid linked Scout batches")
+        return self
+
+
+class DiscoveryPlan(V3Model):
+    policy: Literal["researchassistant-v3-discovery-v1"] = "researchassistant-v3-discovery-v1"
+    run: V3RunRef
+    owner: UUID
+    round_number: Round
+    input_sha256: Digest
+    status: RetrievalMode | None
+    targets: tuple[tuple[UUID, Target], ...] = Field(
+        default=(), max_length=300, exclude_if=lambda v: not v
+    )
+    metadata: tuple[MetadataRank, ...] = Field(max_length=300)
+    ranks: tuple[MetadataRank, ...] = Field(max_length=300)
+    votes: tuple[ExcerptVote, ...] = Field(max_length=300)
+    conflicts: tuple[MetadataIdentityConflict, ...] = Field(max_length=600)
+    batches: tuple[tuple[UUID, ...], ...] = Field(max_length=60)
+    request_hashes: tuple[Digest, ...]
+    gap_ids: tuple[Digest, ...] = Field(max_length=6)
+
+    @model_validator(mode="after")
+    def consistent(self) -> Self:
+        items = {r.item_id: r for r in self.metadata}
+        votes = {v.item_id: v for v in self.votes}
+        ordered = [i for batch in self.batches for i in batch]
+        if (
+            len(dict(self.targets)) != len(self.targets)
+            or not set(dict(self.targets)) <= items.keys()
+            or any(not t.aliases for _, t in self.targets)
+            or len(items) != len(self.metadata)
+            or len(votes) != len(self.votes)
+            or len(self.ranks) != len(items)
+            or {r.item_id for r in self.ranks} != items.keys()
+            or votes.keys() != items.keys()
+            or tuple(r.rank for r in self.metadata) != tuple(range(1, len(items) + 1))
+            or self.ranks
+            != tuple(sorted(self.ranks, key=lambda r: (-r.score, items[r.item_id].rank)))
+            or len(ordered) != len(set(ordered))
+            or not set(ordered) <= items.keys()
+            or len(ordered) > 60
+            or len({items[i].work_key for i in ordered}) != len(ordered)
+            or len(self.batches) != len(self.request_hashes)
+            or any(not 1 <= len(batch) <= 6 for batch in self.batches)
+            or any(not set(c.item_ids) <= items.keys() for c in self.conflicts)
+        ):
+            raise ValueError("invalid V3 discovery membership")
+        for index, r in enumerate(self.ranks, 1):
+            origin = items[r.item_id]
+            vote = votes[r.item_id]
+            score = min(1.0, origin.score + vote.bonus_points / 100)
+            if (
+                r != origin.model_copy(update={"rank": index, "score": score})
+                or (vote.selected_sha256 is not None) != (vote.state == "selected")
+                or (vote.bonus_points and (not vote.selected_sha256 or not self.status))
+            ):
+                raise ValueError("invalid excerpt contribution")
+        return self

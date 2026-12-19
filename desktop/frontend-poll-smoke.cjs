@@ -29,6 +29,10 @@ async function main() {
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, reducedMotion: "reduce" });
     const page = await context.newPage();
+    const v3Mode = process.env.RESEARCHASSISTANT_V3_SMOKE === "1";
+    if (v3Mode) await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.__copiedQuote = text; } } });
+    });
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
 
@@ -70,6 +74,31 @@ async function main() {
     let recoveryTerminal = false;
     let cancelCalls = 0;
     let sourcePhase = 0;
+    let v3Phase = 0;
+    const v3Metrics = {
+      rounds: 6, actions: 8, logical_searches: 6, physical_attempts: 9,
+      screened_references: 27, unique_works: 27, captures: 2, analyzed_sources: 2,
+      admitted_findings: 2, quotes: 2, confirmed_studies: null, pending_groups: 1,
+      gaps: [], unresolved_gap_ids: null, stop: null,
+      budget: { balances: [], unresolved: [], unmeasured: [], unusable_results: 0, forecast_errors: [] },
+    };
+    const v3Quote = "A Unicode finding: café — 42%.";
+    const v3Row = (index) => {
+      const analyzed = index === 1 || (index === 2 && v3Phase > 0);
+      const recommended = analyzed && (index === 1 ? v3Phase < 2 : v3Phase >= 2);
+      return {
+        section: analyzed ? "analyzed" : "promising", work_id: `v3-work-${index}`,
+        title: `V3 evidence ${index}`, publisher: null, date: "2020",
+        url: `https://example.org/v3/${index}`, status: analyzed ? "analyzed" : "screening_pending",
+        partial: index === 2 && v3Phase === 1,
+        rankings: analyzed ? [{ direction: "support", position: recommended ? 1 : 6, score: "4.20", axes: ["4.00", "4.00", "4.00", "4.00", "5.00"], recommended }] : [],
+        findings: analyzed ? [{ finding_id: String(index).repeat(64), source_id: runId,
+          direction: "support", relationship: "supports", score: "4.20", proposition: `Finding ${index}`,
+          placement: null, limitations: ["A limitation"], quotes: [{ role: "primary", text: v3Quote,
+            location: "page 8", start: 0, end: v3Quote.length, page: 8, section: null, table_labels: [] }] }] : [],
+        warnings: [], originals: [],
+      };
+    };
     let releaseFirstRun = false;
     let firstReleased = false;
     let sourceCalls = 0;
@@ -273,6 +302,16 @@ async function main() {
           worker_active: false,
           message: "No active worker in this app. Saved progress and reservations are unchanged; resume with the original settings or start a new run.",
         });
+      } else if (v3Mode && pathname.endsWith("/live-sources")) {
+        const revision = String(v3Phase + 1).repeat(64);
+        const unchanged = url.searchParams.get("known") === revision && !url.searchParams.has("cursor");
+        const all = Array.from({ length: 27 }, (_, i) => v3Row(i + 1));
+        if (v3Phase >= 2) [all[0], all[1]] = [all[1], all[0]];
+        const offset = url.searchParams.has("cursor") ? 25 : 0;
+        body = { family: "researchassistant-v3", run_id: runId, revision, unchanged,
+          status: "running", released: false, release_sha256: null, metrics: unchanged ? null : v3Metrics,
+          items: unchanged ? [] : all.slice(offset, offset + 25), total: all.length,
+          all_total: all.length, next_cursor: !unchanged && offset === 0 ? "a".repeat(43) : null };
       } else if (pathname.endsWith("/live-sources")) {
         const id = pathname.split("/")[3];
         assert.equal(url.searchParams.get("db_path"), database);
@@ -299,7 +338,9 @@ async function main() {
         snapshotStartedResolve();
         snapshotStartedResolve = () => {};
         try {
-          if (recoveryMode) {
+          if (v3Mode) {
+            body = makeSnapshot("running", runId, { v3_metrics: v3Metrics });
+          } else if (recoveryMode) {
             assert.equal(request.method(), "GET");
             assert.equal(url.searchParams.get("db_path"), database);
             if (recoveryHealthy) body = makeSnapshot(recoveryTerminal ? "cancelled" : "running");
@@ -343,6 +384,39 @@ async function main() {
     armSnapshotStart();
     await page.getByRole("button", { name: "Start research", exact: true }).click();
     await snapshotStarted;
+    if (v3Mode) {
+      const sources = page.getByRole("region", { name: "Sources found so far", exact: true });
+      await sources.getByText("Analyzed", { exact: true }).waitFor();
+      await sources.getByText("Promising", { exact: true }).waitFor();
+      const first = sources.locator('[data-work-id="v3-work-1"]');
+      const second = sources.locator('[data-work-id="v3-work-2"]');
+      await first.getByText("★ Recommended").waitFor();
+      await sources.locator('[data-work-id="v3-work-27"]').waitFor();
+      v3Phase = 1;
+      await second.getByText(/partial|unfinished/i).first().waitFor();
+      await second.getByText("Findings", { exact: true }).click();
+      await second.getByText(v3Quote, { exact: true }).waitFor();
+      await second.getByRole("button", { name: "Copy quote" }).first().click();
+      assert.equal(await page.evaluate(() => window.__copiedQuote), v3Quote);
+      const copy = second.getByRole("button", { name: "Copy quote" }).first();
+      await copy.focus();
+      const update = page.waitForResponse(async (response) =>
+        response.url().includes(`/api/research/${runId}/live-sources`) &&
+        (await response.json()).revision === "3".repeat(64)
+      );
+      v3Phase = 2;
+      await update;
+      assert.equal(await copy.evaluate((element) => document.activeElement === element), true);
+      assert.equal(await first.getByText("★ Recommended").count(), 1, "Focused reading holds the prior revision");
+      await page.mouse.move(5, 5);
+      await page.locator("body").click({ position: { x: 5, y: 5 } });
+      await second.getByText("★ Recommended").waitFor();
+      assert.equal(await first.getByText("★ Recommended").count(), 0);
+      assert.equal(await second.count(), 1);
+      assert.deepEqual(errors, []);
+      console.log("PASS: V3 paginated live sources, promotion, partial finding, Unicode copy and recommendation reorder.");
+      return;
+    }
     await page.mouse.move(5, 5);
     await page.getByText("Temporary status outage", { exact: true }).waitFor();
     const sources = page.getByRole("region", { name: "Sources found so far", exact: true });

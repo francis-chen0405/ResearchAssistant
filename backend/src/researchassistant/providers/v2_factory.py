@@ -34,13 +34,19 @@ from researchassistant.providers.mimo import XiaomiMimoAdapter
 from researchassistant.providers.model_choices import (
     ACTIVE_MODEL_STAGES,
     StageModelSelections,
+    V3StageModelSelections,
+    v3_option_for,
 )
 from researchassistant.providers.openalex import OpenAlexSearchAdapter
 from researchassistant.providers.pubmed import PubMedSearchAdapter
 from researchassistant.providers.scraper import ScraperProvider
 from researchassistant.providers.search import SearchProvider
 from researchassistant.providers.serpsearch import SerpSearchAdapter
-from researchassistant.providers.v2_budget import RoutedV2LLMProvider, V2RunCeilings
+from researchassistant.providers.v2_budget import (
+    RoutedV2LLMProvider,
+    V2RunCeilings,
+    v3_stage_checks,
+)
 from researchassistant.providers.v2_routing import V2RoutingConfig
 from researchassistant.providers.web_search import WebSearchAdapter, WebSearchConfig
 from researchassistant.research.product_discovery import resolve_product_discovery
@@ -104,9 +110,14 @@ class V2ProductionFactoryConfig(StrictModel):
         ceilings: V2RunCeilings | None = None,
         wigolo: WigoloConfig | None = None,
         crossref_enabled: bool = False,
-        stage_models: StageModelSelections | None = None,
+        stage_models: StageModelSelections | V3StageModelSelections | None = None,
         research_controls: ResearchControls | None = None,
     ) -> V2ProductionFactoryConfig:
+        limits = ceilings or V2RunCeilings()
+        if isinstance(stage_models, V3StageModelSelections):
+            for check in v3_stage_checks(stage_models, limits, environment):
+                if check.status == "blocked":
+                    raise ValueError(check.message)
         enabled = set(discovery_providers)
         return cls(
             routing=V2RoutingConfig.from_environment(
@@ -114,7 +125,7 @@ class V2ProductionFactoryConfig(StrictModel):
                 repository_revision=repository_revision,
                 stage_models=stage_models,
             ),
-            ceilings=ceilings or V2RunCeilings(),
+            ceilings=limits,
             research_controls=research_controls,
             discovery_providers=discovery_providers,
             wigolo=wigolo or WigoloConfig(),
@@ -267,6 +278,11 @@ def build_v2_production_bundle(
                         else injected.mimo_v25_pro_llm or injected.mimo_v25_llm or injected.llm
                     ),
                     price_cap=config.routing.configuration_for_stage(stage).route.price_cap,
+                    v3_transport=(
+                        v3_option_for(config.routing.stage_models.for_stage(stage))
+                        if isinstance(config.routing.stage_models, V3StageModelSelections)
+                        else None
+                    ),
                     max_call_cost_usd=per_call_cost,
                     max_call_tokens=per_call_tokens,
                     expected_model_alias=config.routing.configuration_for_stage(

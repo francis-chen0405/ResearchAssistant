@@ -21,6 +21,7 @@ from researchassistant.contracts.models import (
     V2VerbatimQuoteSelection,
     VerbatimQuoteSelection,
 )
+from researchassistant.contracts.v3_capture import CAPTURE_VERSION, MappedSnapshot
 
 START_MARKER = "Start of Text"
 END_MARKER = "End of Text"
@@ -198,6 +199,11 @@ def build_source_snapshot(
 
 
 def validate_snapshot_integrity(snapshot: SourceSnapshot) -> bool:
+    if isinstance(snapshot, MappedSnapshot):
+        MappedSnapshot.model_validate(snapshot)
+        return True
+    if snapshot.normalization_version == CAPTURE_VERSION:
+        raise ValueError("missing capture map")
     expected_hash = compute_sha256(snapshot.normalized_text)
     if snapshot.snapshot_sha256 != expected_hash:
         raise ValueError("snapshot hash does not match normalized_text")
@@ -568,6 +574,8 @@ def verify_candidate_against_snapshot(
     if len(parsed_quote.segments) != len(candidate.segment_offsets):
         raise ValueError("candidate segment count does not match parsed quote block")
     for segment, offset in zip(parsed_quote.segments, candidate.segment_offsets, strict=True):
+        if isinstance(snapshot, MappedSnapshot):
+            snapshot.verify_span(offset.start_char, offset.end_char, segment)
         if snapshot.normalized_text[offset.start_char : offset.end_char] != segment:
             raise ValueError("candidate segment offsets do not match snapshot text")
 

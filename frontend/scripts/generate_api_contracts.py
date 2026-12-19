@@ -15,6 +15,8 @@ from typing import Any
 from pydantic import BaseModel
 
 from researchassistant.api.application import create_app
+from researchassistant.api.application_services.configuration import v3_model_options
+from researchassistant.api.dependencies import ApiDependencies
 from researchassistant.api.live_contracts import LiveRunSnapshot, ResearchTrailItem
 from researchassistant.api.live_service import LiveResearchController
 from researchassistant.api.runtime import ApiRuntime
@@ -34,6 +36,16 @@ def backend_contract() -> dict[str, Any]:
     app = create_app(runtime, load_keychain_on_start=False)
     document = app.openapi()
     schemas = document["components"]["schemas"]
+    # Include internal DTOs without changing published V2 operations. Schema generation
+    # never enters lifespan or reads the injected location.
+    internal = create_app(
+        runtime,
+        load_keychain_on_start=False,
+        dependencies=ApiDependencies(v3_preferences_path=Path("schema-only")),
+    ).openapi()
+    for name, schema in internal["components"]["schemas"].items():
+        if name not in schemas:
+            schemas[name] = schema
 
     # Wrap serializers can advertise an unstructured dict in serialization
     # OpenAPI. Their existing validation models describe the historical fields.
@@ -168,6 +180,12 @@ def render_contract(document: dict[str, Any]) -> str:
             )
             lines.append(f"  {json.dumps(method.upper() + ' ' + path)}: {ts_type(schema)};")
     lines.extend(["};", ""])
+    fallback = v3_model_options().model_dump(mode="json")
+    lines.append(
+        "export const settingsCatalog = "
+        + json.dumps(fallback, indent=2)
+        + ' satisfies ApiSchemas["V3ModelOptionsResponse"];\n'
+    )
     return "\n".join(lines)
 
 

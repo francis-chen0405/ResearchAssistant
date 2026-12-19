@@ -63,7 +63,8 @@ class BriefExportMetadata(StrictModel):
     format: BriefExportFormat
     generated_at: datetime
     exporter_version: str = Field(min_length=1)
-    research_controls: ResearchControls = DEFAULT_RESEARCH_CONTROLS
+    research_controls: ResearchControls | None = DEFAULT_RESEARCH_CONTROLS
+    controls_fingerprint: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
     _generated_at_is_aware = field_validator("generated_at")(
         lambda value: _require_aware(value, "generated_at")
@@ -87,55 +88,88 @@ def export_released_brief(
     """Write one local report only after re-verifying a released persisted run."""
     parsed_run_id = _parse_run_id(run_id)
     with open_read_only_store(db_path) as store:
-        v2_output = _read_v2_final_output(store.connection, parsed_run_id)
-        if v2_output is not None:
-            if not v2_output.release_validation.valid:
-                raise ValueError("only released runs with valid final validation may be exported")
-            final_brief = render_v2_final_output(v2_output)
-            rendered_hash = v2_output.release_validation.rendered_output_hash
+        from researchassistant.storage.v3_transactions import optional_checkpoint
+
+        state = optional_checkpoint(store, parsed_run_id)
+        if state is not None:
+            from researchassistant.contracts.model_contracts import RunStatus
+
+            manifest = store.read_run(parsed_run_id)
+            release = state.release
             if (
-                rendered_hash is None
-                or sha256(final_brief.encode("utf-8")).hexdigest() != rendered_hash
+                manifest.status is not RunStatus.COMPLETED
+                or release is None
+                or release.publication is None
             ):
-                raise ValueError("released v2 brief hash does not match reconstructed brief")
-        else:
-            result = inspect_provider_run(db_path, parsed_run_id, source=store.connection)
-            if result.status is not ProviderRunStatus.RELEASED:
-                raise ValueError("only released runs with valid final validation may be exported")
-            if result.validation_result is None or not result.validation_result.valid:
-                raise ValueError("only released runs with valid final validation may be exported")
-            if result.final_brief is None or result.rendered_brief_hash is None:
-                raise ValueError("released run has no reconstructable final brief")
-            final_brief = result.final_brief
-            rendered_hash = result.rendered_brief_hash
+                raise ValueError("only completed runs with a published brief may be exported")
+            final_brief = release.publication.text
+            rendered_hash = release.release_sha256
             if sha256(final_brief.encode("utf-8")).hexdigest() != rendered_hash:
-                raise ValueError("released brief hash does not match reconstructed brief")
-
-        # Keep the signed release immutable; new exports are rendered from the
-        # same admitted-evidence projection used by the result API.
-        if v2_output is not None:
-            from researchassistant.api.application_services.result_reads import (
-                read_evidence,
-            )
-
-            try:
-                display = read_evidence(db_path, parsed_run_id, source=store.connection)
-            except KeyError:
-                display = None
-            export_brief = (display.reading_aid_markdown if display else None) or _v2_reading_aid(
-                v2_output, display
-            )
-        else:
+                raise ValueError("released v3 brief hash does not match publication")
             export_brief = final_brief
-        timestamp = generated_at or datetime.now(UTC)
-        controls = _read_controls(store.connection, parsed_run_id)
+            timestamp = generated_at or datetime.now(UTC)
+            controls = None
+            controls_fingerprint = state.identity.settings.controls_fingerprint
+            exporter_version = "researchassistant-v3-release-v1"
+        else:
+            v2_output = _read_v2_final_output(store.connection, parsed_run_id)
+            if v2_output is not None:
+                if not v2_output.release_validation.valid:
+                    raise ValueError(
+                        "only released runs with valid final validation may be exported"
+                    )
+                final_brief = render_v2_final_output(v2_output)
+                rendered_hash = v2_output.release_validation.rendered_output_hash
+                if (
+                    rendered_hash is None
+                    or sha256(final_brief.encode("utf-8")).hexdigest() != rendered_hash
+                ):
+                    raise ValueError("released v2 brief hash does not match reconstructed brief")
+            else:
+                result = inspect_provider_run(db_path, parsed_run_id, source=store.connection)
+                if result.status is not ProviderRunStatus.RELEASED:
+                    raise ValueError(
+                        "only released runs with valid final validation may be exported"
+                    )
+                if result.validation_result is None or not result.validation_result.valid:
+                    raise ValueError(
+                        "only released runs with valid final validation may be exported"
+                    )
+                if result.final_brief is None or result.rendered_brief_hash is None:
+                    raise ValueError("released run has no reconstructable final brief")
+                final_brief = result.final_brief
+                rendered_hash = result.rendered_brief_hash
+                if sha256(final_brief.encode("utf-8")).hexdigest() != rendered_hash:
+                    raise ValueError("released brief hash does not match reconstructed brief")
+
+            # Keep the signed release immutable; new exports are rendered from the
+            # same admitted-evidence projection used by the result API.
+            if v2_output is not None:
+                from researchassistant.api.application_services.result_reads import (
+                    read_evidence,
+                )
+
+                try:
+                    display = read_evidence(db_path, parsed_run_id, source=store.connection)
+                except KeyError:
+                    display = None
+                export_brief = (
+                    display.reading_aid_markdown if display else None
+                ) or _v2_reading_aid(v2_output, display)
+            else:
+                export_brief = final_brief
+            timestamp = generated_at or datetime.now(UTC)
+            controls = _read_controls(store.connection, parsed_run_id)
+            controls_fingerprint = None
+            exporter_version = EXPORTER_VERSION
     metadata = BriefExportMetadata(
         run_id=str(parsed_run_id),
         rendered_brief_hash=rendered_hash,
         format=export_format,
         generated_at=timestamp,
-        exporter_version=EXPORTER_VERSION,
+        exporter_version=exporter_version,
         research_controls=controls,
+        controls_fingerprint=controls_fingerprint,
     )
     destination = Path(output_path).expanduser().absolute()
     if destination.suffix.lower() != _suffix_for(export_format):
@@ -493,8 +527,12 @@ def _markdown(brief: str, metadata: BriefExportMetadata) -> str:
         f"rendered_brief_hash: {metadata.rendered_brief_hash}\n"
         f"generated_at: {timestamp}\n"
         f"exporter_version: {metadata.exporter_version}\n"
-        f"research_controls: {metadata.research_controls.canonical_json()}\n"
-        "-->\n\n"
+        + (
+            f"research_controls: {metadata.research_controls.canonical_json()}\n"
+            if metadata.research_controls is not None
+            else f"controls_fingerprint: {metadata.controls_fingerprint}\n"
+        )
+        + "-->\n\n"
     )
     warning = (
         "> **Human review required:** The recorded hash identifies the saved released brief. "

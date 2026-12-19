@@ -1,11 +1,14 @@
-import { useState } from "react";
-import { type Configuration, type ModelOptions, type ServiceDiagnostic } from "@/lib/api";
+import { useState, type ComponentProps } from "react";
+import type { Configuration, ModelOptions, ServiceDiagnostic } from "@/lib/api";
 import { Dialog } from "@/components/dialog";
 import { ProviderSetup } from "@/components/provider-setup";
 import { Banner, Button, Switch } from "@/components/ui";
 import { Icon } from "@/components/icons";
-import { MAX_RUN_TOKENS, type Settings } from "./settings";
+import { MAX_RUN_TOKENS, budgetOptions, type Settings } from "./settings";
 import { useHistoryImport } from "./use-history-import";
+import { useSettingsSave } from "./use-settings-save";
+import { useConfiguration } from "./use-configuration";
+import { RetrievalOptions } from "./retrieval-options";
 import { ModelSelection } from "./model-selection";
 import { useTheme, type ThemeChoice } from "./theme";
 
@@ -48,7 +51,49 @@ function Segmented<T extends string | number>({
   );
 }
 
-export function AdvancedPanel({
+type PanelProps = Omit<ComponentProps<typeof SettingsContent>, "save">;
+
+export function AdvancedPanel(props: PanelProps) {
+  return props.settings.settingsVersion
+    ? <DraftPanel {...props} />
+    : <SettingsContent {...props} />;
+}
+
+function DraftPanel(props: PanelProps) {
+  const [draft, setDraft] = useState(props.settings);
+  const [error, setError] = useState("");
+  const [offline, setOffline] = useState(false);
+  const { saving, submit, saveError, canClose } = useSettingsSave(
+    draft, props.settings.revision, saved => {
+      props.onSettings(saved);
+      props.onClose();
+    },
+  );
+  const { configuration, refreshConfiguration } = useConfiguration(draft, setDraft, setOffline, setError);
+  const unresolved = Object.values(draft.stageModels).some(id =>
+    !props.modelOptions.choices.some(choice => choice.id === id && !choice.unavailable_reason));
+  const blocked = configuration?.stage_checks?.find(check =>
+    check.status === "blocked" && check.resource !== "credential");
+  const disabled = props.active || unresolved || !!blocked || offline || !configuration?.stage_checks;
+  return <SettingsContent {...props} settings={draft}
+    configuration={configuration}
+    active={props.active || saving}
+    onClose={() => { if (canClose()) props.onClose(); }}
+    onSettings={setDraft}
+    onImportedDatabase={dbPath => setDraft(current => ({...current, dbPath, runId: ""}))}
+    onProvidersSaved={async message => {
+      await Promise.all([props.onProvidersSaved(message), refreshConfiguration()]);
+    }}
+    save={{
+      submit: async () => { if (!disabled) await submit(); },
+      saving, disabled, retry: offline ? refreshConfiguration : undefined,
+      message: saveError || error || (offline ? "Could not check settings." : unresolved ?
+        "Replace retired or unavailable choices in Models." : blocked && "Review the spending and token limits in Models."),
+    }}
+  />;
+}
+
+function SettingsContent({
   settings,
   configuration,
   modelOptions,
@@ -61,7 +106,9 @@ export function AdvancedPanel({
   onClose,
   onService,
   onProvidersSaved,
+  save,
 }: {
+  save?: { submit: () => Promise<void>; saving: boolean; disabled: boolean; message?: string; retry?: () => Promise<void> };
   settings: Settings;
   configuration: Configuration | null;
   modelOptions: ModelOptions;
@@ -84,7 +131,7 @@ export function AdvancedPanel({
   const setupNeeded = Boolean(configuration && !configuration.configured);
   return (
     <Dialog title="Settings" onClose={onClose} wide>
-      <div className="settings-layout">
+      <div className={save ? "settings-layout settings-draft" : "settings-layout"}>
         <nav className="settings-nav" aria-label="Settings sections">
           {sections.map((item) => (
             <button
@@ -100,7 +147,7 @@ export function AdvancedPanel({
           ))}
         </nav>
         <div className="settings-body">
-          {active && (
+          {active && !save?.saving && (
             <Banner tone="info" title="Settings are locked while research runs">
               <p>Changes would not apply to the run in progress. They unlock when it finishes or is cancelled.</p>
             </Banner>
@@ -109,7 +156,9 @@ export function AdvancedPanel({
           {section === "defaults" && (
             <section className="settings-section" aria-labelledby="settings-defaults">
               <h3 id="settings-defaults">Research defaults</h3>
-              <p className="subtle">Direction and spend cap are chosen on the New research page for each run.</p>
+              <p className="subtle">{save
+                ? "Set the model budget in Models. Choose a direction when starting research."
+                : "Direction and spend cap are chosen on the New research page for each run."}</p>
               <div className="setting">
                 <div className="setting-copy">
                   <strong>Sources per side, per round</strong>
@@ -143,6 +192,7 @@ export function AdvancedPanel({
                 onChange={(value) => update("seedExpansionEnabled", value)}
                 disabled={active}
               />
+              {save && <RetrievalOptions settings={settings} modelOptions={modelOptions} onSettings={onSettings} disabled={active} />}
               <Switch
                 label="Crossref metadata enrichment"
                 description="Check DOI details for sources found. Crossref provides metadata only, not evidence."
@@ -233,9 +283,19 @@ export function AdvancedPanel({
 
           {section === "models" && (
             <section className="settings-section" aria-labelledby="settings-models">
-              <h3 id="settings-models">Models</h3>
-              <p className="subtle">Each research step can use a different model. The defaults suit most claims.</p>
+              <div className="settings-model-heading">
+                <h3 id="settings-models">Models</h3>
+                {save && <label>
+                  <span>Model budget per run</span>
+                  <select value={settings.maxCost} disabled={active}
+                    onChange={event => update("maxCost", event.target.value)}>
+                    {budgetOptions(settings.maxCost).map(cost => <option key={cost} value={cost}>{"$" + cost}</option>)}
+                  </select>
+                </label>}
+              </div>
+              {!save && <p className="subtle">Each research step can use a different model. The defaults suit most claims.</p>}
               <ModelSelection
+                checks={configuration?.stage_checks}
                 idPrefix="stage-model"
                 settings={settings}
                 modelOptions={modelOptions}
@@ -265,6 +325,13 @@ export function AdvancedPanel({
           )}
         </div>
       </div>
+      {save && <div className="settings-actions">
+        {save.message && <span role="alert">{save.message}</span>}
+        {save.retry && <Button onClick={() => void save.retry?.()}>Retry check</Button>}
+        <Button onClick={onClose} disabled={save.saving}>Cancel</Button>
+        <Button variant="primary" disabled={active || importing || save.disabled}
+          onClick={() => void save.submit()}>{save.saving ? "Saving…" : "Save settings"}</Button>
+      </div>}
     </Dialog>
   );
 }

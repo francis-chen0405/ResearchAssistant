@@ -50,11 +50,13 @@ function hookHarness(relative, api, options = {}) {
     }).outputText;
     vm.runInNewContext(code, {
       exports: compiled.exports, AbortController, Error, Set, Promise, URL,
+      ...options.environment,
       process: { env: {} }, window: options.clock ?? { setTimeout, clearTimeout },
       fetch: options.fetch ?? fetch,
       Date: options.clock ? class extends Date { static now() { return options.clock.now; } } : Date,
       require(name) {
         if (name === "react") return react;
+        if (name.endsWith(".module.css")) return { default: {} };
         if (name === "react/jsx-runtime") return { jsx: (type, props) => ({ type, props }),
           jsxs: (type, props) => ({ type, props }), Fragment: "Fragment" };
         if (name === "./dialog") return { Dialog: "Dialog" };
@@ -1337,4 +1339,228 @@ test("reset during duplicate-run snapshot lookup ignores its late ownership resu
   assert.equal(research.activeRun, null);
   assert.equal(research.snapshot, null);
   assert.equal(research.busy, false);
+});
+
+test("internal Settings maps unique models to exact efforts, including retired and fixed transitions", () => {
+  const { fallbackCatalog } = hookHarness("lib/api.ts", {}).exports;
+  const harness = hookHarness("features/preferences/model-selection.tsx", {});
+  let settings = { stageModels: { ...fallbackCatalog.defaults, gap_analysis: "gpt-6-sol-high" } };
+  const render = () => harness.render("ModelSelection", {
+    settings, modelOptions: fallbackCatalog, idPrefix: "stage", onSettings(next) { settings = next; },
+  });
+  const selects = () => elementNodes(render()).filter(node => node.type === "select");
+  const field = name => selects().find(node => node.props["aria-label"] === name);
+  const values = name => elementNodes(field(name)).filter(node => node.type === "option").map(node => node.props.value);
+  const change = (name, value) => field(name).props.onChange({ target: { value } });
+  assert.equal(selects().length, 13);
+  assert.match(JSON.stringify(render()), /Replace the retired model/);
+  assert.deepEqual(values("Planner model"), [
+    "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra", "mimo-v2.6-pro", "mimo-v2.6-flash",
+  ]);
+  assert.deepEqual(values("Planner reasoning"), ["low", "medium", "high", "xhigh", "max"]);
+  change("Research Director model", "gpt-6.1-terra");
+  assert.equal(settings.stageModels.gap_analysis, "gpt-6.1-terra-high");
+  change("Research Director reasoning", "max");
+  change("Research Director model", "gpt-6.2-sol");
+  assert.equal(settings.stageModels.gap_analysis, "gpt-6.2-sol-max");
+  change("Scout model", "mimo-v2.6-pro");
+  assert.equal(field("Scout reasoning"), undefined);
+  assert.match(JSON.stringify(render()), /High to fixed thinking/);
+  change("Scout model", "gpt-6-luna");
+  assert.equal(settings.stageModels.scout, "gpt-6-luna-high");
+  assert.match(JSON.stringify(render()), /fixed thinking to High/);
+  assert.equal(settings.stageModels.planner, "gpt-6-luna-xhigh");
+});
+
+test("internal hydration preserves retired choices through a late catalog without autosaving", async () => {
+  const { fallbackCatalog } = hookHarness("lib/api.ts", {}).exports;
+  const saves = [];
+  let finish;
+  const harness = hookHarness("features/preferences/use-preferences.ts", {
+    preferences: async () => ({ settingsVersion: "research-settings-1", revision: 0,
+      stageModels: { ...fallbackCatalog.defaults, planner: "gpt-5.6-terra-high" } }),
+    modelOptions: () => new Promise(resolve => { finish = resolve; }),
+    savePreferences: async settings => saves.push(settings),
+  }, { trackEffects: true });
+  const notify = () => {};
+  const render = () => harness.render("usePreferences", notify);
+  render();
+  const cleanups = harness.runEffects();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const loaded = render();
+  assert.equal(loaded.preferencesStatus, "ready");
+  assert.equal(loaded.modelOptions.choices.length, 22);
+  loaded.setSettings(current => ({ ...current, stageModels: { ...current.stageModels, scout: "gpt-6-luna-max" } }));
+  finish(fallbackCatalog);
+  await new Promise(setImmediate);
+  const current = render();
+  assert.equal(current.settings.stageModels.planner, "gpt-5.6-terra-high");
+  assert.equal(current.settings.stageModels.scout, "gpt-6-luna-max");
+  cleanups.push(...harness.runEffects());
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.equal(saves.length, 0);
+  cleanups.forEach(dispose => dispose?.());
+});
+
+test("V3 checks follow the budget even if a stale model check finishes last", async () => {
+  const requests = [];
+  const harness = hookHarness("features/preferences/use-configuration.ts", {
+    configuration: (_models, _providers, _signal, limits) =>
+      new Promise(resolve => requests.push({ limits, resolve })),
+  });
+  const noChange = () => {};
+  const render = maxCost => {
+    const result = harness.render("useConfiguration", {
+      settingsVersion: "research-settings-1", stageModels: { planner: "gpt-6.3-astra-high" },
+      maxCost, maxTokens: 500000, maxCalls: 160,
+    }, noChange, noChange, noChange);
+    harness.runLayoutEffects();
+    return result;
+  };
+  const old = render("0.20").refreshConfiguration();
+  const current = render("2.00").refreshConfiguration();
+  assert.deepEqual(requests.map(request => request.limits.maxCost), ["0.20", "2.00"]);
+  requests[1].resolve({ configured: true, stage_checks: [{status: "conditional"}] });
+  await current;
+  requests[0].resolve({ configured: false, stage_checks: [{status: "blocked"}] });
+  await old;
+  assert.equal(render("2.00").configuration.stage_checks[0].status, "conditional");
+  assert.equal(render("0.20").configuration, null);
+});
+
+for (const outcome of ["edit", "dispose", "supersede", "save"]) {
+  test(`V3 pending save respects editor ownership on ${outcome}`, async () => {
+    const writes = [], published = [];
+    const harness = hookHarness("features/preferences/use-settings-save.ts", {
+      savePreferences: settings => new Promise(resolve => writes.push({settings, resolve})),
+    });
+    const original = { maxCost: "0.20", revision: 0, runId: "local-only" };
+    const render = (settings, revision) => {
+      const result = harness.render("useSettingsSave", settings, revision, value => published.push(value));
+      harness.commitEffects();
+      return result;
+    };
+    const current = render(original, 0);
+    const inFlight = current.submit();
+    await current.submit();
+    assert.equal(writes.length, 1);
+    assert.ok(!("runId" in writes[0].settings));
+    assert.equal(current.canClose(), false);
+    if (outcome === "dispose") harness.dispose();
+    if (outcome === "edit") render({ ...original, maxCost: "2.00" }, 0);
+    if (outcome === "supersede") render(original, 1);
+    writes[0].resolve({ ...writes[0].settings, revision: 1 });
+    await inFlight;
+    assert.equal(published.length, Number(outcome === "save"));
+    if (outcome === "save") assert.equal(published[0].runId, original.runId);
+    assert.equal(current.canClose(), true);
+    harness.dispose();
+  });
+}
+
+test("saved citation permissions never toggle text search or local semantic retrieval", () => {
+  const { fallbackCatalog } = hookHarness("lib/api.ts", {}).exports;
+  const harness = hookHarness("features/preferences/retrieval-options.tsx", {});
+  let settings = { seedExpansionEnabled: true, semanticRetrieval: true, citationProviders: [],
+    useExa: true, useSerper: true, useOpenAlex: false };
+  const render = () => elementNodes(harness.render("RetrievalOptions", {
+    settings, modelOptions: fallbackCatalog, onSettings: next => { settings = next; },
+  }));
+  const inputs = render().filter(node => node.type === "input");
+  assert.equal(inputs.length, 6);
+  const openAlex = 1 + fallbackCatalog.citation_providers.findIndex(provider => provider.id === "openalex");
+  inputs[openAlex].props.onChange({ target: { checked: true } });
+  assert.deepEqual([...settings.citationProviders], ["openalex"]);
+  assert.ok(!settings.useOpenAlex && settings.useExa && settings.useSerper);
+  render().find(node => node.type === "input").props.onChange({ target: { checked: false } });
+  assert.equal(settings.semanticRetrieval, false);
+  settings = { ...settings, seedExpansionEnabled: false };
+  assert.equal(render().find(node => node.type === "fieldset").props.disabled, true);
+  assert.deepEqual([...settings.citationProviders], ["openalex"]);
+});
+
+test("versioned preference responses accept saved aliases and reject invalid pairs before hydration", async () => {
+  let response;
+  const { researchApi, fallbackCatalog } = hookHarness("lib/api.ts", {}, {
+    fetch: async () => ({ ok: true, json: async () => response }),
+  }).exports;
+  const { gap_analysis, ...otherStages } = fallbackCatalog.defaults;
+  response = { settingsVersion: "research-settings-1", revision: 0, semanticRetrieval: true,
+    citationProviders: [], stageModels: { ...otherStages, research_director: gap_analysis } };
+  assert.equal((await researchApi.preferences()).stageModels.gap_analysis, "gpt-6-luna-xhigh");
+  response.stageModels.research_director = "gpt-6-sol-high";
+  assert.equal((await researchApi.preferences()).stageModels.gap_analysis, "gpt-6-sol-high");
+  response.stageModels.research_director = "gpt-6-luna-none";
+  await assert.rejects(researchApi.preferences(), /Unrecognized/);
+  delete response.stageModels.research_director;
+  await assert.rejects(researchApi.preferences(), /Invalid/);
+});
+
+test("V3 ranked reads hold the latest complete revision and discard stale pages on disposal", async () => {
+  const clock = progressClock();
+  const pending = [];
+  let flush;
+  let selection = false;
+  let focus = false;
+  const root = {
+    contains: () => selection,
+    querySelector: () => ({ contains: () => focus }),
+    querySelectorAll: () => [],
+  };
+  clock.getSelection = () => selection ? { isCollapsed: false } : null;
+  const h = hookHarness("features/research/ranked-sources.tsx", {
+    rankedSources: (id, db, options) => new Promise(resolve => pending.push({id, db, options, resolve})),
+  }, { clock, environment: {
+    document: { hidden: false }, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    setInterval: callback => { flush = callback; return 1; }, clearInterval: () => { flush = null; },
+  } });
+  const props = {runId: "run", database: "db", watching: true};
+  const inventory = h.render("RankedSources", props);
+  const render = () => {
+    const node = h.render("InventoryForTest", inventory.props);
+    node.props.ref.current = root;
+    h.commitEffects();
+    return elementNodes(node).filter(n => n.props?.row).map(n => n.props.row.work_id);
+  };
+  h.exports.InventoryForTest = inventory.type;
+  const reply = async (revision, id, next_cursor = null, total = 1) => {
+    const request = pending.shift();
+    assert.equal(request.db, "db");
+    request.resolve({family:"researchassistant-v3",run_id:"run",revision,total,next_cursor,
+      status:"running",items:[{section:"analyzed",work_id:id}]});
+    await flushProgress();
+  };
+  assert.deepEqual(render(), []);
+  await reply("one", "a");
+  assert.deepEqual(render(), ["a"]);
+  await clock.advance(1999);
+  assert.equal(pending.length,0);
+  await clock.advance(1);
+  assert.equal(pending[0].options.known,"one");
+  await reply("two","b","page",2);
+  await clock.advance(6000);
+  assert.equal(pending.length,1);
+  assert.equal(pending[0].options.cursor,"page");
+  await reply("stale","c",null,2);
+  assert.deepEqual(render(), ["a"]);
+  selection = true;
+  await clock.advance(2000);
+  await reply("three","c");
+  assert.deepEqual(render(), ["a"]);
+  focus = true;
+  selection = false;
+  await clock.advance(2000);
+  await reply("four","d");
+  flush();
+  assert.deepEqual(render(), ["a"]);
+  focus = false;
+  flush();
+  assert.deepEqual(render(), ["d"]);
+  await clock.advance(2000);
+  const signal = pending[0].options.signal;
+  h.dispose();
+  assert.equal(signal.aborted,true);
+  await reply("five","ignored");
+  assert.equal(clock.pending,0);
+  assert.equal(flush,null);
 });

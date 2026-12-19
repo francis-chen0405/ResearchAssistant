@@ -6,7 +6,11 @@ import json
 import math
 import sqlite3
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from researchassistant.providers.v3_forecast import ForecastIdentity, ForecastObservation
 
 from researchassistant.common.money import (
     add_usd,
@@ -432,3 +436,61 @@ def _row_to_model_route_attempt(row: sqlite3.Row) -> ModelRouteAttempt:
 
 # Preserve the historical public class identity for persisted consumers.
 ModelAttemptBudgetError.__module__ = "researchassistant.storage.store"
+
+
+def v3_observations(
+    conn: sqlite3.Connection, identity: ForecastIdentity
+) -> tuple[ForecastObservation, ...]:
+    """Use journal insertion order, never client timestamps or aggregate stage counts.
+
+    One join covers previous and current runs. No prompt bodies or output text
+    leave this owner. Historical V2 calls lack a comparable workload identity.
+    """
+    from researchassistant.contracts.v3_common import digest
+    from researchassistant.providers.v3_budget import BudgetFinish, BudgetStart, measured
+    from researchassistant.providers.v3_forecast import ForecastObservation
+
+    records = []
+    complete = 0
+    for row in conn.execute(
+        """SELECT s.run_id, s.payload_json, s.payload_sha256, f.payload_json,
+                  f.payload_sha256, s.artifact_key
+           FROM v3_journal s LEFT JOIN v3_journal f
+           ON f.run_id=s.run_id AND f.artifact_key='budget/finish/' || substr(s.artifact_key,14)
+           WHERE s.artifact_type='BudgetStart'
+           AND json_extract(s.payload_json,'$.quote.work.prompt_sha256')=?
+           AND json_extract(s.payload_json,'$.quote.work.stage')=?
+           ORDER BY s.rowid DESC""",
+        (identity.prompt_family, identity.stage),
+    ):
+        if digest(row[1]) != row[2] or (row[3] and digest(row[3]) != row[4]):
+            raise ValueError("corrupt physical call history")
+        start = BudgetStart.model_validate_json(row[1])
+        work = start.quote.work
+        if work.identity != identity:
+            continue
+        if str(start.run.run_id) != row[0] or row[5] != f"budget/start/{start.physical_id}":
+            raise ValueError("foreign physical call")
+        finish = BudgetFinish.model_validate_json(row[3]) if row[3] else None
+        if finish and (finish.run != start.run or finish.physical_id != start.physical_id):
+            raise ValueError("unowned physical completion")
+        usage = finish.usage if finish and measured(start, finish) else None
+        if (
+            usage
+            and work.bound.route.provider == "openai"
+            and ((usage.input_tokens > 272_000) != (identity.context_band == "long"))
+        ):
+            continue
+        records.append(
+            ForecastObservation(
+                call_id=f"{row[0]}/{start.physical_id}",
+                identity=identity,
+                input_tokens=usage.input_tokens if usage else None,
+                output_tokens=usage.output_tokens if usage else None,
+                unknown_exposure_usd=Decimal(0) if usage else work.bound.max_cost_usd,
+            )
+        )
+        complete += int(usage is not None)
+        if complete == 50:
+            break
+    return tuple(records)

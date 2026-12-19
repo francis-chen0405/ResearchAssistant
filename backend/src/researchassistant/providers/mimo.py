@@ -12,7 +12,7 @@ from decimal import Decimal
 from enum import StrEnum
 from hashlib import sha256
 from threading import local
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import httpx
@@ -72,7 +72,7 @@ from researchassistant.providers.llm import (
     ModelAlias,
     completion_token_allowance,
 )
-from researchassistant.providers.model_choices import ModelChoice, option_for
+from researchassistant.providers.model_choices import ModelChoice, completion_limit_for, option_for
 from researchassistant.providers.pricing import (
     DIRECT_MIMO_PRICE_CAP,
     CacheTokenPrices,
@@ -80,6 +80,9 @@ from researchassistant.providers.pricing import (
     cache_prices_for_route,
     conservative_token_estimate,
 )
+
+if TYPE_CHECKING:
+    from researchassistant.providers.model_choices import V3ModelOption
 
 MAX_MODEL_RESPONSE_BYTES = 16 * 1024 * 1024
 
@@ -235,6 +238,7 @@ class XiaomiMimoAdapter:
         max_call_cost_usd: Decimal = Decimal("1.00"),
         max_call_tokens: int = 1_000_000,
         expected_model_alias: ModelAlias = ModelAlias.MIMO_V25_PRO,
+        v3_transport: V3ModelOption | None = None,
     ) -> None:
         provider_label = _provider_label(config)
         if price_cap.model != config.model:
@@ -258,13 +262,38 @@ class XiaomiMimoAdapter:
         self._max_call_cost_usd = parse_exact_usd(max_call_cost_usd)
         self._max_call_tokens = max_call_tokens
         self._expected_model_alias = expected_model_alias
+        if v3_transport is not None:
+            from researchassistant.providers.model_choices import v3_option_for
+            from researchassistant.providers.pricing import v3_price_cap
+
+            if (
+                v3_option_for(v3_transport.id) != v3_transport
+                or expected_model_alias != v3_transport.id
+                or config.model != v3_transport.model
+                or config.base_url != v3_transport.base_url
+                or price_cap != v3_price_cap(config.model, price_version=v3_transport.price_version)
+            ):
+                raise MimoProviderError(
+                    MimoFailureCode.CAPABILITY,
+                    "V3 transport does not match its validated model route",
+                    retryable=False,
+                )
+        self._v3_transport = v3_transport
+        if v3_transport is not None:
+            from researchassistant.providers.pricing import v3_cache_prices_for_route
+
+            self._cache_prices = v3_cache_prices_for_route(
+                config.base_url, config.model, price_version=v3_transport.price_version
+            )
         self._thread_state = local()
 
     def _bounded_response(self, request: LLMRequest, *, deadline: float) -> httpx.Response:
         outgoing = self._client.build_request(
             "POST",
-            "/chat/completions",
-            json=_request_payload(request, self._config),
+            self._v3_transport.base_url + self._v3_transport.endpoint
+            if self._v3_transport
+            else "/chat/completions",
+            json=_request_payload(request, self._config, self._v3_transport),
             timeout=_deadline_for(request.stage, self._config),
             headers=_auth_headers(self._config),
         )
@@ -333,9 +362,25 @@ class XiaomiMimoAdapter:
                 f"{self._provider_label} request does not match its configured logical route",
                 retryable=False,
             )
+        if self._v3_transport is not None and request.model_alias != self._v3_transport.id:
+            raise MimoProviderError(
+                MimoFailureCode.CAPABILITY,
+                "V3 request does not match its validated model route",
+                retryable=False,
+            )
         input_estimate = self.conservative_input_tokens(request)
         output_allowance = completion_token_allowance(request, self._config.max_completion_tokens)
         reserved_tokens = input_estimate + output_allowance
+        if self._v3_transport is not None and (
+            output_allowance > self._v3_transport.max_output_tokens
+            or input_estimate > self._v3_transport.max_input_tokens
+            or reserved_tokens > self._v3_transport.context_window
+        ):
+            raise MimoProviderError(
+                MimoFailureCode.CAPABILITY,
+                "V3 request exceeds the model context or output allowance",
+                retryable=False,
+            )
         reserved_cost = self._price_cap.upper_bound(
             input_estimate,
             output_allowance,
@@ -343,7 +388,15 @@ class XiaomiMimoAdapter:
         if reserved_tokens > self._max_call_tokens or reserved_cost > self._max_call_cost_usd:
             raise MimoProviderError(
                 MimoFailureCode.BUDGET,
-                "the conservative direct MiMo reservation exceeds the call ceiling",
+                (
+                    f"{request.stage.value} ({request.model_alias.value}, "
+                    f"{output_allowance:,} output tokens) "
+                    f"needs {reserved_tokens:,} tokens and ${reserved_cost} against a "
+                    f"{self._max_call_tokens:,} token / ${self._max_call_cost_usd} ceiling. "
+                    "Shorten input, raise the binding limit or choose a cheaper model."
+                    if self._v3_transport
+                    else "the conservative direct MiMo reservation exceeds the call ceiling"
+                ),
                 retryable=False,
             )
         started = time.monotonic()
@@ -382,6 +435,16 @@ class XiaomiMimoAdapter:
                 f"{self._provider_label} returned a different model identity",
                 retryable=False,
             )
+        if (
+            self._v3_transport is not None
+            and self._v3_transport.provider == "openai"
+            and body.get("service_tier") not in (None, "default")
+        ):
+            raise MimoProviderError(
+                MimoFailureCode.CAPABILITY,
+                "V3 response reported a different service tier",
+                retryable=False,
+            )
         choice = _single_choice(body, provider_label=self._provider_label)
         finish_reason = choice.get("finish_reason")
         if finish_reason == "length":
@@ -418,7 +481,14 @@ class XiaomiMimoAdapter:
             ) from exc
         try:
             semantic_type = _semantic_response_type(request)
-            semantic_output = semantic_type.model_validate(raw_output)
+            # V3 contracts are strict Python objects but their transport is JSON:
+            # arrays and UUID strings must be decoded using the JSON validator.
+            # Preserve the historical validation path for the legacy routes.
+            semantic_output = (
+                semantic_type.model_validate_json(content)
+                if self._v3_transport is not None
+                else semantic_type.model_validate(raw_output)
+            )
             output = _assemble_direct_mimo_output(
                 request,
                 semantic_output,
@@ -442,7 +512,7 @@ class XiaomiMimoAdapter:
             body.get("usage"),
             self._price_cap,
             self._provider_label,
-            cache_prices=self._cache_prices,
+            cache_prices=self._usage_cache_prices(body),
         )
         if usage.total_tokens is None or usage.total_tokens > self._max_call_tokens:
             raise MimoProviderError(
@@ -457,7 +527,11 @@ class XiaomiMimoAdapter:
                 retryable=False,
             )
         self._thread_state.last_metadata = MimoCallMetadata(
-            adapter_version=self._config.adapter_version,
+            adapter_version=(
+                self._v3_transport.adapter_identity
+                if self._v3_transport
+                else self._config.adapter_version
+            ),
             requested_model=self._config.model,
             returned_model=returned_model,
             request_id=_optional_text(response.headers.get("x-request-id")),
@@ -471,7 +545,12 @@ class XiaomiMimoAdapter:
 
     def conservative_input_tokens(self, request: LLMRequest, minimum_tokens: int = 1) -> int:
         """Estimate the adapter prompt without undercutting a caller's conservative bound."""
-        return max(minimum_tokens, conservative_token_estimate(_direct_mimo_prompt(request)))
+        if self._v3_transport is None:
+            text = _direct_mimo_prompt(request)
+        else:
+            # Include the complete adapter envelope and any separately transmitted schema.
+            return max(minimum_tokens, v3_input_tokens(request, self._config, self._v3_transport))
+        return max(minimum_tokens, conservative_token_estimate(text))
 
     def usage_for(
         self,
@@ -501,28 +580,128 @@ class XiaomiMimoAdapter:
             body = response.json()
             if not isinstance(body, dict) or body.get("usage") is None:
                 return
+            if self._v3_transport is not None and (
+                body.get("model") != self._config.model
+                or (
+                    self._v3_transport.provider == "openai"
+                    and body.get("service_tier") not in (None, "default")
+                )
+            ):
+                return
             usage = _usage(
                 body["usage"],
                 self._price_cap,
                 self._provider_label,
-                cache_prices=self._cache_prices,
+                cache_prices=self._usage_cache_prices(body),
             )
         except Exception:
             return
         self._thread_state.last_failure_usage = usage
 
+    def _usage_cache_prices(self, body: dict[str, Any]) -> CacheTokenPrices | None:
+        if self._v3_transport is None:
+            return self._cache_prices
+        if self._v3_transport.provider == "openai" and body.get("service_tier") != "default":
+            return None
+        raw = body.get("usage")
+        if not isinstance(raw, dict):
+            return None
+        details = raw.get("prompt_tokens_details")
+        if details is None:
+            return self._cache_prices
+        prompt = raw.get("prompt_tokens")
+        if not isinstance(details, dict) or isinstance(prompt, bool) or not isinstance(prompt, int):
+            return None
+        if "cached_tokens" in details and _cached_prompt_tokens(raw, prompt) is None:
+            return None
+        cached = _cached_prompt_tokens(raw, prompt)
+        if "cache_write_tokens" in details and (
+            cached is None or _cache_write_tokens(raw, prompt - cached) is None
+        ):
+            return None
+        return self._cache_prices
+
+
+def _chat_payload(
+    model: str, content: str, allowance: int, option: V3ModelOption | None
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "user", "content": content}],
+        "response_format": {"type": "json_object"},
+        "stream": False,
+        "max_completion_tokens": allowance,
+    }
+    if option is not None:
+        if option.provider == "openai":
+            payload["reasoning_effort"] = option.reasoning_effort
+            payload["service_tier"] = "default"
+        else:
+            payload["thinking"] = {"type": "enabled"}
+    return payload
+
+
+def _serialized_input_tokens(payload: dict[str, Any]) -> int:
+    return conservative_token_estimate(
+        json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
+    )
+
+
+def v3_minimum_input_tokens(option: V3ModelOption, allowance: int) -> int:
+    """Even an empty message reserves the serialized Chat envelope. Prompts add to it."""
+    return _serialized_input_tokens(_chat_payload(option.model, "", allowance, option))
+
+
+def v3_input_tokens(
+    request: LLMRequest,
+    config: MimoConfig | MimoRouteConfig | LunaConfig,
+    option: V3ModelOption,
+) -> int:
+    """Bound the complete serialized V3 request without creating an HTTP client."""
+    payload = _request_payload(request, config, option)
+    return max(
+        conservative_token_estimate(request.rendered_prompt),
+        _serialized_input_tokens(payload),
+    )
+
 
 def _request_payload(
     request: LLMRequest,
     config: MimoConfig | MimoRouteConfig | LunaConfig,
+    v3_transport: V3ModelOption | None = None,
 ) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "model": config.model,
-        "messages": [{"role": "user", "content": _direct_mimo_prompt(request)}],
-        "response_format": {"type": "json_object"},
-        "stream": False,
-        "max_completion_tokens": completion_token_allowance(request, config.max_completion_tokens),
-    }
+    allowance = completion_token_allowance(request, config.max_completion_tokens)
+    payload = _chat_payload(config.model, _direct_mimo_prompt(request), allowance, v3_transport)
+    if v3_transport is not None:
+        if (
+            request.model_alias != v3_transport.id
+            or config.model != v3_transport.model
+            or config.base_url != v3_transport.base_url
+            or config.max_completion_tokens != completion_limit_for(request.stage)
+            or allowance != config.max_completion_tokens
+        ):
+            raise MimoProviderError(
+                MimoFailureCode.CAPABILITY,
+                "V3 request does not match its validated model route",
+                retryable=False,
+            )
+        if v3_transport.json_mode == "json_schema" and v3_transport.provider == "openai":
+            response_type = _semantic_response_type(request)
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": response_type.__name__,
+                    "strict": False,
+                    "schema": response_type.model_json_schema(),
+                },
+            }
+        elif v3_transport.json_mode != "json_object":
+            raise MimoProviderError(
+                MimoFailureCode.CAPABILITY,
+                "V3 JSON response mode is unavailable",
+                retryable=False,
+            )
+        return payload
     if request.generation.temperature is not None and not isinstance(
         config, (LunaConfig, MimoChoiceConfig)
     ):
@@ -590,7 +769,11 @@ def _direct_mimo_prompt(request: LLMRequest) -> str:
         request.input_artifact, "saved_source_leads", ()
     ):
         recovery_guidance = SAVED_LEADS_GUIDANCE
-    if request.stage is LLMStage.EXTRACTOR:
+    from researchassistant.contracts.v3_passages import NumberedInput
+
+    if isinstance(request.input_artifact, NumberedInput):
+        stage_input_json = request.input_artifact.model_dump_json()
+    elif request.stage is LLMStage.EXTRACTOR:
         stage_compatibility = (
             "\n<DIRECT_MIMO_EXACT_QUOTE_COMPATIBILITY>\n"
             "Return selected_sentence_ranges only: an ordered JSON array of inclusive "

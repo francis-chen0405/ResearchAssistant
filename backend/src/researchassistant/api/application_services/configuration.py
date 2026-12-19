@@ -7,17 +7,28 @@ from decimal import Decimal, localcontext
 
 from researchassistant.api.dependencies import ApiDependencies
 from researchassistant.api.http_contracts import (
+    CitationCapability,
     ConfigurationCheckInput,
     ConfigurationResponse,
     ModelOptionDisplay,
     ModelOptionsResponse,
+    V3ConfigurationCheckInput,
+    V3ConfigurationResponse,
+    V3ModelOptionsResponse,
 )
+from researchassistant.api.profile_preflight import v3_stage_checks
 from researchassistant.api.runtime import ApiRuntime
 from researchassistant.api.security import redact_text
 from researchassistant.contracts.models import DiscoveryProvider
+from researchassistant.platform_support.desktop_settings import CitationProvider
+from researchassistant.providers.config import ProviderConfigurationError
 from researchassistant.providers.model_choices import (
     CONFIGURABLE_PROFILE_ID,
     DEFAULT_STAGE_MODELS,
+    V3_CATALOG_VERSION,
+    V3_MODEL_OPTIONS,
+    V3_RETIRED,
+    V3StageModelSelections,
     model_options_payload,
 )
 from researchassistant.providers.model_profiles import (
@@ -25,6 +36,7 @@ from researchassistant.providers.model_profiles import (
     ProfileId,
     profile_environment,
 )
+from researchassistant.providers.v2_budget import V2RunCeilings
 from researchassistant.providers.v2_factory import V2ProductionFactoryConfig
 from researchassistant.runtime.application_runtime import repository_identity
 
@@ -229,4 +241,80 @@ def configuration_check(
         saved_credentials=_saved_credential_names(runtime.environment),
         saved_settings=_saved_setting_names(runtime.environment),
         service=runtime.services.probe(),
+    )
+
+
+def v3_model_options() -> V3ModelOptionsResponse:
+    from researchassistant.providers.v3_citations import METHODS
+
+    return V3ModelOptionsResponse(
+        catalog_version=V3_CATALOG_VERSION,
+        choices=V3_MODEL_OPTIONS,
+        defaults=V3StageModelSelections(),
+        retired_efforts={model.value: effort for model, effort in V3_RETIRED.items()},
+        citation_providers=tuple(
+            CitationCapability(
+                id=provider,
+                label=label,
+                available=False,
+                reason=METHODS[
+                    "pubmed" if provider == CitationProvider.PUBMED_PMC else provider.value
+                ].requirement
+                + " Inactive in ordinary runs.",
+            )
+            for provider, label in (
+                (CitationProvider.CROSSREF, "Crossref"),
+                (CitationProvider.OPENALEX, "OpenAlex"),
+                (CitationProvider.SEMANTIC_SCHOLAR, "Semantic Scholar"),
+                (CitationProvider.OPENCITATIONS, "OpenCitations"),
+                (CitationProvider.PUBMED_PMC, "PubMed/PMC"),
+            )
+        ),
+        semantic_fallback="Local semantic search is not installed. Retrieval will use keywords.",
+    )
+
+
+def v3_configuration_check(
+    runtime: ApiRuntime, dependencies: ApiDependencies, payload: V3ConfigurationCheckInput
+) -> V3ConfigurationResponse:
+    ceilings = V2RunCeilings(
+        max_total_tokens=payload.max_tokens,
+        max_total_cost_usd=payload.max_cost_usd,
+        max_physical_calls=payload.max_llm_calls,
+    )
+    checks = v3_stage_checks(payload.stage_models, ceilings, runtime.environment)
+    error = next((check.message for check in checks if check.status == "blocked"), None)
+    if not error:
+        try:
+            V2ProductionFactoryConfig.from_environment(
+                runtime.environment,
+                repository_revision="offline-configuration",
+                discovery_providers=_selected_discovery_providers(
+                    use_serpsearch=payload.use_serpsearch,
+                    use_exa=payload.use_exa,
+                    use_openalex=payload.use_openalex,
+                    use_arxiv=payload.use_arxiv,
+                    use_pubmed=payload.use_pubmed,
+                    use_brave=payload.use_brave,
+                    use_serper=payload.use_serper,
+                ),
+                stage_models=V3StageModelSelections.model_validate(
+                    payload.stage_models.model_dump()
+                ),
+                ceilings=ceilings,
+            )
+        except ProviderConfigurationError as exc:
+            error = redact_text(exc)
+        except ValueError:
+            error = "Check the selected search providers and their settings."
+    error = runtime.credential_error or error
+    return V3ConfigurationResponse(
+        configured=not error,
+        message=error or "Model and search settings passed offline checks.",
+        default_db_path=str(dependencies.default_db_path),
+        firecrawl_enabled=bool(runtime.environment.get("FIRECRAWL_API_KEY", "").strip()),
+        saved_credentials=_saved_credential_names(runtime.environment),
+        saved_settings=_saved_setting_names(runtime.environment),
+        service=runtime.services.probe(),
+        stage_checks=checks,
     )

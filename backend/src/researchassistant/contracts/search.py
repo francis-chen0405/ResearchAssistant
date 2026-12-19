@@ -15,6 +15,7 @@ from pydantic import ConfigDict, Field, field_validator, model_validator
 from researchassistant.contracts.discovery_v2 import (
     V2CompiledQueryAction,
     V2MetadataDiscoveryPolicy,
+    V3CompiledQueryAction,
 )
 from researchassistant.contracts.model_contracts import DiscoveryProvider, SearchIntent, StrictModel
 
@@ -112,6 +113,12 @@ class SearchRequest(StrictModel):
             except ValueError as exc:
                 raise ValueError("compiled query failed deterministic validation") from exc
         return self
+
+
+class V3SearchRequest(SearchRequest):
+    """Extend the executable query without changing the historical request schema."""
+
+    compiled_query: V3CompiledQueryAction | V2CompiledQueryAction
 
 
 class V2MetadataPageRequest(SearchRequest):

@@ -84,6 +84,8 @@ from researchassistant.providers.scraper import ScraperProvider
 from researchassistant.providers.search import SearchProvider
 from researchassistant.providers.v2_budget import V2CancellationRequested
 from researchassistant.providers.v2_routing import V2ModelReservation, V2RoutingConfig
+from researchassistant.providers.v3_admission import Decision, RunBudget
+from researchassistant.providers.v3_budget import Plan, Work
 from researchassistant.research.query_execution import available_query_budgets
 from researchassistant.storage.discovery_store import read_discovery_binding
 from researchassistant.storage.query_dispatch import query_dispatch_states
@@ -825,6 +827,73 @@ def _assessed_findings(
             )
         )
     return tuple(rows)
+
+
+def protect_v3_followup(
+    budget: RunBudget,
+    *,
+    plan_id: UUID,
+    director: Work | None,
+    search_agent: Work | None,
+    selector: Work | None,
+    pages: tuple[Work, ...],
+    scout_batches: tuple[Work, ...],
+    capture: Work,
+    extraction: Work,
+    analysis: Work,
+    scout_capacity: int,
+    targeted: bool,
+    additional: tuple[Work, ...] = (),
+) -> Decision:
+    """Plan longest useful query prefix, with one screened batch per page.
+
+    Completed planning steps and a skipped selector are explicitly None.
+    Pending steps carry complete adapter bounds. A multi-request provider
+    page is represented by consecutive subrequests sharing the same owner.
+    """
+    if (
+        not pages
+        or any(p.stage != "page" for p in pages)
+        or any(s.stage != "scout" for s in scout_batches)
+        or (capture.stage, extraction.stage, analysis.stage) != ("capture", "extractor", "analyst")
+        or any(
+            w and w.stage != stage
+            for w, stage in (
+                (director, "research_director"),
+                (search_agent, "search_agent"),
+                (selector, "source_selection"),
+            )
+        )
+    ):
+        raise ValueError("invalid follow-up template")
+    owners = tuple(dict.fromkeys(p.owner for p in pages))
+    if len(owners) != len(scout_batches):
+        raise ValueError("each query requires a Scout batch")
+    options = []
+    for n in range(len(owners), 0, -1):
+        steps = tuple(
+            w
+            for w in (
+                director,
+                search_agent,
+                *(p for p in pages if p.owner in owners[:n]),
+                *scout_batches[:n],
+                capture,
+                selector,
+                extraction,
+                analysis,
+            )
+            if w is not None
+        )
+        options.append(
+            Plan(
+                priority="targeted" if targeted else "broad",
+                steps=steps,
+                scout_capacity=scout_capacity,
+                additional=additional if n > 1 else (),
+            )
+        )
+    return budget.choose(tuple(options), plan_id=plan_id)
 
 
 def _source_budget_shortfall(

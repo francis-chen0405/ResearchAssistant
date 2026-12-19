@@ -1,0 +1,790 @@
+{
+  "capture": {
+    "branch": "master",
+    "candidate": {
+      "bytes": 718974472,
+      "limitation": "Backend Python, prompts, font assets and pyproject match. No verified renderer, packaging or executable build lineage. Installed app uninspected.",
+      "matched_build": false,
+      "matching_backend_inputs": 325,
+      "member_sha256": {
+        "app.asar": "b9be78aa47845d9881833aa743305d33049c1c58acaf436d598c884736af294f",
+        "backend/researchassistant-backend": "9849a9e284f11ed5850efe363c9d37f58a03574895e04f54bdbba4a3584d7367",
+        "frontend/index.html": "32d27422a61cbf8a510a8c6efff8945cbd9c10f169f01144d15b27529fe8fdad"
+      },
+      "path": "desktop/dist/ResearchAssistant-0.1.0-arm64-mac.zip",
+      "sha256": "7f5101166e54e5af6ca77802239eb906fb65394d77e34fc0e91c795197811140"
+    },
+    "commit": "674101985d4b6cc69135102074d05cdd4368d7d2",
+    "non_input_exclusions": [
+      ".codegraph/",
+      "ignored build and local data"
+    ],
+    "runtime_identity": "source-sha256:2c4916974efa16bad84c72c8df855d51da6073707978898b5ea7d243e2677870",
+    "tls_policy_sha256": "8eff8829fead3440b04ad306d16ab7de76b1b11046e8a33fdcb50170db938d57",
+    "toolchain": {
+      "git": "git version 2.54.0 (Apple Git-157)",
+      "implementation": "CPython",
+      "macOS": "26.6.2",
+      "machine": "arm64",
+      "node": "v24.18.0",
+      "npm": "11.16.0",
+      "packages": {
+        "fastapi": "0.141.1",
+        "httpcore": "1.0.9",
+        "httpx": "0.28.1",
+        "markdown-it-py": "3.0.0",
+        "pydantic": "2.13.4",
+        "pydantic_core": "2.46.4",
+        "pypdf": "5.9.0",
+        "pytest": "8.4.2",
+        "reportlab": "4.4.9",
+        "ruff": "0.15.20",
+        "setuptools": "84.0.0",
+        "uvicorn": "0.51.0"
+      },
+      "pnpm_on_path": null,
+      "pnpm_required": "pnpm@11.19.0",
+      "python": "3.12.14",
+      "python_binary_sha256": "3dd983e951109e4921a5a9502a9ade6136f30203528652a5880c67a9ec54ea91",
+      "sqlite": "3.53.1",
+      "system": "Darwin"
+    },
+    "tracked_changes": {},
+    "tree": "0bfedb0462ca0926f3efa113fa9646f610524010",
+    "untracked_planning_sha256": {
+      "docs/proposals/ResearchAssistant-V3-Handoff.md": "2c90af76e6ee531deea2f51e129c0fc59f7c27f4c261558cc09ceb57536516ab",
+      "docs/proposals/ResearchAssistant-V3-Prompt-Planning.md": "3a422eadcee667cf579b9d2dd9074a910c5aa68cf8a6559f53b35b894d8c0865",
+      "docs/proposals/researchassistant-v3.md": "be439ecc1943ec787245aedb639524f9e5b393b6c58254dfdc2b48006c8623b2",
+      "docs/proposals/v3-implementation-prompts/01-baseline.md": "a7f53fab01e17bd861b672ffb06ee4b309b42ebfd36d95c1d97df6355c10d99d",
+      "docs/proposals/v3-implementation-prompts/02-model-routes.md": "ca30cd90f42bfb3670d7d37a15dda75ed860cc4c299e68ef2ea573189e45f725",
+      "docs/proposals/v3-implementation-prompts/03-settings.md": "5bb4f78b2d4619c2c58a5b76729fe7d0e398a39697a3e3fd2e89aa9c4205b3a8",
+      "docs/proposals/v3-implementation-prompts/04-contracts.md": "390cd0501776e723154bead2616327f2ac7e22b7cb7d050d77b8ae3143b85d5d",
+      "docs/proposals/v3-implementation-prompts/05-persistence.md": "1594745e7974821633d48ea55b75b08cfacf6f985a2606e7ef4e3d28e5e13d16",
+      "docs/proposals/v3-implementation-prompts/06-budget.md": "e352a9852220537363c50f6004c2b2ec5e46ef5a12afe86a6e46c1b7cc0b8a0a",
+      "docs/proposals/v3-implementation-prompts/07-pdf-capture.md": "526c6d75d0b8b4857b9f8893d8e4339adf55b5827b687c0e4eb94f1709d2f301",
+      "docs/proposals/v3-implementation-prompts/08-tables-html.md": "f8490f0b79282a7581030e757ccf63b28473fdc0026c00ff4d5d7f15da4aea65",
+      "docs/proposals/v3-implementation-prompts/09-local-search.md": "00776c94448e9886a37767a081b5266582f5e8e0b80ff5aa77770763badb02b0",
+      "docs/proposals/v3-implementation-prompts/10-passages.md": "15184831a65d0012425a1ba6f03cc5013ddcb0a455ca0053e59194a78961bf93",
+      "docs/proposals/v3-implementation-prompts/11-discovery.md": "d1279e4f876ce40f25050863b85ad7704c3dda1fa12d792bd0c0f279c8bd8778",
+      "docs/proposals/v3-implementation-prompts/12-extraction.md": "4314631a092e34c65957ba0971ad1782952aec147995f07b2f5ad80822410718",
+      "docs/proposals/v3-implementation-prompts/13-analysis.md": "f0c1c2415c5b522d3768db7550c0ca201d8cea5c9fcd66dc3b00527e3963cc7f",
+      "docs/proposals/v3-implementation-prompts/14-admission.md": "7e91a0113af334d1a374af9e57328314a876d397ce083baf95523811348c3854",
+      "docs/proposals/v3-implementation-prompts/15-ranking.md": "41eb87cafdd6deb69dbfdc4f043402c2e11c064674397b8008cf5a7ec4b47627",
+      "docs/proposals/v3-implementation-prompts/16-director.md": "5b8e1fb99c4bd634c2310266a88a30fd24c896295a98202308f8f1a287f77c77",
+      "docs/proposals/v3-implementation-prompts/17-rounds.md": "004a3b2e745db7c58ced26d9b9045760185586b50f842b93c85977cb7cb22df5",
+      "docs/proposals/v3-implementation-prompts/18-citations-traces.md": "9017f56efc13dcef311259c7cb4e60a8a58559efa2feb7649bc131af502ed705",
+      "docs/proposals/v3-implementation-prompts/19-citation-providers.md": "3c2d17d6183c438647ba2ee52d726ee78a82ede7ef883f760d47c8520fd52bec",
+      "docs/proposals/v3-implementation-prompts/20-live-reads.md": "8ddf54afcfd9c30beb170b063a23c146fd191c9cd117381ed01d8dd993063433",
+      "docs/proposals/v3-implementation-prompts/21-release.md": "f39cdac322165fe14277899a3245b12de2a049f864d758ebbb6b8a8c430d2efc",
+      "docs/proposals/v3-implementation-prompts/22-sources-ui.md": "7a932f0e0c351aede9d1943c46ebe9968806eee5d13664f3fd752ea6845a9a60",
+      "docs/proposals/v3-implementation-prompts/23-integration.md": "c70d029e104cde3640be0056645b94c81bfc145704a8686e9b3ae70ed9ee7226",
+      "docs/proposals/v3-implementation-prompts/24-acceptance.md": "4038ea1ef744990f58a1f9c452a901c5673dde50d08d51c39d6e3a30032fcf1a",
+      "docs/proposals/v3-implementation-prompts/README.md": "82bf70563f0621a32c2f6c4c3ba99c51fbb43b172e907c7b87430b5d6239fe2a",
+      "docs/proposals/v3-prompts-01-12/01-baseline.md": "1c8439d6baa44003b2a54a9880d6aa161577a059adc15e085c2826d318bc2314",
+      "docs/proposals/v3-prompts-01-12/02-models-settings.md": "9ea17d20d45a1d53f4e6ba3aa863f2ac07b2489d93c5ba1d233c864270124530",
+      "docs/proposals/v3-prompts-01-12/03-contracts-storage.md": "09972a13df34c05f6f23a21046f3701c7391f9e028e5c575e163d93065349fe3",
+      "docs/proposals/v3-prompts-01-12/04-budget.md": "e803befd438b537fb430d801664ff26212f3609d7f2c55de532dfbe7f13c942b",
+      "docs/proposals/v3-prompts-01-12/05-capture.md": "0cb561834af6176dff72ce39353206ee68e50135944fba7dd43bb5785a6f120b",
+      "docs/proposals/v3-prompts-01-12/06-retrieval-discovery.md": "70a243340a06d42d12113177fd1511692659468c0f68cececb6016c5873d47e4",
+      "docs/proposals/v3-prompts-01-12/07-findings.md": "595f4f005308cfa395f371ecf30850d16a57172bf9a3c6c0d0964acd7394c06f",
+      "docs/proposals/v3-prompts-01-12/08-ranking.md": "5509b92ba34007d6c06dc179655c1b9ddbdd4f60587022079a504c2c9fb2ac46",
+      "docs/proposals/v3-prompts-01-12/09-director-rounds.md": "1ecf0d09722a60b73c13ecff7a6f9d2d151dd43fc108752735e3e1bab3c98369",
+      "docs/proposals/v3-prompts-01-12/10-citations.md": "0555fb887615544e9254da5bb020ae689b2092883d8448e2dbcd27acf47dd7d8",
+      "docs/proposals/v3-prompts-01-12/11-live-results.md": "17d823c886f87c373c04e4a50756c8e99d020d44df845794a0e9c0d4414d6e65",
+      "docs/proposals/v3-prompts-01-12/12-integration-evaluation.md": "6904cb24b5d744246876741c215b467d0ce4d59b4275b71ab1ffead6be342eeb",
+      "docs/proposals/v3-prompts-01-12/README.md": "990cba2a889fca90b4bfbac581bbe4bdd8a3b0b2176ffbdc03428e6217156624"
+    }
+  },
+  "commands": [
+    ".venv/bin/python -m evaluations.v3_baseline --replay",
+    ".venv/bin/python -m evaluations.v3_baseline --rebuild /tmp/v2-fresh.json"
+  ],
+  "commit": "674101985d4b6cc69135102074d05cdd4368d7d2",
+  "configuration": {
+    "active_routes": [
+      [
+        "planner",
+        {
+          "adapter_version": "v2-openai-choice-v1",
+          "base_url": "https://api.openai.com/v1",
+          "logical_alias": "gpt-6-luna-xhigh",
+          "max_completion_tokens": 8192,
+          "physical_model": "gpt-6-luna",
+          "price_cap": {
+            "input_usd_per_token": "2.5E-7",
+            "model": "gpt-6-luna",
+            "output_usd_per_token": "7.5E-7"
+          },
+          "provider_name": "openai"
+        }
+      ],
+      [
+        "scout",
+        {
+          "adapter_version": "v2-openai-choice-v1",
+          "base_url": "https://api.openai.com/v1",
+          "logical_alias": "gpt-6-luna-high",
+          "max_completion_tokens": 4096,
+          "physical_model": "gpt-6-luna",
+          "price_cap": {
+            "input_usd_per_token": "2.5E-7",
+            "model": "gpt-6-luna",
+            "output_usd_per_token": "7.5E-7"
+          },
+          "provider_name": "openai"
+        }
+      ],
+      [
+        "gap_analysis",
+        {
+          "adapter_version": "v2-openai-choice-v1",
+          "base_url": "https://api.openai.com/v1",
+          "logical_alias": "gpt-6-luna-xhigh",
+          "max_completion_tokens": 16384,
+          "physical_model": "gpt-6-luna",
+          "price_cap": {
+            "input_usd_per_token": "2.5E-7",
+            "model": "gpt-6-luna",
+            "output_usd_per_token": "7.5E-7"
+          },
+          "provider_name": "openai"
+        }
+      ],
+      [
+        "search_agent",
+        {
+          "adapter_version": "v2-openai-choice-v1",
+          "base_url": "https://api.openai.com/v1",
+          "logical_alias": "gpt-6-luna-xhigh",
+          "max_completion_tokens": 8192,
+          "physical_model": "gpt-6-luna",
+          "price_cap": {
+            "input_usd_per_token": "2.5E-7",
+            "model": "gpt-6-luna",
+            "output_usd_per_token": "7.5E-7"
+          },
+          "provider_name": "openai"
+        }
+      ],
+      [
+        "source_selection",
+        {
+          "adapter_version": "v2-openai-choice-v1",
+          "base_url": "https://api.openai.com/v1",
+          "logical_alias": "gpt-6-luna-xhigh",
+          "max_completion_tokens": 8192,
+          "physical_model": "gpt-6-luna",
+          "price_cap": {
+            "input_usd_per_token": "2.5E-7",
+            "model": "gpt-6-luna",
+            "output_usd_per_token": "7.5E-7"
+          },
+          "provider_name": "openai"
+        }
+      ],
+      [
+        "extractor",
+        {
+          "adapter_version": "v2-openai-choice-v1",
+          "base_url": "https://api.openai.com/v1",
+          "logical_alias": "gpt-6-luna-high",
+          "max_completion_tokens": 8192,
+          "physical_model": "gpt-6-luna",
+          "price_cap": {
+            "input_usd_per_token": "2.5E-7",
+            "model": "gpt-6-luna",
+            "output_usd_per_token": "7.5E-7"
+          },
+          "provider_name": "openai"
+        }
+      ],
+      [
+        "analyst",
+        {
+          "adapter_version": "v2-openai-choice-v1",
+          "base_url": "https://api.openai.com/v1",
+          "logical_alias": "gpt-6-luna-xhigh",
+          "max_completion_tokens": 16384,
+          "physical_model": "gpt-6-luna",
+          "price_cap": {
+            "input_usd_per_token": "2.5E-7",
+            "model": "gpt-6-luna",
+            "output_usd_per_token": "7.5E-7"
+          },
+          "provider_name": "openai"
+        }
+      ]
+    ],
+    "available_provider_caps_at_depth_50": [
+      {
+        "cost_basis": "configured_upper_bound",
+        "cost_policy_identity": "query-serpsearch-lexical-2026-10-06-v2",
+        "max_cost_usd": "0.12",
+        "max_requests": 12,
+        "provider": "serpsearch",
+        "reservation_per_request_usd": "0.01"
+      },
+      {
+        "cost_basis": "configured_upper_bound",
+        "cost_policy_identity": "query-exa-provider_default-2026-10-07-v3-depth-50",
+        "max_cost_usd": "0.18",
+        "max_requests": 18,
+        "provider": "exa",
+        "reservation_per_request_usd": "0.03"
+      },
+      {
+        "cost_basis": "configured_upper_bound",
+        "cost_policy_identity": "query-openalex-lexical-2026-10-06-v2",
+        "max_cost_usd": "0.01",
+        "max_requests": 10,
+        "provider": "openalex",
+        "reservation_per_request_usd": "0.001"
+      },
+      {
+        "cost_basis": "documented_free",
+        "cost_policy_identity": "query-arxiv-lexical-2026-10-06-v2",
+        "max_cost_usd": "0",
+        "max_requests": 6,
+        "provider": "arxiv",
+        "reservation_per_request_usd": "0"
+      },
+      {
+        "cost_basis": "documented_free",
+        "cost_policy_identity": "query-pubmed-lexical-2026-10-06-v2",
+        "max_cost_usd": "0",
+        "max_requests": 6,
+        "provider": "pubmed",
+        "reservation_per_request_usd": "0"
+      },
+      {
+        "cost_basis": "configured_upper_bound",
+        "cost_policy_identity": "query-serper-lexical-2026-10-06-v2",
+        "max_cost_usd": "0.006",
+        "max_requests": 6,
+        "provider": "serper",
+        "reservation_per_request_usd": "0.001"
+      },
+      {
+        "cost_basis": "configured_upper_bound",
+        "cost_policy_identity": "query-brave-lexical-2026-10-06-v2",
+        "max_cost_usd": "0.03",
+        "max_requests": 6,
+        "provider": "brave",
+        "reservation_per_request_usd": "0.005"
+      }
+    ],
+    "ceilings": {
+      "max_physical_calls": 160,
+      "max_total_cost_usd": "0.20",
+      "max_total_tokens": 1000000,
+      "policy_identity": "researchassistant-v2-phase-13-run-budget-analyzer-admission-v1"
+    },
+    "claim": "The regional program increases course completion.",
+    "clock": "2026-08-21T00:00:00+00:00",
+    "controls": {
+      "depth": "standard",
+      "discovery_providers": [
+        "exa"
+      ],
+      "focus": null,
+      "length": "report",
+      "metadata_depth": 50,
+      "research_mode": "focused",
+      "scholarly_search_mode": "lexical",
+      "seed_expansion_enabled": true,
+      "sources_per_stance_per_round": 20,
+      "tone": "neutral"
+    },
+    "deadlines": {
+      "analyst_seconds": 120.0,
+      "browser_fetch_seconds": 25.0,
+      "extractor_seconds": 90.0,
+      "gap_analysis_seconds": 120.0,
+      "health_seconds": 2.0,
+      "html_fetch_seconds": 15.0,
+      "pdf_fetch_seconds": 30.0,
+      "planner_seconds": 90.0,
+      "reviewer_seconds": 90.0,
+      "scout_seconds": 90.0,
+      "search_agent_seconds": 90.0,
+      "search_seconds": 15.0,
+      "source_selection_seconds": 90.0,
+      "startup_seconds": 60.0,
+      "synthesizer_seconds": 180.0
+    },
+    "desktop_defaults": {
+      "challengeEnabled": false,
+      "maxCalls": 160,
+      "maxCost": "0.20",
+      "maxTokens": 1000000,
+      "metadataDepth": 30,
+      "modelProfile": "configurable-2026-09",
+      "providerRequestLimits": {},
+      "scholarlySearchMode": "lexical",
+      "seedExpansionEnabled": true,
+      "sourceTarget": 10,
+      "stageModels": {
+        "analyst": "gpt-6-luna-xhigh",
+        "extractor": "gpt-6-luna-high",
+        "gap_analysis": "gpt-6-luna-xhigh",
+        "planner": "gpt-6-luna-xhigh",
+        "scout": "gpt-6-luna-high",
+        "search_agent": "gpt-6-luna-xhigh",
+        "source_selection": "gpt-6-luna-xhigh"
+      },
+      "supportEnabled": true,
+      "useArxiv": false,
+      "useBrave": false,
+      "useCrossref": true,
+      "useExa": true,
+      "useOpenAlex": true,
+      "usePubmed": false,
+      "useSerpSearch": true,
+      "useSerper": false
+    },
+    "directions": {
+      "challenge_enabled": false,
+      "support_enabled": true
+    },
+    "discovery": {
+      "compiler_identity": "source-query-compiler-v3",
+      "policy": {
+        "max_acquisition_per_round": 60,
+        "max_expansion_per_run": 30,
+        "max_hops": 1,
+        "max_neighbors_per_seed": 10,
+        "max_pages_per_operation": 3,
+        "max_raw_per_round": 300,
+        "max_raw_per_run": 1000,
+        "max_scout_per_round": 60,
+        "max_seeds_per_run": 3,
+        "metadata_depth": 50,
+        "metadata_page_size": 20,
+        "policy_identity": "source-discovery-v2-2026-10-08-v3",
+        "ranking_weights": {
+          "directness": 5.0,
+          "diversity": 1.0,
+          "gap_fit": 2.0,
+          "identity_completeness": 1.0,
+          "method_fit": 3.0,
+          "novelty": 1.0
+        },
+        "scholarly_search_mode": "lexical",
+        "seed_expansion_enabled": true,
+        "sources_per_direction_per_round": 20,
+        "unknown_request_recovery": "stop"
+      },
+      "preview_identity": "source-claim-preview-v2",
+      "prompt_schema_hash": "cf661b4e823e716bc46b2ae90b9f42feb8a4f60915a79154013629e687631178",
+      "provider_budgets": [
+        {
+          "cost_basis": "configured_upper_bound",
+          "cost_policy_identity": "query-exa-provider_default-2026-10-07-v3-depth-50",
+          "max_cost_usd": "0.18",
+          "max_requests": 18,
+          "provider": "exa",
+          "reservation_per_request_usd": "0.03"
+        }
+      ],
+      "provider_configuration_hash": "e990807795c4ed2c8054e14cfd70041d95da81cdd756f65482f82ce2f2d9a745",
+      "ranking_identity": "source-candidate-ranking-v6",
+      "seed_identity": "source-seed-expansion-v3"
+    },
+    "early_sources": 4,
+    "historical_profile": {
+      "description": "MiMo discovery and extraction \u00b7 Luna High analysis",
+      "id": "standard-2026-09",
+      "models": [
+        {
+          "completion_limit": 4096,
+          "input_per_million": "0.15",
+          "model": "mimo-v2.5",
+          "output_contract": "Strict typed JSON; existing adapter validation",
+          "output_per_million": "0.30",
+          "roles": "Source scouting"
+        },
+        {
+          "completion_limit": 8192,
+          "input_per_million": "0.50",
+          "model": "mimo-v2.5-pro",
+          "output_contract": "Strict typed JSON; existing adapter validation",
+          "output_per_million": "1.00",
+          "roles": "Planning, search, selection and exact extraction"
+        },
+        {
+          "completion_limit": 16384,
+          "input_per_million": "0.50",
+          "model": "gpt-5.6-luna",
+          "output_contract": "Strict typed JSON; existing adapter validation",
+          "output_per_million": "1.80",
+          "roles": "Gap analysis and evidence analysis \u00b7 High"
+        }
+      ],
+      "name": "Standard research",
+      "pricing_reviewed": "2026-09-17"
+    },
+    "physical_prefixes": [
+      "phase-13-physical-call",
+      "phase-12-physical-call"
+    ],
+    "policies": {
+      "V2_ACQUISITION_PROBE_LEGACY_POLICY_IDENTITY": "researchassistant-v2-phase-5-acquisition-probe-v1",
+      "V2_ACQUISITION_PROBE_POLICY_IDENTITY": "researchassistant-v2-phase-5-acquisition-probe-v2",
+      "V2_ADAPTIVE_SEARCH_POLICY_IDENTITY": "researchassistant-v2-phase-7-adaptive-search-v1",
+      "V2_ARTICLE_BODY_PROBE_POLICY_IDENTITY": "researchassistant-v2-phase-5-acquisition-probe-v5",
+      "V2_CLAIM_PREVIEW_PROBE_POLICY_IDENTITY": "researchassistant-v2-phase-5-acquisition-probe-v3",
+      "V2_DEEP_ANALYSIS_BACKFILL_POLICY_IDENTITY": "researchassistant-v2-phase-13-deep-analysis-backfill-analyzer-admission-v2-waves4",
+      "V2_DEEP_ANALYSIS_QUEUE_POLICY_IDENTITY": "researchassistant-v2-phase-13-deep-analysis-queue-analyzer-admission-v1",
+      "V2_DISCOVERY_POLICY_IDENTITY": "researchassistant-v2-phase-4-discovery-scout-v1",
+      "V2_EVIDENCE_ADMISSION_LEGACY_POLICY_IDENTITY": "researchassistant-v2-phase-13-analyzer-admission-v1",
+      "V2_EVIDENCE_ADMISSION_POLICY_IDENTITY": "researchassistant-v2-phase-13-analyzer-admission-v3",
+      "V2_EVIDENCE_ADMISSION_PREVIOUS_POLICY_IDENTITY": "researchassistant-v2-phase-13-analyzer-admission-v2",
+      "V2_EVIDENCE_ANALYST_LEGACY_POLICY_IDENTITY": "researchassistant-v2-phase-13-luna-evidence-analyst-analyzer-admission-v1",
+      "V2_EVIDENCE_ANALYST_POLICY_IDENTITY": "researchassistant-v2-phase-13-luna-evidence-analyst-analyzer-admission-v3",
+      "V2_EVIDENCE_ANALYST_PREVIOUS_POLICY_IDENTITY": "researchassistant-v2-phase-13-luna-evidence-analyst-analyzer-admission-v2",
+      "V2_GAP_ANALYSIS_POLICY_IDENTITY": "researchassistant-v2-phase-6-gap-analysis-v1",
+      "V2_INITIAL_PLANNER_POLICY_IDENTITY": "researchassistant-v2-phase-3-initial-planner-v1",
+      "V2_PIPELINE_IDENTITY": "researchassistant-v2",
+      "V2_POLICY_IDENTITY": "researchassistant-v2-phase-1",
+      "V2_POST13_GAP_ANALYSIS_POLICY_IDENTITY": "researchassistant-v2-post-phase-13-gap-analysis-v1",
+      "V2_POST13_ROUND_FOUR_POLICY_IDENTITY": "researchassistant-v2-post-phase-13-round-four-v1",
+      "V2_PREVIEW_SELECTION_LEGACY_POLICY_IDENTITY": "researchassistant-v2-phase-8-source-selection-v2",
+      "V2_PREVIEW_SELECTION_POLICY_IDENTITY": "researchassistant-v2-phase-8-source-selection-v3",
+      "V2_REVIEWER_LEDGER_POLICY_IDENTITY": "researchassistant-v2-phase-10-reviewer-ledger-v2",
+      "V2_SOURCE_SELECTION_POLICY_IDENTITY": "researchassistant-v2-phase-8-source-selection-v1",
+      "V2_USABLE_CAPTURE_PROBE_POLICY_IDENTITY": "researchassistant-v2-phase-5-acquisition-probe-v4"
+    },
+    "probe": "researchassistant-v2-phase-5-acquisition-probe-v5",
+    "production": {
+      "V2_PRODUCTION_ARTIFACT_KEY": "post-phase-13-round-four-production-result-v1",
+      "V2_PRODUCTION_FINGERPRINT_KEY": "post-phase-13-round-four-production-fingerprint-v1",
+      "V2_PRODUCTION_LEGACY_ARTIFACT_KEY": "phase-12-production-result",
+      "V2_PRODUCTION_LEGACY_FINGERPRINT_KEY": "phase-12-production-fingerprint",
+      "V2_PRODUCTION_PHASE13_ARTIFACT_KEY": "phase-13-production-result-analyzer-admission",
+      "V2_PRODUCTION_PHASE13_FINGERPRINT_KEY": "phase-13-production-fingerprint-analyzer-admission",
+      "V2_PRODUCTION_POLICY_IDENTITY": "researchassistant-v2-post-phase-13-round-four-production-v2"
+    },
+    "round_keys": [
+      [
+        "phase-4-discovery-scout",
+        "phase-5-acquisition-probe"
+      ],
+      [
+        "phase-7-round-2-discovery-scout",
+        "phase-7-round-2-acquisition-probe"
+      ],
+      [
+        "phase-7-round-3-discovery-scout",
+        "phase-7-round-3-acquisition-probe"
+      ],
+      [
+        "post-phase-13-round-4-discovery-scout-v1",
+        "post-phase-13-round-4-acquisition-probe-v1"
+      ]
+    ],
+    "routing": {
+      "adapter_identity": "planner:v2-openai-choice-v1|scout:v2-openai-choice-v1|gap_analysis:v2-openai-choice-v1|search_agent:v2-openai-choice-v1|source_selection:v2-openai-choice-v1|extractor:v2-openai-choice-v1|analyst:v2-openai-choice-v1",
+      "fingerprint_version": "researchassistant-v2-phase-2-routing-v1",
+      "model_identity": "planner:gpt-6-luna-xhigh:gpt-6-luna|scout:gpt-6-luna-high:gpt-6-luna|gap_analysis:gpt-6-luna-xhigh:gpt-6-luna|search_agent:gpt-6-luna-xhigh:gpt-6-luna|source_selection:gpt-6-luna-xhigh:gpt-6-luna|extractor:gpt-6-luna-high:gpt-6-luna|analyst:gpt-6-luna-xhigh:gpt-6-luna",
+      "normalization_identity": "v2-routing-unwired",
+      "policy_identity": "researchassistant-v2-routing-policy-v1|routing:d26cc928496769202c182b2c8d986eb4cd9fe0b9c4616af1834820f625212067|routes:fca28c87c959e954bfbaef87f5b527a905d18a90dd786917f67bcf9e72552f4b",
+      "prompt_identity": "researchassistant-v2-routing-unwired-prompt-v1|8068cc18b0107b8baeff23060acde5b84f3e0378ca91220c7a33014662e59802",
+      "provider_identity": "planner:openai:https://api.openai.com/v1|scout:openai:https://api.openai.com/v1|gap_analysis:openai:https://api.openai.com/v1|search_agent:openai:https://api.openai.com/v1|source_selection:openai:https://api.openai.com/v1|extractor:openai:https://api.openai.com/v1|analyst:openai:https://api.openai.com/v1",
+      "schema_identity": "researchassistant-v2-phase-1-contracts-v1|fresh-query-planning-v1:786a9c505a632dae761bd86ceb2dafb3849fa823017fd76ed4e90b7bdb1ba51f"
+    },
+    "run_id": "00000000-0000-0000-0000-000000000065",
+    "scheduler": {
+      "analysis": {
+        "downstream_threshold": null,
+        "expansion_seconds": 13,
+        "initial": 5,
+        "maximum": 8
+      },
+      "capture": {
+        "downstream_threshold": 8,
+        "expansion_seconds": 5,
+        "initial": 4,
+        "maximum": 6
+      },
+      "extraction": {
+        "downstream_threshold": 10,
+        "expansion_seconds": 7,
+        "initial": 4,
+        "maximum": 6
+      },
+      "model_capacity": 10,
+      "provider_cooldown_seconds": 30,
+      "scout": {
+        "downstream_threshold": 8,
+        "expansion_seconds": 25,
+        "initial": 4,
+        "maximum": 6
+      },
+      "scout_batch_size": 6,
+      "shrink_seconds": 30,
+      "tick_seconds": 2,
+      "transport_capacity": 6
+    },
+    "schemas": {
+      "read_only_min": 7,
+      "writable": 18
+    },
+    "semantic_policy": {
+      "acquisition_probe_policy": "researchassistant-v2-phase-5-acquisition-probe-v2",
+      "custom_prompt_hashes": {
+        "gap_analysis.md": "ca5703ad46c063536e521a8efdedc417208ed3bfe4c9d37e9d97551e521f3af9",
+        "search_agent.md": "5f3e70d5f7d9e8a038a4bd21de122ac943be0fe5b6577f475d0256a017f2e8b3",
+        "v2_evidence_analyst.md": "84b28e366f3d9bbe94435b743e7ae641ce13a00e31f71eb47a8bdda761e5cfbc",
+        "v2_evidence_analyst_v9.md": "98845f25d9ca513a7af43627898953fc28bffbf40ff46aba30d52a83e54b94b3",
+        "v2_initial_planner.md": "1a09ac6fc5e7d10608fea4e504e883d320ed67a3c496f4cfb2124049e635081c",
+        "v2_scout.md": "2ce98526bbd0c3cc5b54e63be3f64036a59348f885cb687d3bd018fbd9e37e09"
+      },
+      "deep_analysis_backfill_policy": "researchassistant-v2-phase-13-deep-analysis-backfill-analyzer-admission-v2-waves4",
+      "deep_analysis_queue_policy": "researchassistant-v2-phase-13-deep-analysis-queue-analyzer-admission-v1",
+      "deep_analysis_source_physical_call_cap": 3,
+      "deep_analysis_source_token_cap": 60000,
+      "deep_analysis_workload": {
+        "analyst_logical_calls": 1,
+        "attempts_per_logical_operation": {
+          "analyst": 1,
+          "extractor": 2,
+          "reviewer": 0,
+          "synthesizer": 0
+        },
+        "extractor_logical_calls": 1,
+        "reviewer_logical_calls": 0,
+        "synthesizer_logical_calls": 0
+      },
+      "downstream_call_reserve": 8,
+      "evidence_admission_policy": "researchassistant-v2-phase-13-analyzer-admission-v3",
+      "evidence_analyst_policy": "researchassistant-v2-phase-13-luna-evidence-analyst-analyzer-admission-v3",
+      "evidence_policy": "mlp4-relaxed-evidence-yield-20-30-v1",
+      "extraction_policy": "researchassistant-v2-phase-13-exact-extraction-analyzer-admission-v3",
+      "final_output_policy": "researchassistant-v2-post-phase-13-round-four-final-output-v3",
+      "post_analysis_evidence_policy": "researchassistant-v2-post-analysis-evidence-v2",
+      "quote_context_filter_policy": "researchassistant-v2-phase-12-post-filter-v2",
+      "release_validator": "researchassistant-v2-post-phase-13-round-four-release-validator-v3",
+      "research_governor": {
+        "consecutive_unproductive_source_limit": 3,
+        "duplicate_heavy_rate": 0.7,
+        "maximum_research_rounds": 3,
+        "policy_version": "mvp11-research-governor-v1",
+        "required_independent_families": 3
+      },
+      "round_three_workload_call_reserve": 8,
+      "schema_sha256": "e11186232face4ad4b0b1f8378b8910fbd35763fd7d0e57b1c9b2e6fa842d7e7",
+      "sentence_segmentation_policy": "researchassistant-fresh-sentence-spans-v2",
+      "synthesis_assembly": "phase13-deterministic-synthesizer-v1"
+    },
+    "standard_provider_caps": [
+      {
+        "cost_basis": "configured_upper_bound",
+        "cost_policy_identity": "query-serpsearch-lexical-2026-10-06-v2",
+        "max_cost_usd": "0.12",
+        "max_requests": 12,
+        "provider": "serpsearch",
+        "reservation_per_request_usd": "0.01"
+      },
+      {
+        "cost_basis": "configured_upper_bound",
+        "cost_policy_identity": "query-exa-provider_default-2026-10-07-v3-depth-30",
+        "max_cost_usd": "0.18",
+        "max_requests": 18,
+        "provider": "exa",
+        "reservation_per_request_usd": "0.03"
+      },
+      {
+        "cost_basis": "configured_upper_bound",
+        "cost_policy_identity": "query-openalex-lexical-2026-10-06-v2",
+        "max_cost_usd": "0.01",
+        "max_requests": 10,
+        "provider": "openalex",
+        "reservation_per_request_usd": "0.001"
+      }
+    ],
+    "survivors": 240
+  },
+  "inputs_sha256": {
+    "evaluations/cases/v3_baseline_v1/PROTOCOL.md": "e3b5533e5564c6f2909da9558f5d237ce81ab668e45f1f73bd174df525f622bd",
+    "evaluations/cases/v3_baseline_v1/capture.json": "1d8c5036365bdc1a626e1edc341e7d497391dc595fc29a6d1b8dc41d02aef20e",
+    "evaluations/cases/v3_baseline_v1/expected.json": "d5c7daa695e4e64004ae8034fabc38a28b503ccc731acf67206af8e0972ff2b6",
+    "evaluations/v3_fixture.py": "48f29fd38a60248a5e2e6c9f421fbb81da64da61f6d8b5eb56b14693abe86ebc",
+    "evaluations/v3_protocol.py": "94ca02fba1c049a18a2b436d764d6075816f1618532f7d3029530a11c4e22072"
+  },
+  "origins": {
+    "expected.json": "synthetic",
+    "human_judgment": null,
+    "replay_receipts": null,
+    "reviewed_panel": null
+  },
+  "owners": {
+    "admission": "storage/store_schema.py migration 18 widens rounds 1-3 to 1-4, retaining UNIQUE(run_id, source_id) in v2_ledger_admissions. storage/store.py validates read-only mode=ro snapshots at schema 7-18 without migration.",
+    "api": "api/http_contracts.py ResearchStartInput and platform_support/desktop_settings.py use 10 sources and depth 30. frontend/scripts/generate_api_contracts.py emits frontend/lib/generated/api-contracts.ts from OpenAPI.",
+    "base": "Short paths relative to backend/src/researchassistant/",
+    "calls": "contracts/research_policy.py and providers/v2_budget.py enforce 160 calls, 1,000,000 tokens (lower limits bind), default $0.20, configurable to $20. Physical starts retain unknowns. 500,000 is not the active ceiling.",
+    "capture": "providers/normalization.py defaults to 3,000 HTML words, 100 PDF pages, 12,000 PDF words and a 30-second PDF worker deadline. contracts/research_acquisition.py sets 20 seconds per acquisition request.",
+    "cli": "backend/src/cli.py delegates to runtime/cli.py. Fresh run requires max tokens, sets 10 sources and falls back to depth 30 despite help text saying 50.",
+    "early": "agents/evidence_checkpoint.py caps early assessment at four affordable sources before Gap, independently of providers/run_scheduler.py worker limits.",
+    "package": "backend/pyproject.toml and runtime/application_runtime.py bind distribution sources, facades, prompts, font, optional TLS policy and frozen executable. desktop/build.py stages backend and static renderer. scripts/verify_distribution.py checks wheel/editable installs.",
+    "providers": "research/query_execution.py supplies caps before adapter and user overrides. providers/config.py owns deadlines. Crossref is metadata enrichment, not a search lane. The synthetic run uses only Exa-shaped search, Wigolo-shaped capture and model doubles.",
+    "renderer": "frontend/features/preferences/settings.ts has a 1,000,000 token limit. frontend/features/preferences/use-preferences.ts and frontend/features/research/presets.ts use Standard 10/30. Thorough uses 20/50 and $1.",
+    "resume": "research/v2_orchestrator.py checks exact production and discovery bindings. research/pipeline_compatibility.py only injects LegacyPipelineRunner.",
+    "rounds": "contracts/artifact_keys.py supplies ordered discovery/acquisition keys 1-4. agents/round_four_authorization.py gates the fourth round.",
+    "selection": "contracts/research_selection.py validates preview selection v3 at 240 survivors (4 x 60), v1/v2 at 75. The older 100 is not the active ceiling. agents/v2_source_selection.py caps model input at 24,000 and skips all-fit selection.",
+    "source": "agents/v2_source_selection.py reserves two Extractor plus one Analyst attempt. agents/v2_deep_analysis.py enforces 3 calls and 60,000 tokens. providers/v2_budget.py and contracts/research_selection.py retain historical 7.",
+    "stages": "providers/model_choices.py and v2_routing.py bind seven selectable routes. providers/model_profiles.py retains Standard. No fresh Reviewer or synthesis call."
+  },
+  "panel": {
+    "families": {
+      "development": [
+        "orchard-irrigation",
+        "bus-frequency",
+        "home-insulation",
+        "composting",
+        "library-hours",
+        "factory-maintenance",
+        "parcel-routing",
+        "coastal-erosion",
+        "grain-storage",
+        "street-lighting"
+      ],
+      "held_out": [
+        "wetland-restoration",
+        "museum-admission",
+        "port-congestion",
+        "solar-panel-cleaning",
+        "urban-tree-survival",
+        "textile-recycling",
+        "broadband-rollout",
+        "fishery-closures",
+        "workplace-scheduling",
+        "wildlife-crossings",
+        "appliance-repair",
+        "rainwater-harvesting"
+      ]
+    },
+    "synthetic_seal_sha256": "4b756b5ea8cf56eccf4013e826c6a393f58199de563c41d0caeca8021f430cd5"
+  },
+  "source_sha256": {
+    "dependencies": {
+      "backend/pyproject.toml": "56b31335f9066f1814bdfedf6214b089aa69dad631cd73cc51f0d85fd4955622",
+      "backend/requirements-legacy.txt": "d7fb0210007afdc7ac839af90179773ded183ca1b6ed08db066c37034e8ffc29",
+      "backend/requirements.txt": "1b4ca252f0ce22a5d68197a33bae33852cf0eaeab4188901eb40e8a610798d6e",
+      "desktop/acquisition/package-lock.json": "aecd036296f02cc1738e3c0563fc85b23836810de26feb7d13ef47a1ac524258",
+      "desktop/acquisition/package.json": "a1d0061c6bd518814829db3a48a765a96238221615a1d0c4c3a89c5772f6d909",
+      "desktop/constraints.txt": "db61baef8d0272b3b9d22c337c85b5fb286b22dbf41b3aeae359df94831f431b",
+      "desktop/package-lock.json": "c428d6d53e5258b6b485d9199e8766ec72f486909323109ac4fd5b6d37691511",
+      "desktop/package.json": "9e6315bf6e8066561b76058bf4801198ee0060a35faa68194108a98b39557af4",
+      "desktop/requirements-build.txt": "272e56cb5e3314a19104ebb9882d78a1b40ba39452e91633d2f8ba8158dc88f1",
+      "frontend/package.json": "260614cd46b92ba5f438291cbb348893cc4d935ace84f44d45e9e4c6320a1af3",
+      "frontend/pnpm-lock.yaml": "0093be6a8bf0730c07b53b7036aa05c0f04e06d3aa3bcb332a031b7ff62d6dc0",
+      "tests/pyproject.toml": "e564cc990d492df6e1be971116380986bb873ca55570c58cb1ea175be9063571"
+    },
+    "fixture_and_api": {
+      "frontend/lib/generated/api-contracts.ts": "557ad4db51c6d07224fea745a1acb1c9cd360e1c3ab6bcba8f3d8dcc018f9557",
+      "tests/test_query_production.py": "1a9872a1ab823149f44b8787eab1727d87a9e5d1dafac78f84a32bd04d1436ac",
+      "tests/test_v2_phase12_production.py": "bb5036c990e0d77a5ff0d849e0831c235feb4bb36fddfeffaf52f806400360a8"
+    },
+    "groups": {
+      "backend": "24fb5811cc8f43062469ff560cbc5189f33a27b3bbe1d14a3fa06fdc01c1c444",
+      "desktop": "da100b6844a5f3b2a3e41324d1daf6e6fa9e7e58d26da5288f520b86b4b0ae50",
+      "evaluations": "9febd02981af4484202898a4f3a82b3bbad62a3d86bdb1b4a07a80d04806e16b",
+      "frontend": "a896bc4580dcf08bebd4018026374dca31ae11b8c3bed5f18d504d0e669a9fe8",
+      "scripts": "09bdd3cd2e0115e99039c4bf6dd0ff970c82efaab7d16f78c6ab854c5430bfe0",
+      "tests": "ff629cdd8bbf65844ce77fd186a44842b456f543c65e4f3cbe3dcf1b8983d1ec"
+    },
+    "protected": {
+      "backend/src/researchassistant/evidence/fonts/README.md": "4a25338277a874722623b94a8a53c970875394960457bfd411ce695b95a97dc1",
+      "backend/src/researchassistant/evidence/fonts/UNIFONT-LICENSE.txt": "1beb7361eeb289e022d085a0f2457bd59492cf2a49ca52956550a36d34f8408d",
+      "backend/src/researchassistant/evidence/fonts/unifont-15.0.01.ttf": "299459bc34e915b1c18dd38677739f41d0b2a6d79b93f480cd157ef24da675ab",
+      "backend/src/researchassistant/prompts/.gitkeep": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "backend/src/researchassistant/prompts/analyst.md": "392357c1d4c131763d50642277b660f51e41f4c9684986338562e827c5d96b98",
+      "backend/src/researchassistant/prompts/extractor.md": "e6986c388ca7576bb0532c6331f494a78312ab25a8d0d3309da94f30eeb3bbc3",
+      "backend/src/researchassistant/prompts/gap_analysis.md": "ca5703ad46c063536e521a8efdedc417208ed3bfe4c9d37e9d97551e521f3af9",
+      "backend/src/researchassistant/prompts/planner.md": "eab00061cfbf8455793820d28eefd3276cfe252f8e4ddc72f5cd2caa64c889fc",
+      "backend/src/researchassistant/prompts/reviewer.md": "8e205f3b610a1fe91adc181d2ef4f918f3eab21e3e6d2d36bcb724ec6541e353",
+      "backend/src/researchassistant/prompts/scout.md": "837f2b787f03af9cba36073170e62e910852b5febe09c0f051835ac03a11a0af",
+      "backend/src/researchassistant/prompts/search_agent.md": "5f3e70d5f7d9e8a038a4bd21de122ac943be0fe5b6577f475d0256a017f2e8b3",
+      "backend/src/researchassistant/prompts/search_agent_v2.md": "ee2f3105bdca94bbfc43dd1a534ec6afbef5a5a985414773e165711311e4c11a",
+      "backend/src/researchassistant/prompts/search_agent_v3.md": "b739e81b45431a0ac12e27145de4905781ad8874d60ac538e1a624b53911188c",
+      "backend/src/researchassistant/prompts/source_selection.md": "c095053044ba603a939d7ef1e13a2d5531c7ca6c591134f895533b8a4cf8f974",
+      "backend/src/researchassistant/prompts/source_selection_v3.md": "c523b2ca07f82958f209f0483b85c8752c6972d92f37b12803941b6d8ae4e5fd",
+      "backend/src/researchassistant/prompts/source_selection_v4.md": "e7781e533bff2365ec986e189ab9b88697d8b1a4ed6709272db21b71e7893c56",
+      "backend/src/researchassistant/prompts/synthesizer.md": "11ea69527b75416358841245143c0676d3939538e2be57443662fdac2e31c424",
+      "backend/src/researchassistant/prompts/v2_evidence_analyst.md": "84b28e366f3d9bbe94435b743e7ae641ce13a00e31f71eb47a8bdda761e5cfbc",
+      "backend/src/researchassistant/prompts/v2_evidence_analyst_v9.md": "98845f25d9ca513a7af43627898953fc28bffbf40ff46aba30d52a83e54b94b3",
+      "backend/src/researchassistant/prompts/v2_initial_planner.md": "1a09ac6fc5e7d10608fea4e504e883d320ed67a3c496f4cfb2124049e635081c",
+      "backend/src/researchassistant/prompts/v2_initial_planner_v2.md": "a5d52979cd15defca44ce3887555587b2354e0380f7e0f52e3bad0127118ddee",
+      "backend/src/researchassistant/prompts/v2_scout.md": "2ce98526bbd0c3cc5b54e63be3f64036a59348f885cb687d3bd018fbd9e37e09",
+      "backend/src/researchassistant/prompts/v2_scout_v2.md": "951ea3ede116c0b471c1a03d7aa141dc82adc63faa49304dab9a64054c064076",
+      "backend/src/researchassistant/prompts/v2_scout_v3.md": "c86163985586f1c74816d3225549734e023357a41f5cefe9945a6590a97c62be",
+      "backend/src/researchassistant/prompts/v2_scout_v4.md": "d4653db561838e7ce3ed6ebdbc164efd0f10f3bbf3ae68a0e8337d548b6b2bc3",
+      "backend/src/researchassistant/prompts/v2_scout_v5.md": "8e07693891f641f5ed3d42061d62e10e979e0b4f04580c2b2c7a116f7da13fe0",
+      "evaluations/cases/offline-corpus.json": "86611a646450995ba51fa2e8d047924d174e1bd62c3e4f320cc1d8f576bdbedc",
+      "evaluations/cases/regression-fixtures/integrity-attacks.json": "425a2120a027fe1b2f839f7657a7008f99d0ee60008561dea84b6ed9ba37d6b1",
+      "evaluations/cases/regression-fixtures/validator-mutations.json": "ce754f08a8a9f9ed577a69671a53ded903c45b8dce0a4c74cc3c28cd7f7598a6",
+      "evaluations/cases/research_quality/LIVE_RESULT.md": "c2f0a07f8c966da037dd8fa349c331e18576c2bf24ea53203a55d599e3152dbe",
+      "evaluations/cases/research_quality/PROTOCOL.md": "eeefa6f3c20d11006eead3886f95dba7a55223025bb9b8399b75b610f540aff7",
+      "evaluations/cases/research_quality/RESULT_TEMPLATE.md": "64e1cfc4101532351c9b8f94dc1c6738cd483e35c983fd269461dd38e0703440",
+      "evaluations/cases/research_quality/allowance.json": "a8434ecc5876ad78d788bc694875bd3e09e8ac3f9ea4fc7a9971f2fdab363556",
+      "evaluations/cases/research_quality/fixture_bundle/handoff.json": "4147e9899747e75d22e8c7c739bbdb1a1f6ae5114eafd0e0bb31a1af3fd653fe",
+      "evaluations/cases/research_quality/fixture_bundle/manifest.json": "9435426f6333cf70998b9b46056fd09f81cb2df562218e370876e331182ab78e",
+      "evaluations/cases/research_quality/fixture_bundle/provider.json": "f6e879b776769d2876cb93ba39b8fc5f4324866296685a95d7799805dc29dc4b",
+      "evaluations/cases/research_quality/fixture_bundle/reference.json": "6f2696c3c0fb40c0d16076dcd5390719d0b2cf08652a5de631bcc2cf73c079c9",
+      "evaluations/cases/research_quality/fixture_bundle/request.json": "584625acf6f3fc8ae3b72f1efc84ae5e2df076cdc285fb42fd99d3ad66c4be80",
+      "evaluations/cases/research_quality/fixture_bundle/search-page.json": "4147e9899747e75d22e8c7c739bbdb1a1f6ae5114eafd0e0bb31a1af3fd653fe",
+      "evaluations/cases/research_quality/fixture_bundle/settings.json": "8f70e2acbda3ee6e0c5f9c739df91d0466c2ca844a7da2c5631bf82eded16d27",
+      "evaluations/cases/research_quality/fixture_bundle/snapshot.txt": "8820d6f517126fbd99cc88bd3ef8fccbd1d4fdb47539f9a10c16b4deb8ead85e",
+      "evaluations/cases/research_quality/live_plan.json": "1e0150661abf9ccb0bcafb9e8035b8eda54f8c40d76053d0bae58dc21e1a4fb7",
+      "evaluations/cases/research_quality/offline_results.json": "138d8b0cc178b460512d3343d7cdb5e33994dada5ff0f01870ecd7526b9875ce",
+      "evaluations/cases/research_quality/preflight.json": "6fe4b22ab0e838cb7379680fafe48a967a11a783e6de1308814398058fa46a57",
+      "evaluations/cases/research_quality/prepared.json": "28647eaa4ab95a06aec792d058216fa814472e5c45fd565fcc26009e093ede26",
+      "evaluations/cases/research_quality/queries.json": "beecb8c2bea9ae7f667d51555cd6aefe4ee4217f70160c966fc163905c732d38",
+      "evaluations/cases/research_quality/reference-schema.json": "cdf3a6c05fd1eccdd4d9756497e1204721178732482a10f4c49b3fdb5b920678",
+      "evaluations/cases/research_quality/reference_nominations.json": "8fbcf96b0d0715230a1f0bf8b3cc0fe1b88b69e29bc8303d502ae217723e380d",
+      "evaluations/cases/research_quality/schema.json": "ce6dd111edfdb4e46ff845e19385ca86f60b849640d660ef7e2b83d3c9bc501d",
+      "evaluations/cases/source_discovery/manifest.json": "bc1038d52ae027ed4e131a77257b29e8c9a81bd3cd522b9393127ebe58a42c67",
+      "evaluations/cases/source_leads/offline_results.json": "930405d54f91db9a0bf7c48de1c5dd82081f7004cdc45d0e66c54d62d23f1dd9",
+      "tests/fixtures/.gitkeep": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "tests/fixtures/api-contract-before.json": "9bace49cc96edfcfe4a1c9dcce6511c17893d6a00140ca3fedf965b484584bbb",
+      "tests/fixtures/backend-hotspots-before.json": "53ff6a5e1f318125bed58bfedda66bb7b2e48ad6d4c1d5d7089844832528cef9",
+      "tests/fixtures/basic_valid_run/.gitignore": "3cd7c6f68f0899cc270e3dda1bd2f02ac77bb6365e1511a96c4ab02d91d016bd",
+      "tests/fixtures/basic_valid_run/analyst_decisions.json": "f6336e04f2d59b4b281462c0d844769f03aff47c3bb43fd5ca7dfcf212e31d6b",
+      "tests/fixtures/basic_valid_run/planner.json": "952598685d56324a205524eda54cf2ed2dfe0357653138a572e8e233fe07fef4",
+      "tests/fixtures/basic_valid_run/provisional_candidates.json": "c8f3faab8157a78ab9eb8574c9016c07aa030346f8308b78ee6f665ef3f3222d",
+      "tests/fixtures/basic_valid_run/raw_claim.txt": "830035f88fee46ad36bc5c9972da7c17ef43fe3f0c15e5a9cfcfa5824a3cf238",
+      "tests/fixtures/basic_valid_run/retrievals.json": "183a3281c75a29646e30a26d74d63710bebce38476868ef1ca884fc10ec59b4c",
+      "tests/fixtures/basic_valid_run/reviewer_decisions.json": "4b36c97d5d3a92aca639b33f834b122aeeafbac4a5b8b05a96010cf5e1dc73dc",
+      "tests/fixtures/basic_valid_run/snapshots.json": "9fb47c81a82496f1e0f7bde5a326b4678398f9aacc5056bcb08be26d682ee25f",
+      "tests/fixtures/basic_valid_run/statement_drafts.json": "0a857e44832104aa14c0acd86b557d4542dc264f10f1d4fc40b6cd1a78d2bfe8",
+      "tests/fixtures/basic_valid_run/synthesis.json": "b5801274bbe99cbb6d4ef6a6ab73a445a93f620ac030663c8910b544e76b0a1f",
+      "tests/fixtures/basic_valid_run/validation_times.json": "8593aaec6cdde743328d5d35b489f6ca63561a6e1d797d2aad48d850ce523e62",
+      "tests/fixtures/contract-ownership-before.json": "a8174a65d091317135700c2220a593a0765faa75e6bd88e1321909490cad5d4e",
+      "tests/fixtures/historical_reads/README.md": "6c0312c5bc5cccb5162f79514cf8e7d28a9653358cefa2141fdb1bee054a83f8",
+      "tests/fixtures/historical_reads/legacy-researcher-trails.json": "860390a9d36c5de33b76d02c8056519f9ac1dd3c5c7f3fd1fbf822a6fe056b82",
+      "tests/fixtures/historical_reads/native-ledger-august2.json": "e8f5bd7436abbbf9ac3c2c3ab26a855de42aeae7a777ff74948e5bb01f900c6d",
+      "tests/fixtures/historical_reads/v2-prior-policy-artifacts.json": "4878ab8cc14132564ed0789c77406943d5b0717e5f6e585392aa8e4f01b506b8",
+      "tests/fixtures/invalid_release_run/.gitignore": "3cd7c6f68f0899cc270e3dda1bd2f02ac77bb6365e1511a96c4ab02d91d016bd",
+      "tests/fixtures/invalid_release_run/analyst_decisions.json": "a7527cb19ed58a09027fcff318b14724deb56557a43be210fce5f8bbcb889e76",
+      "tests/fixtures/invalid_release_run/planner.json": "fcf6edbd1210e0372f7d6ae9ecfdf4e9b6682455663f8f5df6f0e62208b8f3c8",
+      "tests/fixtures/invalid_release_run/provisional_candidates.json": "6e26b8d279638ba7b8e46a85621395ff864a77e42e567a3da120a988e0e63a95",
+      "tests/fixtures/invalid_release_run/raw_claim.txt": "830035f88fee46ad36bc5c9972da7c17ef43fe3f0c15e5a9cfcfa5824a3cf238",
+      "tests/fixtures/invalid_release_run/retrievals.json": "dd223653c0f86e279fc080ac2f5f0b3434847bcad29d6607543937479ffece74",
+      "tests/fixtures/invalid_release_run/reviewer_decisions.json": "8f38917451c45741d858e77a66101aa7797dd8b8c0ac210bcf0c6605d796d8bf",
+      "tests/fixtures/invalid_release_run/snapshots.json": "5af107624245777f169a57f60deb37d12aa6b951a78baf1f4cf6924cdb973e66",
+      "tests/fixtures/invalid_release_run/statement_drafts.json": "21db98f22c6c88262281bd1c83fced88d964568392ef8d84a770f3f8f3294d34",
+      "tests/fixtures/invalid_release_run/synthesis.json": "6f7e3ef9a58312a544d9b6c7f5b995a71602b78496964276b560609f4d28b2f1",
+      "tests/fixtures/invalid_release_run/validation_times.json": "b9e4d472d4e1b08f3f5a87ac82af98d85c5f8325772652e33b674866fe294c64",
+      "tests/fixtures/mvp2b/article.html": "4fb97ebd55d8cf271fcda3f961c2220bfd7148d816211aaf6dff1ef73f4f6a11",
+      "tests/fixtures/mvp2b/digital.pdf.b64": "cfa7d8346f5a91f00d478f27f0f72fa5f1870f1ecb4ddff6f6d68876fb381ee5",
+      "tests/fixtures/mvp2b/image_only.pdf.b64": "8cd344142eb098f4925391a0464418e7ad9358795a2ae0cae4b7366ad5b1e57c",
+      "tests/fixtures/packaging/prompt-hashes.json": "9ea07b6993a2b9915dd24b55d79218aedcec9f424bce69a77b9141d71fff2153",
+      "tests/fixtures/phase10/unexpected-validator-expectation.json": "08c52b86463f11fc93162c66e25232fcef366ff848d574a81bedcf7f3b034d31",
+      "tests/fixtures/phase10/unsafe-fallback-operation.json": "9c926355f483ff809c6faaf835e1ede1700b8c0dbe414d7df216c8784f47fe84",
+      "tests/fixtures/phase5_expected_valid_brief.txt": "39ad6b8bad395870a3e3ff50e242cf4ce163c1d53a5334e73612dd9f7ecef2a0",
+      "tests/fixtures/planner_duplicate_candidate_grass_turf.json": "769ef52e686b3c7711fadb53217f6766d3b2afbc56fb0baf505330749892201b",
+      "tests/fixtures/report-presentation-schema.json": "8a04d0641a02d4da8f8e58faac0571d804b78b18bff6db53e3298ded02cecdf7"
+    }
+  },
+  "version": "v3-offline-baseline-1"
+}

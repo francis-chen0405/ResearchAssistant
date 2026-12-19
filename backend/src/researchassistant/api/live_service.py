@@ -72,6 +72,7 @@ from researchassistant.api.live_progress import (
 from researchassistant.api.live_progress import (
     snapshot_from_v2_progress,
     snapshot_from_v2_result,
+    snapshot_from_v3_checkpoint,
 )
 from researchassistant.api.profile_preflight import check_start_reservation
 from researchassistant.api.security import redact_text
@@ -82,6 +83,7 @@ from researchassistant.contracts.models import (
     ResearchControls,
 )
 from researchassistant.contracts.provider_results import ProviderPipelineResult
+from researchassistant.contracts.v3_common import IncompatibleRun
 from researchassistant.platform_support.desktop_paths import application_data_dir
 from researchassistant.platform_support.file_lock import FileLock
 from researchassistant.providers.config import ProviderConfigurationError, RunCeilings, WigoloConfig
@@ -99,7 +101,10 @@ from researchassistant.providers.v2_factory import (
     V2ProductionFactoryConfig,
     build_v2_production_bundle,
 )
-from researchassistant.research.pipeline_compatibility import LegacyPipelineRunner
+from researchassistant.research.pipeline_compatibility import (
+    LegacyPipelineRunner,
+    require_v2_resume_compatible,
+)
 from researchassistant.research.v2_orchestrator import (
     V2_PRODUCTION_ARTIFACT_KEY,
     V2_PRODUCTION_LEGACY_ARTIFACT_KEY,
@@ -343,6 +348,29 @@ class LiveResearchController:
                     "Use inspection to reconnect; no duplicate worker was started."
                 ),
             )
+        if request.run_id is not None and self._legacy_runner is None:
+            try:
+                require_v2_resume_compatible(db_path, run_id)
+            except (IncompatibleRun, DatabaseCompatibilityError, SQLiteError, OSError) as exc:
+                database_lock.release()
+                snapshot = self._early_snapshot(
+                    request,
+                    run_id,
+                    "configuration_error",
+                    CLIExitCode.CONFIGURATION_ERROR,
+                    self._redact(exc),
+                )
+                with self._lock:
+                    self._remember_early_result_locked(key, snapshot)
+                return LiveStartResult(
+                    started=False,
+                    run_id=run_id,
+                    classification="configuration_error",
+                    message=snapshot.message,
+                )
+            except BaseException:
+                database_lock.release()
+                raise
         with self._lock:
             if self._shutdown_requested.is_set():
                 database_lock.release()
@@ -474,42 +502,58 @@ class LiveResearchController:
         persisted_status = None
         try:
             with open_read_only_store(resolved) as store:
-                try:
-                    artifact = _read_first_v2_artifact(
-                        store.connection,
-                        run_id,
-                        (
-                            V2_PRODUCTION_ARTIFACT_KEY,
-                            V2_PRODUCTION_PHASE13_ARTIFACT_KEY,
-                            V2_PRODUCTION_LEGACY_ARTIFACT_KEY,
-                        ),
-                    )
-                except KeyError:
-                    v2_providers = configured_v2_providers(store.connection, run_id)
-                    if v2_providers:
-                        snapshot = self._snapshot_from_v2_progress(
-                            resolved, run_id, v2_providers, source=store.connection
+                from researchassistant.storage.v3_transactions import optional_snapshot
+
+                saved = optional_snapshot(store, run_id)
+                if saved is not None:
+                    manifest = store.read_run(run_id)
+                else:
+                    try:
+                        artifact = _read_first_v2_artifact(
+                            store.connection,
+                            run_id,
+                            (
+                                V2_PRODUCTION_ARTIFACT_KEY,
+                                V2_PRODUCTION_PHASE13_ARTIFACT_KEY,
+                                V2_PRODUCTION_LEGACY_ARTIFACT_KEY,
+                            ),
+                        )
+                    except KeyError:
+                        v2_providers = configured_v2_providers(store.connection, run_id)
+                        if v2_providers:
+                            snapshot = self._snapshot_from_v2_progress(
+                                resolved, run_id, v2_providers, source=store.connection
+                            )
+                            return snapshot.model_copy(
+                                update={
+                                    "persisted_status": read_run(
+                                        store.connection, run_id
+                                    ).status.value
+                                }
+                            )
+                    else:
+                        snapshot = self._snapshot_from_v2_result(
+                            V2ProductionPipelineResult.model_validate_json(artifact.payload_json),
+                            source=store.connection,
+                            db_path=resolved,
                         )
                         return snapshot.model_copy(
                             update={
                                 "persisted_status": read_run(store.connection, run_id).status.value
                             }
                         )
-                else:
-                    snapshot = self._snapshot_from_v2_result(
-                        V2ProductionPipelineResult.model_validate_json(artifact.payload_json),
-                        source=store.connection,
-                        db_path=resolved,
-                    )
-                    return snapshot.model_copy(
-                        update={"persisted_status": read_run(store.connection, run_id).status.value}
-                    )
-                if self._inspector is inspect_provider_run:
-                    result = self._inspector(resolved, run_id, source=store.connection)
-                    return self._snapshot_from_result(result, source=store.connection).model_copy(
-                        update={"persisted_status": read_run(store.connection, run_id).status.value}
-                    )
-                persisted_status = read_run(store.connection, run_id).status.value
+                    if self._inspector is inspect_provider_run:
+                        result = self._inspector(resolved, run_id, source=store.connection)
+                        return self._snapshot_from_result(
+                            result, source=store.connection
+                        ).model_copy(
+                            update={
+                                "persisted_status": read_run(store.connection, run_id).status.value
+                            }
+                        )
+                    persisted_status = read_run(store.connection, run_id).status.value
+            if saved is not None:
+                return snapshot_from_v3_checkpoint(resolved, manifest, saved)
         except KeyError:
             pass
         if self._inspector is not inspect_provider_run:

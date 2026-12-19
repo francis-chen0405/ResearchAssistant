@@ -6,7 +6,7 @@ import hashlib
 import json
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -123,6 +123,10 @@ from researchassistant.contracts.models import (
 )
 from researchassistant.contracts.paper_identity import ConfirmedPaperGroup, V2PaperIdentityAudit
 from researchassistant.contracts.search import SearchFailureCode, SearchResponse, SearchResult
+from researchassistant.contracts.v3_common import IncompatibleRun
+from researchassistant.contracts.v3_director import Opportunities
+from researchassistant.contracts.v3_run import RunIdentity, V3Run
+from researchassistant.contracts.v3_settings import V3ProviderBudget, V3Settings
 from researchassistant.evidence.evidence_core import (
     EVIDENCE_POLICY_VERSION,
     FRESH_QUOTE_CONTEXT_FILTER_VERSION,
@@ -130,7 +134,11 @@ from researchassistant.evidence.evidence_core import (
 )
 from researchassistant.evidence.released_output import validate_saved_output
 from researchassistant.evidence.synthesizer import V2_DETERMINISTIC_SYNTHESIZER_VERSION
+from researchassistant.platform_support.desktop_settings import V3InterfaceSettings
+from researchassistant.providers.config import CaptureConfig
 from researchassistant.providers.llm import LLMProvider
+from researchassistant.providers.model_choices import V3StageModelSelections
+from researchassistant.providers.run_scheduler import RunScheduler
 from researchassistant.providers.scraper import ScraperProvider
 from researchassistant.providers.search import SearchProvider
 from researchassistant.providers.v2_budget import (
@@ -140,7 +148,13 @@ from researchassistant.providers.v2_budget import (
     V2CancellationRequested,
     V2RunCeilings,
 )
+from researchassistant.providers.v2_factory import (
+    V2ProductionFactoryConfig,
+    V2ProductionProviderBundle,
+)
 from researchassistant.providers.v2_routing import V2RoutingConfig
+from researchassistant.providers.v3_admission import RunBudget
+from researchassistant.research.pipeline_compatibility import require_compatible_identity
 from researchassistant.research.product_discovery import resolve_product_discovery
 from researchassistant.research.query_execution import (
     execute_query_round,
@@ -149,6 +163,9 @@ from researchassistant.research.query_execution import (
     read_query_first_pass,
 )
 from researchassistant.research.research_governor import DEFAULT_RESEARCH_GOVERNOR_POLICY
+from researchassistant.research.v3_coordinator import RoundCoordinator
+from researchassistant.runtime.application_runtime import repository_identity
+from researchassistant.storage import v3_transactions
 from researchassistant.storage.discovery_store import read_discovery_binding
 from researchassistant.storage.query_dispatch import query_dispatch_states
 from researchassistant.storage.sqlite_policy import overlapping_database_writes
@@ -166,6 +183,7 @@ from researchassistant.storage.store import (
     read_v2_artifact,
     update_run,
 )
+from researchassistant.storage.v3_checkpoint import Checkpoint
 
 V2_PRODUCTION_LEGACY_ARTIFACT_KEY = "phase-12-production-result"
 V2_PRODUCTION_LEGACY_FINGERPRINT_KEY = "phase-12-production-fingerprint"
@@ -712,6 +730,251 @@ def _v2_database_lock(db_path: str | Path) -> Iterator[None]:
         yield
 
 
+def _execution_identity(
+    run_id: UUID,
+    raw_claim: str,
+    saved: RunIdentity | None,
+    *,
+    settings: V3Settings | None = None,
+) -> RunIdentity:
+    """Select the family before dispatch. Only internal callers inject fresh settings."""
+    requested = (
+        V2PipelineIdentity()
+        if settings is None
+        else V3Run(
+            pipeline_identity="researchassistant-v3",
+            policy_identity="researchassistant-v3-run-v1",
+            run_id=run_id,
+            raw_claim=raw_claim,
+            settings=settings,
+            executable=repository_identity(),
+        )
+    )
+    require_compatible_identity(requested, saved)
+    return requested
+
+
+@contextmanager
+def _v3_run_scope(
+    path: Path,
+    run_id: UUID,
+    raw_claim: str,
+    settings: V3Settings,
+    clock: Callable[[], datetime],
+    *,
+    database_lock_owned: bool = False,
+) -> Iterator[V3Run]:
+    """Internal injection seam. Keep the same lock through preparation and owned work."""
+    from researchassistant.storage.database_lock import retained_database_lock
+
+    retained = retained_database_lock(path) if database_lock_owned else nullcontext()
+    with retained, _v2_database_lock(path):
+        saved = v3_transactions.saved_identity(path, run_id, requesting_v3=True)
+        value = _execution_identity(run_id, raw_claim, saved, settings=settings)
+        if not isinstance(value, V3Run):
+            raise IncompatibleRun("expected fresh V3 identity")
+        if saved is None:
+            init_db(str(path))
+            v3_transactions.begin_run(path, value, clock())
+        else:
+            checkpoint = v3_transactions.read_checkpoint(path, run_id)
+            if (
+                checkpoint.identity == value
+                and checkpoint.release
+                and checkpoint.release.publication
+            ):
+                v3_transactions.restore_terminal(path, value)
+            if checkpoint.identity != value or checkpoint.release is not None:
+                raise IncompatibleRun("changed or released V3 run")
+            if checkpoint.uncertain or checkpoint.budget.unresolved:
+                raise IncompatibleRun("unresolved V3 transport requires reconciliation")
+        yield value
+
+
+@contextmanager
+def _v3_budget_scope(
+    path: Path,
+    run_id: UUID,
+    raw_claim: str,
+    settings: V3Settings,
+    clock: Callable[[], datetime],
+    routing: V2RoutingConfig,
+    cancelled: Callable[[], bool] | None = None,
+    *,
+    database_lock_owned: bool = False,
+) -> Iterator[RunBudget]:
+    """The injected run keeps one scheduler and accounting owner until workers drain."""
+    from researchassistant.research.v3_settings import resolved_stage_routes
+
+    if settings.routes != resolved_stage_routes(routing):
+        raise IncompatibleRun("budget routing differs from frozen settings")
+    with _v3_run_scope(
+        path, run_id, raw_claim, settings, clock, database_lock_owned=database_lock_owned
+    ) as identity:
+        scheduler = RunScheduler(cancelled)
+        budget = RunBudget(path, identity, routing, scheduler, clock)
+        try:
+            yield budget
+        finally:
+            scheduler.stop_admission()
+            budget.retrieval.close()
+
+
+@contextmanager
+def _v3_round_scope(
+    budget: RunBudget,
+    *,
+    planner: LLMProvider,
+    director: LLMProvider,
+    search: LLMProvider,
+    opportunities: Callable[[Checkpoint], Opportunities],
+) -> Iterator[RoundCoordinator]:
+    """Inject only inside _v3_budget_scope so the existing lock outlives every worker."""
+
+    owner = RoundCoordinator(budget, planner, director, search, opportunities)
+    try:
+        yield owner
+    finally:
+        owner.close()
+
+
+def _run_injected_v3_production(
+    raw_claim: str,
+    *,
+    db_path: Path,
+    run_id: UUID,
+    directions: ResearchDirections,
+    controls: ResearchControls,
+    preferences: V3InterfaceSettings,
+    factory: V2ProductionFactoryConfig,
+    bundle: V2ProductionProviderBundle,
+    retention_allowlist: frozenset[str],
+    acquisition_budgets: tuple[V3ProviderBudget, ...],
+    cancellation_requested: Callable[[], bool] | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    _database_lock_owned: bool = False,
+) -> Checkpoint:
+    """Internal integration seam; normal product entry points do not call it.
+
+    Only the supported, explicitly authorized combination is executable here.
+    In particular, this does not silently disable configured expansion services.
+    """
+    from researchassistant.agents.v3_search import Capacity
+    from researchassistant.contracts.v3_transition import ActionDone, SearchAction, Stopping
+    from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
+    from researchassistant.research.v3_capacity import (
+        capture_work,
+        downstream_path_available,
+        opportunities,
+        production_capacity,
+    )
+    from researchassistant.research.v3_pages import PageResult
+    from researchassistant.research.v3_product_config import compose_product_v3_settings
+    from researchassistant.research.v3_source_flow import SourceFlow
+    from researchassistant.storage.v3_projection import validated
+
+    if (
+        not isinstance(factory.wigolo, CaptureConfig)
+        or type(bundle.wigolo) is not WigoloAcquisitionAdapter
+        or factory.firecrawl is not None
+        or bundle.firecrawl is not None
+        or factory.crossref_enabled
+        or bundle.crossref_resolver is not None
+        or preferences.seedExpansionEnabled
+    ):
+        raise IncompatibleRun(
+            "injected V3 requires direct/local capture without expansion or fallback"
+        )
+    if not {f"discovery.{p.value}" for p in factory.discovery_providers} <= retention_allowlist:
+        raise IncompatibleRun("exact discovery replay requires explicit retention permission")
+    settings = compose_product_v3_settings(
+        directions=directions,
+        controls=controls,
+        preferences=preferences,
+        factory=factory,
+        bundle=bundle,
+        capture=factory.wigolo,
+        retention_allowlist=retention_allowlist,
+        acquisition_budgets=acquisition_budgets,
+    )
+
+    def cancelled() -> bool:
+        return _cancelled(cancellation_requested) or v2_cancellation_requested(db_path, run_id)
+
+    with _v3_budget_scope(
+        db_path,
+        run_id,
+        raw_claim,
+        settings,
+        clock,
+        factory.routing,
+        cancelled,
+        database_lock_owned=_database_lock_owned,
+    ) as budget:
+        _set_run_state(str(db_path), run_id, RunStatus.RUNNING, Stage.DISCOVERY, clock)
+
+        def capacity(cp: Checkpoint) -> Capacity:
+            return production_capacity(budget, cp, bundle.wigolo)
+
+        def frontier(cp: Checkpoint) -> Opportunities:
+            current = opportunities(cp, affordable=False)
+            # Owned pending work must be allowed to drain. Any new plan still
+            # passes the complete serialized admission check by its owner.
+            affordable = bool(current.pending)
+            if not affordable and current.round_number < 6:
+                affordable = downstream_path_available(budget, cp, capacity(cp))
+            return current.model_copy(update={"affordable": affordable})
+
+        try:
+            with _v3_round_scope(
+                budget,
+                planner=bundle.llm,
+                director=bundle.llm,
+                search=bundle.llm,
+                opportunities=frontier,
+            ) as owner:
+                flow = SourceFlow(
+                    owner,
+                    bundle.llm,
+                    lambda: bundle.llm,
+                    bundle.wigolo,
+                    lambda action, index, request: capture_work(
+                        budget, bundle.wigolo, action, index, request
+                    ),
+                )
+
+                def process(search: SearchAction, page: PageResult) -> ActionDone:
+                    result = flow.process_page(search, page, capacity=60)
+                    return ActionDone(action_id=search.action.action_id, outcome=result.outcome)
+
+                settlement = owner.drive(capacity, bundle.search_providers, process)
+                cp = owner.director.checkpoint()
+                if (
+                    settlement is not None
+                    and settlement.reason not in {"unknown", "cancelled", "invalid", "failure"}
+                    and validated(cp).evidence
+                ):
+                    owner.release()
+                cp = owner.director.checkpoint()
+
+        except V2CancellationRequested:
+            # Worker executors have drained before the manifest becomes terminal.
+            _set_run_state(str(db_path), run_id, RunStatus.CANCELLED, Stage.DISCOVERY, clock)
+            raise
+        if not cp.release:
+            stop = next((event for event in cp.rounds if isinstance(event, Stopping)), None)
+            if stop is not None:
+                status = (
+                    RunStatus.CANCELLED
+                    if stop.reason == "cancelled"
+                    else RunStatus.FAILED
+                    if stop.reason in {"unknown", "invalid", "failure"}
+                    else RunStatus.BLOCKED
+                )
+                _set_run_state(str(db_path), run_id, status, Stage.DISCOVERY, clock)
+        return cp
+
+
 def run_v2_production_pipeline(
     raw_claim: str,
     *,
@@ -737,6 +1000,8 @@ def run_v2_production_pipeline(
     _database_lock_owned: bool = False,
 ) -> V2ProductionPipelineResult:
     """Run v2 under one database-scoped lock, unless the live controller owns it."""
+    if isinstance(getattr(routing_config, "stage_models", None), V3StageModelSelections):
+        raise IncompatibleRun("V3 model routes cannot execute in the V2 production pipeline")
     if _database_lock_owned:
         from researchassistant.storage.database_lock import retained_database_lock
 
@@ -831,6 +1096,10 @@ def _run_v2_production_pipeline(
     now = clock or _utc_now
     resolved_run_id = run_id or uuid4()
     path = str(Path(db_path).resolve())
+
+    if run_id is not None:
+        saved = v3_transactions.saved_identity(Path(path), resolved_run_id, requesting_v3=False)
+        _execution_identity(resolved_run_id, raw_claim, saved)
 
     # Completed prior-policy runs are immutable historical results. Read them before
     # creating or validating the post-Phase-13 identity.

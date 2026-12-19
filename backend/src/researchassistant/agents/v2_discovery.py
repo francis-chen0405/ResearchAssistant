@@ -75,6 +75,7 @@ from researchassistant.contracts.research_discovery import (
     V2LateDiscoveryMirror,
 )
 from researchassistant.contracts.search import SearchResult
+from researchassistant.contracts.v3_discovery import V3PageQuery
 from researchassistant.evidence.paper_identity import paper_title_key
 from researchassistant.providers.llm import (
     V2_LLM_ROUTING,
@@ -146,7 +147,7 @@ class V2DiscoveryResponse(StrictModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    query: V2RoundOneSearchQuery | V2AdaptiveSearchQuery
+    query: V3PageQuery | V2RoundOneSearchQuery | V2AdaptiveSearchQuery
     results: tuple[SearchResult, ...]
 
 
@@ -328,7 +329,7 @@ def normalize_discovery_responses(
                         original_url=result.original_url,
                         targeted_gap_ids=(
                             query.targeted_gap_ids
-                            if isinstance(query, V2AdaptiveSearchQuery)
+                            if isinstance(query, (V2AdaptiveSearchQuery, V3PageQuery))
                             else ()
                         ),
                     ),

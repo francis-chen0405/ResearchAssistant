@@ -160,6 +160,13 @@ def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
     return scheme, hostname, port
 
 
+def scoped_optional_fields(request: SearchRequest) -> dict[str, object]:
+    """Return V3-scoped transport additions; existing observers retain their bytes."""
+    observer = _OBSERVER.get()
+    getter = getattr(observer, "optional_fields", None)
+    return getter(request) if getter else {}
+
+
 def has_physical_observer() -> bool:
     return _OBSERVER.get() is not None
 

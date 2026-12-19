@@ -121,7 +121,7 @@ def test_malformed_future_table_does_not_record_its_migration(tmp_path: Path) ->
 def test_cache_migration_preserves_old_unknowns_and_rolls_back_on_failure(tmp_path: Path) -> None:
     path = tmp_path / "upgrade.db"
     init_db(str(path))
-    assert CURRENT_SCHEMA_VERSION == 18
+    assert CURRENT_SCHEMA_VERSION == 19
     with _connection(path) as conn:
         _restore_round_three_constraint(conn)
         for row in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall():
@@ -213,7 +213,7 @@ def test_round_four_migration_preserves_rows_and_rolls_back_atomically(tmp_path:
         original = [tuple(row) for row in conn.execute("SELECT * FROM v2_ledger_admissions")]
         assert original
         _restore_round_three_constraint(conn)
-        conn.execute("DELETE FROM schema_migrations WHERE version=18")
+        conn.execute("DELETE FROM schema_migrations WHERE version>=18")
         conn.execute("CREATE INDEX custom_admission_run ON v2_ledger_admissions(run_id)")
         conn.execute(
             "CREATE TRIGGER reject_round_four BEFORE INSERT ON schema_migrations "

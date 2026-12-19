@@ -161,6 +161,11 @@ export function useResearch(
     event?.preventDefault();
     const trimmedClaim = (claimOverride ?? claim).trim();
     if (!trimmedClaim || startInFlight.current) return;
+    if (settings.settingsVersion) {
+      notify(configuration?.stage_checks?.find(item => item.status === "blocked")?.message
+        ?? "Fresh research is unavailable in this Settings preview.");
+      return;
+    }
     if (!configuration) {
       notify("The local API is not ready yet.");
       return;

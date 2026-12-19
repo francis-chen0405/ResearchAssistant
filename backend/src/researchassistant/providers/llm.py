@@ -76,6 +76,24 @@ class ModelAlias(StrEnum):
     MIMO_V25_PRO = "mimo-v2.5-pro"
     GPT_6_LUNA_HIGH = "gpt-6-luna-high"
     GPT_6_LUNA_XHIGH = "gpt-6-luna-xhigh"
+    GPT_6_LUNA_LOW = "gpt-6-luna-low"
+    GPT_6_LUNA_MEDIUM = "gpt-6-luna-medium"
+    GPT_6_LUNA_MAX = "gpt-6-luna-max"
+    GPT_6_1_TERRA_LOW = "gpt-6.1-terra-low"
+    GPT_6_1_TERRA_MEDIUM = "gpt-6.1-terra-medium"
+    GPT_6_1_TERRA_HIGH = "gpt-6.1-terra-high"
+    GPT_6_1_TERRA_XHIGH = "gpt-6.1-terra-xhigh"
+    GPT_6_1_TERRA_MAX = "gpt-6.1-terra-max"
+    GPT_6_2_SOL_LOW = "gpt-6.2-sol-low"
+    GPT_6_2_SOL_MEDIUM = "gpt-6.2-sol-medium"
+    GPT_6_2_SOL_HIGH = "gpt-6.2-sol-high"
+    GPT_6_2_SOL_XHIGH = "gpt-6.2-sol-xhigh"
+    GPT_6_2_SOL_MAX = "gpt-6.2-sol-max"
+    GPT_6_3_ASTRA_LOW = "gpt-6.3-astra-low"
+    GPT_6_3_ASTRA_MEDIUM = "gpt-6.3-astra-medium"
+    GPT_6_3_ASTRA_HIGH = "gpt-6.3-astra-high"
+    GPT_6_3_ASTRA_XHIGH = "gpt-6.3-astra-xhigh"
+    GPT_6_3_ASTRA_MAX = "gpt-6.3-astra-max"
     # Historical aliases remain readable for existing persisted Phase 8/9 artifacts.
     GPT_5_6_LUNA_HIGH = "gpt-5.6-luna-high"
     GPT_5_6_LUNA_XHIGH = "gpt-5.6-luna-xhigh"
@@ -784,10 +802,15 @@ def _allowed_output_types(stage: LLMStage) -> tuple[type[BaseModel], ...]:
     if stage is LLMStage.SCOUT:
         return (ScoutBatch,)
     if stage is LLMStage.GAP_ANALYSIS:
-        return (GapAnalysisResult, V2GapAnalysisModelOutput)
+        from researchassistant.contracts.v3_director import DirectorDecision
+
+        return (GapAnalysisResult, V2GapAnalysisModelOutput, DirectorDecision)
     if stage is LLMStage.SEARCH_AGENT:
+        from researchassistant.contracts.v3_transition import SearchAnswer
+
         return (
             V2SearchRoundPlan,
+            SearchAnswer,
             V2AdaptiveSearchModelOutput,
             V2AdaptiveSearchConceptsOutput,
             V2NeighborhoodSearchOutput,
@@ -795,9 +818,20 @@ def _allowed_output_types(stage: LLMStage) -> tuple[type[BaseModel], ...]:
     if stage is LLMStage.SOURCE_SELECTION:
         return (SourceRecommendationResult, V2SourceSelectionModelOutput)
     if stage is LLMStage.EXTRACTOR:
-        return (V2VerbatimQuoteSelection, VerbatimQuoteSelection)
-    if stage is LLMStage.ANALYST:
+        from researchassistant.contracts.v3_evidence import SelectedFindings
+        from researchassistant.contracts.v3_findings import FindingsResponse
+
         return (
+            V2VerbatimQuoteSelection,
+            VerbatimQuoteSelection,
+            SelectedFindings,
+            FindingsResponse,
+        )
+    if stage is LLMStage.ANALYST:
+        from researchassistant.contracts.v3_analysis import AnalysisResponse
+
+        return (
+            AnalysisResponse,
             ScoreDecision,
             StatementDraft,
             V2EvidenceAnalystModelOutput,

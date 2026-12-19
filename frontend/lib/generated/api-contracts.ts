@@ -18,6 +18,13 @@ export type ApiSchemas = {
     "cancelled"?: boolean;
     "message": string;
   };
+  "CitationCapability": {
+    "id": ApiSchemas["CitationProvider"];
+    "label": string;
+    "available": boolean;
+    "reason": string;
+  };
+  "CitationProvider": "crossref" | "openalex" | "semantic_scholar" | "opencitations" | "pubmed_pmc";
   "ConfigurationCheckInput": {
     "model_profile"?: "standard-2026-09" | "configurable-2026-09";
     "stage_models"?: ApiSchemas["StageModelSelections"];
@@ -83,6 +90,12 @@ export type ApiSchemas = {
     "penalties": number;
   };
   "Entailment": "Strong" | "Partial" | "Weak";
+  "Gap": {
+    "run": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3RunRef"];
+    "direction": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ResearchDirection"];
+    "dimension": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V2ClaimCoverageDimension"];
+    "unsupported_component": string;
+  };
   "HistoryImportResult": {
     "db_path": string;
     "run_count": number;
@@ -179,6 +192,7 @@ export type ApiSchemas = {
     "fingerprint"?: (string | null);
     "research_controls"?: ApiSchemas["ResearchControls"];
     "v2_diagnostics"?: (ApiSchemas["V2RunDiagnostics"] | null);
+    "v3_metrics"?: (ApiSchemas["V3Metrics"] | null);
   };
   "LiveSourceCard": {
     "work_id": string;
@@ -232,6 +246,7 @@ export type ApiSchemas = {
     "novelty"?: number;
     "diversity"?: number;
   };
+  "ModelAlias": "mimo-v2.5-pro" | "gpt-6-luna-high" | "gpt-6-luna-xhigh" | "gpt-6-luna-low" | "gpt-6-luna-medium" | "gpt-6-luna-max" | "gpt-6.1-terra-low" | "gpt-6.1-terra-medium" | "gpt-6.1-terra-high" | "gpt-6.1-terra-xhigh" | "gpt-6.1-terra-max" | "gpt-6.2-sol-low" | "gpt-6.2-sol-medium" | "gpt-6.2-sol-high" | "gpt-6.2-sol-xhigh" | "gpt-6.2-sol-max" | "gpt-6.3-astra-low" | "gpt-6.3-astra-medium" | "gpt-6.3-astra-high" | "gpt-6.3-astra-xhigh" | "gpt-6.3-astra-max" | "gpt-5.6-luna-high" | "gpt-5.6-luna-xhigh" | "mimo-v2.6-pro" | "mimo-v2.6-flash" | "gpt-6-sol-high" | "gpt-5.6-terra-high" | "minimax-m3" | "mimo-v2.5" | "deepseek-v4-pro" | "deepseek-v4-flash";
   "ModelChoice": "gpt-6-luna-high" | "gpt-6-luna-xhigh" | "mimo-v2.6-pro" | "mimo-v2.6-flash" | "gpt-6-sol-high" | "gpt-5.6-terra-high";
   "ModelOptionDisplay": {
     "id": ApiSchemas["ModelChoice"];
@@ -416,13 +431,34 @@ export type ApiSchemas = {
     "extractor"?: ApiSchemas["ModelChoice"];
     "analyst"?: ApiSchemas["ModelChoice"];
   };
+  "StagePreflight": {
+    "stage": string;
+    "choice": string;
+    "output_tokens": number;
+    "status": "blocked" | "conditional" | "fits";
+    "resource": "credential" | "model" | "cost" | "tokens" | "context";
+    "message": string;
+    "max_input_tokens"?: number;
+    "output_reservation_usd"?: (string | null);
+  };
   "Stance": "supporting" | "opposing";
+  "Stopping": {
+    "run": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3RunRef"];
+    "reason": "budget" | "capacity" | "access" | "failure" | "unknown" | "cancelled" | "diminished_returns" | "strategy" | "no_path" | "six_rounds" | "invalid";
+    "detail": string;
+  };
   "StudyLineageNotice": {
     "source_ids": Array<string>;
     "basis": "matching_doi" | "matching_title" | "matching_archive_id" | "matching_reported_sample";
     "explanation": string;
   };
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__DiscoveryProvider": "serpsearch" | "exa" | "openalex" | "arxiv" | "pubmed" | "serper" | "brave";
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__Gap": {
+    "run": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3RunRef"];
+    "direction": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ResearchDirection"];
+    "dimension": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V2ClaimCoverageDimension"];
+    "unsupported_component": string;
+  };
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__LiveAttemptDiagnostic": {
     "classification": "invalid_input" | "configuration_error" | "failed";
     "exit_code"?: (number | null);
@@ -462,6 +498,7 @@ export type ApiSchemas = {
     "discovery_providers"?: Array<ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__DiscoveryProvider"]>;
   };
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ResearchDepth": "focused" | "standard";
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ResearchDirection": "support" | "challenge";
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ResearchFocus": {
     "geographic_area"?: (string | null);
     "timeframe"?: (string | null);
@@ -478,6 +515,12 @@ export type ApiSchemas = {
     "usable_snapshots": number;
     "candidates": number;
   };
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__Stopping": {
+    "run": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3RunRef"];
+    "reason": "budget" | "capacity" | "access" | "failure" | "unknown" | "cancelled" | "diminished_returns" | "strategy" | "no_path" | "six_rounds" | "invalid";
+    "detail": string;
+  };
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V2ClaimCoverageDimension": "effect_or_association" | "population_and_setting" | "mechanism_or_pathway" | "limitations_and_boundaries" | "counterevidence_or_alternatives" | "replication_or_generalizability";
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V2ProviderRunDiagnostics": {
     "provider": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__DiscoveryProvider"];
     "query_attempts"?: number;
@@ -510,6 +553,46 @@ export type ApiSchemas = {
     "seed_derived_candidates"?: (number | null);
     "shortlist_candidates"?: (number | null);
     "diagnostic_messages"?: (Array<string> | null);
+  };
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3Balance": {
+    "resource": string;
+    "limit": (number | string);
+    "spent": (number | string);
+    "committed": (number | string);
+    "held": (number | string);
+    "forecast": (number | string);
+    "remaining": (number | string);
+  };
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3BudgetProgress": {
+    "balances": Array<ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3Balance"]>;
+    "unresolved": Array<string>;
+    "unmeasured": Array<string>;
+    "unusable_results": number;
+    "forecast_errors": Array<[string, (number | string), number]>;
+  };
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3Metrics": {
+    "rounds": number;
+    "actions": number;
+    "logical_searches": number;
+    "physical_attempts": number;
+    "screened_references": (number | null);
+    "unique_works": (number | null);
+    "captures": number;
+    "analyzed_sources": number;
+    "admitted_findings": number;
+    "quotes": number;
+    "confirmed_studies": (number | null);
+    "pending_groups": number;
+    "gaps": Array<ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__Gap"]>;
+    "unresolved_gap_ids": (Array<string> | null);
+    "stop": (ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__Stopping"] | null);
+    "budget": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3BudgetProgress"];
+  };
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3RunRef": {
+    "pipeline_identity": "researchassistant-v3";
+    "run_id": string;
+    "claim_sha256": string;
+    "execution_sha256": string;
   };
   "Supplemental__researchassistant.api.live_contracts.ResearchTrailItem__AcquiredSourceScoreBreakdown": {
     "readability": number;
@@ -1282,6 +1365,235 @@ export type ApiSchemas = {
     "publication_year"?: (number | null);
     "resolution": "verified_identifiers" | "provider_identity" | "unresolved";
   };
+  "V3Balance": {
+    "resource": string;
+    "limit": string;
+    "spent": string;
+    "committed": string;
+    "held": string;
+    "forecast": string;
+    "remaining": string;
+  };
+  "V3BudgetProgress": {
+    "balances": Array<ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3Balance"]>;
+    "unresolved": Array<string>;
+    "unmeasured": Array<string>;
+    "unusable_results": number;
+    "forecast_errors": Array<[string, string, number]>;
+  };
+  "V3ConfigurationCheckInput": {
+    "model_profile"?: "configurable-2026-09";
+    "stage_models"?: ApiSchemas["V3SavedStageModels"];
+    "use_serpsearch"?: boolean;
+    "use_exa"?: boolean;
+    "use_openalex"?: boolean;
+    "use_arxiv"?: boolean;
+    "use_pubmed"?: boolean;
+    "use_brave"?: boolean;
+    "use_serper"?: boolean;
+    "max_tokens"?: number;
+    "max_cost_usd"?: (number | string);
+    "max_llm_calls"?: number;
+  };
+  "V3ConfigurationResponse": {
+    "configured": boolean;
+    "message": string;
+    "default_db_path": string;
+    "firecrawl_enabled": boolean;
+    "saved_credentials"?: Array<string>;
+    "saved_settings"?: Array<string>;
+    "service": ApiSchemas["ServiceDiagnostic"];
+    "stage_checks": Array<ApiSchemas["StagePreflight"]>;
+  };
+  "V3ConnectionCheckInput": {
+    "model_profile"?: "configurable-2026-09";
+    "stage_models": ApiSchemas["V3StageModelSelections"];
+  };
+  "V3CredentialSetupRequest": {
+    "model_profile"?: "configurable-2026-09";
+    "stage_models"?: ApiSchemas["V3StageModelSelections"];
+    "mimo_api_key"?: (string | null);
+    "luna_api_key"?: (string | null);
+    "luna_base_url"?: (string | null);
+    "luna_model"?: (string | null);
+    "mimo_v25_input_usd_per_million"?: (number | string | null);
+    "mimo_v25_output_usd_per_million"?: (number | string | null);
+    "luna_input_usd_per_million"?: (number | string | null);
+    "luna_output_usd_per_million"?: (number | string | null);
+    "exa_api_key"?: (string | null);
+    "openalex_api_key"?: (string | null);
+    "serpsearch_api_key"?: (string | null);
+    "pubmed_api_key"?: (string | null);
+    "brave_api_key"?: (string | null);
+    "serper_api_key"?: (string | null);
+    "firecrawl_api_key"?: (string | null);
+  };
+  "V3Finding": {
+    "finding_id": string;
+    "source_id": string;
+    "snapshot_id": string;
+    "snapshot_sha256": string;
+    "direction": string;
+    "relationship": string;
+    "score": string;
+    "proposition": string;
+    "placement"?: (string | null);
+    "limitations": Array<string>;
+    "quotes": Array<ApiSchemas["V3Quote"]>;
+  };
+  "V3InterfaceSettings": {
+    "modelProfile"?: "configurable-2026-09";
+    "stageModels"?: ApiSchemas["V3SavedStageModels"];
+    "dbPath"?: string;
+    "maxTokens"?: number;
+    "maxCost"?: string;
+    "maxCalls"?: number;
+    "supportEnabled"?: boolean;
+    "challengeEnabled"?: boolean;
+    "sourceTarget"?: 5 | 10 | 15 | 20 | 30;
+    "providerRequestLimits"?: Record<string, number>;
+    "metadataDepth"?: 10 | 20 | 30 | 50;
+    "seedExpansionEnabled"?: boolean;
+    "scholarlySearchMode"?: "lexical" | "semantic" | "auto";
+    "useSerpSearch"?: boolean;
+    "useExa"?: boolean;
+    "useOpenAlex"?: boolean;
+    "useArxiv"?: boolean;
+    "usePubmed"?: boolean;
+    "useBrave"?: boolean;
+    "useSerper"?: boolean;
+    "useCrossref"?: boolean;
+    "settingsVersion"?: "research-settings-1";
+    "semanticRetrieval"?: boolean;
+    "citationProviders"?: Array<ApiSchemas["CitationProvider"]>;
+    "revision"?: number;
+  };
+  "V3Metrics": {
+    "rounds": number;
+    "actions": number;
+    "logical_searches": number;
+    "physical_attempts": number;
+    "screened_references": (number | null);
+    "unique_works": (number | null);
+    "captures": number;
+    "analyzed_sources": number;
+    "admitted_findings": number;
+    "quotes": number;
+    "confirmed_studies": (number | null);
+    "pending_groups": number;
+    "gaps": Array<ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__Gap"]>;
+    "unresolved_gap_ids": (Array<string> | null);
+    "stop": (ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__Stopping"] | null);
+    "budget": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3BudgetProgress"];
+  };
+  "V3ModelOption": {
+    "id": ApiSchemas["ModelAlias"];
+    "label": string;
+    "provider": "openai" | "mimo";
+    "model": string;
+    "reasoning_effort": ("low" | "medium" | "high" | "xhigh" | "max" | null);
+    "fixed_thinking": boolean;
+    "base_url": string;
+    "endpoint"?: "/chat/completions";
+    "json_mode"?: "json_object" | "json_schema";
+    "context_window": number;
+    "max_input_tokens": number;
+    "max_output_tokens"?: number;
+    "input_per_million": string;
+    "cached_input_per_million": string;
+    "output_per_million": string;
+    "input_cap_per_million": string;
+    "output_cap_per_million": string;
+    "price_version"?: string;
+    "catalog_version"?: string;
+    "unavailable_reason"?: (string | null);
+  };
+  "V3ModelOptionsResponse": {
+    "catalog_version": string;
+    "choices": Array<ApiSchemas["V3ModelOption"]>;
+    "retired_efforts": Record<string, "low" | "medium" | "high" | "xhigh" | "max">;
+    "defaults": ApiSchemas["V3StageModelSelections"];
+    "citation_providers": Array<ApiSchemas["CitationCapability"]>;
+    "semantic_fallback": string;
+  };
+  "V3Original": {
+    "reporting_finding_id": string;
+    "original_finding_id": string;
+    "preferred_finding_id": string;
+    "discrepancies": Array<string>;
+    "incomplete": Array<string>;
+  };
+  "V3Page": {
+    "family": "researchassistant-v3";
+    "run_id": string;
+    "revision": string;
+    "unchanged": boolean;
+    "status": string;
+    "released": boolean;
+    "release_sha256": (string | null);
+    "metrics": (ApiSchemas["V3Metrics"] | null);
+    "items": Array<ApiSchemas["V3Row"]>;
+    "total": number;
+    "all_total": number;
+    "next_cursor": (string | null);
+  };
+  "V3Quote": {
+    "role": string;
+    "text": string;
+    "location": string;
+    "start": number;
+    "end": number;
+    "page": (number | null);
+    "section": (string | null);
+    "table_labels": Array<[number, number, string]>;
+  };
+  "V3Rank": {
+    "direction": string;
+    "position": (number | null);
+    "score": string;
+    "axes": Array<string>;
+    "recommended": boolean;
+  };
+  "V3Row": {
+    "section": "analyzed" | "promising" | "trail";
+    "work_id": string;
+    "title"?: (string | null);
+    "publisher"?: (string | null);
+    "date"?: (string | null);
+    "url"?: (string | null);
+    "status": string;
+    "audit_id"?: (string | null);
+    "reason"?: (string | null);
+    "partial"?: boolean;
+    "rankings"?: Array<ApiSchemas["V3Rank"]>;
+    "findings"?: Array<ApiSchemas["V3Finding"]>;
+    "warnings"?: Array<string>;
+    "originals"?: Array<ApiSchemas["V3Original"]>;
+  };
+  "V3RunRef": {
+    "pipeline_identity": "researchassistant-v3";
+    "run_id": string;
+    "claim_sha256": string;
+    "execution_sha256": string;
+  };
+  "V3SavedStageModels": {
+    "planner"?: ApiSchemas["ModelAlias"];
+    "scout"?: ApiSchemas["ModelAlias"];
+    "research_director"?: ApiSchemas["ModelAlias"];
+    "search_agent"?: ApiSchemas["ModelAlias"];
+    "source_selection"?: ApiSchemas["ModelAlias"];
+    "extractor"?: ApiSchemas["ModelAlias"];
+    "analyst"?: ApiSchemas["ModelAlias"];
+  };
+  "V3StageModelSelections": {
+    "planner"?: ApiSchemas["ModelAlias"];
+    "scout"?: ApiSchemas["ModelAlias"];
+    "research_director"?: ApiSchemas["ModelAlias"];
+    "search_agent"?: ApiSchemas["ModelAlias"];
+    "source_selection"?: ApiSchemas["ModelAlias"];
+    "extractor"?: ApiSchemas["ModelAlias"];
+    "analyst"?: ApiSchemas["ModelAlias"];
+  };
   "ValidationError": {
     "code": ApiSchemas["Supplemental__researchassistant.contracts.model_evidence.V2FinalResearchOutput__ValidationErrorCode"];
     "location": string;
@@ -1315,7 +1627,7 @@ export type ApiResponses = {
   "GET /api/research/{run_id}": ApiSchemas["LiveRunSnapshot"];
   "POST /api/research/{run_id}/cancel": ApiSchemas["CancelResponse"];
   "GET /api/research/{run_id}/export": unknown;
-  "GET /api/research/{run_id}/live-sources": ApiSchemas["LiveSourcesPage"];
+  "GET /api/research/{run_id}/live-sources": (ApiSchemas["LiveSourcesPage"] | ApiSchemas["V3Page"]);
   "GET /api/research/{run_id}/source-leads": ApiSchemas["SourceLeadsPage"];
   "GET /api/research/{run_id}/trail": ApiSchemas["ResearchTrail"];
   "GET /api/research/{run_id}/v2-evidence": ApiSchemas["V2EvidenceDisplay"];
@@ -1324,3 +1636,541 @@ export type ApiResponses = {
   "POST /api/service/start": ApiSchemas["ServiceDiagnostic"];
   "POST /api/service/stop": ApiSchemas["ServiceDiagnostic"];
 };
+
+export const settingsCatalog = {
+  "catalog_version": "research-models-2026-12-v1",
+  "choices": [
+    {
+      "id": "gpt-6-luna-low",
+      "label": "GPT-6 Luna",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "reasoning_effort": "low",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 1050000,
+      "max_output_tokens": 128000,
+      "input_per_million": "0.10",
+      "cached_input_per_million": "0.01",
+      "output_per_million": "0.50",
+      "input_cap_per_million": "0.250",
+      "output_cap_per_million": "0.750",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6-luna-medium",
+      "label": "GPT-6 Luna",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "reasoning_effort": "medium",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 1050000,
+      "max_output_tokens": 128000,
+      "input_per_million": "0.10",
+      "cached_input_per_million": "0.01",
+      "output_per_million": "0.50",
+      "input_cap_per_million": "0.250",
+      "output_cap_per_million": "0.750",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6-luna-high",
+      "label": "GPT-6 Luna",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "reasoning_effort": "high",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 1050000,
+      "max_output_tokens": 128000,
+      "input_per_million": "0.10",
+      "cached_input_per_million": "0.01",
+      "output_per_million": "0.50",
+      "input_cap_per_million": "0.250",
+      "output_cap_per_million": "0.750",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6-luna-xhigh",
+      "label": "GPT-6 Luna",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "reasoning_effort": "xhigh",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 1050000,
+      "max_output_tokens": 128000,
+      "input_per_million": "0.10",
+      "cached_input_per_million": "0.01",
+      "output_per_million": "0.50",
+      "input_cap_per_million": "0.250",
+      "output_cap_per_million": "0.750",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6-luna-max",
+      "label": "GPT-6 Luna",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "reasoning_effort": "max",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 1050000,
+      "max_output_tokens": 128000,
+      "input_per_million": "0.10",
+      "cached_input_per_million": "0.01",
+      "output_per_million": "0.50",
+      "input_cap_per_million": "0.250",
+      "output_cap_per_million": "0.750",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.1-terra-low",
+      "label": "GPT-6.1 Terra",
+      "provider": "openai",
+      "model": "gpt-6.1-terra",
+      "reasoning_effort": "low",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 1050000,
+      "max_output_tokens": 128000,
+      "input_per_million": "1",
+      "cached_input_per_million": "0.05",
+      "output_per_million": "5",
+      "input_cap_per_million": "2.5",
+      "output_cap_per_million": "7.5",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.1-terra-medium",
+      "label": "GPT-6.1 Terra",
+      "provider": "openai",
+      "model": "gpt-6.1-terra",
+      "reasoning_effort": "medium",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 1050000,
+      "max_output_tokens": 128000,
+      "input_per_million": "1",
+      "cached_input_per_million": "0.05",
+      "output_per_million": "5",
+      "input_cap_per_million": "2.5",
+      "output_cap_per_million": "7.5",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.1-terra-high",
+      "label": "GPT-6.1 Terra",
+      "provider": "openai",
+      "model": "gpt-6.1-terra",
+      "reasoning_effort": "high",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 1050000,
+      "max_output_tokens": 128000,
+      "input_per_million": "1",
+      "cached_input_per_million": "0.05",
+      "output_per_million": "5",
+      "input_cap_per_million": "2.5",
+      "output_cap_per_million": "7.5",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.1-terra-xhigh",
+      "label": "GPT-6.1 Terra",
+      "provider": "openai",
+      "model": "gpt-6.1-terra",
+      "reasoning_effort": "xhigh",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 1050000,
+      "max_output_tokens": 128000,
+      "input_per_million": "1",
+      "cached_input_per_million": "0.05",
+      "output_per_million": "5",
+      "input_cap_per_million": "2.5",
+      "output_cap_per_million": "7.5",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.1-terra-max",
+      "label": "GPT-6.1 Terra",
+      "provider": "openai",
+      "model": "gpt-6.1-terra",
+      "reasoning_effort": "max",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 1050000,
+      "max_output_tokens": 128000,
+      "input_per_million": "1",
+      "cached_input_per_million": "0.05",
+      "output_per_million": "5",
+      "input_cap_per_million": "2.5",
+      "output_cap_per_million": "7.5",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.2-sol-low",
+      "label": "GPT-6.2 Sol",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "reasoning_effort": "low",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000,
+      "input_per_million": "2",
+      "cached_input_per_million": "0.10",
+      "output_per_million": "10",
+      "input_cap_per_million": "5.0",
+      "output_cap_per_million": "15.0",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.2-sol-medium",
+      "label": "GPT-6.2 Sol",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "reasoning_effort": "medium",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000,
+      "input_per_million": "2",
+      "cached_input_per_million": "0.10",
+      "output_per_million": "10",
+      "input_cap_per_million": "5.0",
+      "output_cap_per_million": "15.0",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.2-sol-high",
+      "label": "GPT-6.2 Sol",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "reasoning_effort": "high",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000,
+      "input_per_million": "2",
+      "cached_input_per_million": "0.10",
+      "output_per_million": "10",
+      "input_cap_per_million": "5.0",
+      "output_cap_per_million": "15.0",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.2-sol-xhigh",
+      "label": "GPT-6.2 Sol",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "reasoning_effort": "xhigh",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000,
+      "input_per_million": "2",
+      "cached_input_per_million": "0.10",
+      "output_per_million": "10",
+      "input_cap_per_million": "5.0",
+      "output_cap_per_million": "15.0",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.2-sol-max",
+      "label": "GPT-6.2 Sol",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "reasoning_effort": "max",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000,
+      "input_per_million": "2",
+      "cached_input_per_million": "0.10",
+      "output_per_million": "10",
+      "input_cap_per_million": "5.0",
+      "output_cap_per_million": "15.0",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.3-astra-low",
+      "label": "GPT-6.3 Astra",
+      "provider": "openai",
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "low",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000,
+      "input_per_million": "8",
+      "cached_input_per_million": "0.40",
+      "output_per_million": "40",
+      "input_cap_per_million": "20.0",
+      "output_cap_per_million": "60.0",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.3-astra-medium",
+      "label": "GPT-6.3 Astra",
+      "provider": "openai",
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "medium",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000,
+      "input_per_million": "8",
+      "cached_input_per_million": "0.40",
+      "output_per_million": "40",
+      "input_cap_per_million": "20.0",
+      "output_cap_per_million": "60.0",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.3-astra-high",
+      "label": "GPT-6.3 Astra",
+      "provider": "openai",
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000,
+      "input_per_million": "8",
+      "cached_input_per_million": "0.40",
+      "output_per_million": "40",
+      "input_cap_per_million": "20.0",
+      "output_cap_per_million": "60.0",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.3-astra-xhigh",
+      "label": "GPT-6.3 Astra",
+      "provider": "openai",
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "xhigh",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000,
+      "input_per_million": "8",
+      "cached_input_per_million": "0.40",
+      "output_per_million": "40",
+      "input_cap_per_million": "20.0",
+      "output_cap_per_million": "60.0",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "gpt-6.3-astra-max",
+      "label": "GPT-6.3 Astra",
+      "provider": "openai",
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "max",
+      "fixed_thinking": false,
+      "base_url": "https://api.openai.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000,
+      "input_per_million": "8",
+      "cached_input_per_million": "0.40",
+      "output_per_million": "40",
+      "input_cap_per_million": "20.0",
+      "output_cap_per_million": "60.0",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "mimo-v2.6-pro",
+      "label": "MiMo v2.6 Pro",
+      "provider": "mimo",
+      "model": "mimo-v2.6-pro",
+      "reasoning_effort": null,
+      "fixed_thinking": true,
+      "base_url": "https://api.xiaomimimo.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1000000,
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 128000,
+      "input_per_million": "0.435",
+      "cached_input_per_million": "0.0036",
+      "output_per_million": "0.87",
+      "input_cap_per_million": "0.50",
+      "output_cap_per_million": "1.00",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    },
+    {
+      "id": "mimo-v2.6-flash",
+      "label": "MiMo v2.6 Flash",
+      "provider": "mimo",
+      "model": "mimo-v2.6-flash",
+      "reasoning_effort": null,
+      "fixed_thinking": true,
+      "base_url": "https://api.xiaomimimo.com/v1",
+      "endpoint": "/chat/completions",
+      "json_mode": "json_object",
+      "context_window": 1000000,
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 128000,
+      "input_per_million": "0.14",
+      "cached_input_per_million": "0.0028",
+      "output_per_million": "0.28",
+      "input_cap_per_million": "0.15",
+      "output_cap_per_million": "0.30",
+      "price_version": "standard-text-2026-12-12",
+      "catalog_version": "research-models-2026-12-v1",
+      "unavailable_reason": null
+    }
+  ],
+  "retired_efforts": {
+    "gpt-6-sol-high": "high",
+    "gpt-5.6-terra-high": "high",
+    "gpt-5.6-luna-high": "high",
+    "gpt-5.6-luna-xhigh": "xhigh"
+  },
+  "defaults": {
+    "planner": "gpt-6-luna-xhigh",
+    "scout": "gpt-6-luna-high",
+    "research_director": "gpt-6-luna-xhigh",
+    "search_agent": "gpt-6-luna-xhigh",
+    "source_selection": "gpt-6-luna-xhigh",
+    "extractor": "gpt-6-luna-high",
+    "analyst": "gpt-6-luna-xhigh"
+  },
+  "citation_providers": [
+    {
+      "id": "crossref",
+      "label": "Crossref",
+      "available": false,
+      "reason": "Exact DOI or complete bibliography. Public metadata only. Inactive in ordinary runs."
+    },
+    {
+      "id": "openalex",
+      "label": "OpenAlex",
+      "available": false,
+      "reason": "Requires a saved OpenAlex key and a shared request allowance. Inactive in ordinary runs."
+    },
+    {
+      "id": "semantic_scholar",
+      "label": "Semantic Scholar",
+      "available": false,
+      "reason": "API license and replay retention have not been cleared. Inactive in ordinary runs."
+    },
+    {
+      "id": "opencitations",
+      "label": "OpenCitations",
+      "available": false,
+      "reason": "Public identifier links only. No token required. Inactive in ordinary runs."
+    },
+    {
+      "id": "pubmed_pmc",
+      "label": "PubMed/PMC",
+      "available": false,
+      "reason": "PMID or PMCID links only. The PubMed key is optional. Inactive in ordinary runs."
+    }
+  ],
+  "semantic_fallback": "Local semantic search is not installed. Retrieval will use keywords."
+} satisfies ApiSchemas["V3ModelOptionsResponse"];

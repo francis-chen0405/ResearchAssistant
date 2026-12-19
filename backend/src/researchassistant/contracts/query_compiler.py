@@ -13,6 +13,8 @@ from researchassistant.contracts.discovery_v2 import (
     V2DiscoveryPolicy,
     V2MetadataDiscoveryPolicy,
     V2SanitizedParameter,
+    V3CompiledQueryAction,
+    V3ConceptualQuery,
     discovery_hash,
     discovery_id,
 )
@@ -255,9 +257,14 @@ def compile_query(
         )
     )
     key = f"compiled/{identity}"
+    action_class = (
+        V3CompiledQueryAction
+        if isinstance(conceptual, V3ConceptualQuery)
+        else V2CompiledQueryAction
+    )
     payload = dict(
         run_id=conceptual.run_id,
-        artifact_id=discovery_id(conceptual.run_id, "V2CompiledQueryAction", key),
+        artifact_id=discovery_id(conceptual.run_id, action_class.__name__, key),
         identity_key=key,
         conceptual_query=conceptual,
         query_text=text,
@@ -270,9 +277,9 @@ def compile_query(
         capabilities=capabilities,
     )
     # Hash exactly the canonical persisted action, before validated construction.
-    provisional = V2CompiledQueryAction.model_construct(**payload, fingerprint="0" * 64)
+    provisional = action_class.model_construct(**payload, fingerprint="0" * 64)
     payload["fingerprint"] = discovery_hash(provisional.model_dump_without_fingerprint())
-    return V2CompiledQueryAction(**payload)
+    return action_class(**payload)
 
 
 def validate_compiled_action(action: V2CompiledQueryAction) -> None:

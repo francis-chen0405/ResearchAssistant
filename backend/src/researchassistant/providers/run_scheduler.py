@@ -236,7 +236,11 @@ class RunScheduler:
         if self.model_running >= POLICY.model_capacity:
             return None
         eligible = [waiter for waiter in self.waiters if self._eligible(waiter)]
-        decisions = [item for item in eligible if item.stage in {"planner", "gap_analysis"}]
+        decisions = [
+            item
+            for item in eligible
+            if item.stage in {"planner", "gap_analysis", "research_director"}
+        ]
         if decisions:
             return decisions[0]
         for stage in self.rotation:

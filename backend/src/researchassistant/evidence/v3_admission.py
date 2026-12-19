@@ -1,0 +1,146 @@
+"""A deterministic finding gate shared by settlement, inspection and release."""
+
+import re
+from uuid import uuid5
+
+from researchassistant.contracts.v3_actions import Assignment
+from researchassistant.contracts.v3_common import digest, fingerprint
+from researchassistant.contracts.v3_evidence import (
+    Admission,
+    Assessment,
+    Candidate,
+    Extraction,
+    Withheld,
+)
+from researchassistant.evidence.evidence_analysis import (
+    interpret_score_pair,
+    statement_has_required_qualification,
+)
+from researchassistant.evidence.v3_quotes import Occurrences
+
+# Deliberately literal. Never normalize a sign, convert units, calculate a
+# percentage, borrow a denominator from another quote or expand an abbreviation.
+_AMOUNT = r"(?:[+−-]\s*)?(?:(?:USD|EUR|GBP|CAD|AUD|JPY|[$€£¥])\s*)?[+−-]?\d[\d,]*(?:\.\d+)?"
+_UNIT = (
+    r"(?:%|(?:percent(?:age points?)?|million|billion|thousand|USD|EUR|GBP|CAD|AUD|JPY|"
+    r"kg|g|km|mg|cm|mm|m²|m³|km²|miles?|acres?|hectares?|dollars?|pounds?|hours?|days?|months?|years?|"
+    r"workers?|people|patients?|participants?|sites?|units?|liters?|kWh)\b)"
+)
+_NUMBER = re.compile(
+    rf"{_AMOUNT}(?:\s*(?:–|—|-|to)\s*{_AMOUNT})?(?:\s*{_UNIT}){{0,3}}"
+    r"(?:\s*(?:/|\bper\b|\bout of\b)\s*(?:\d[\d,]*\s*)?[\w²³-]+)?"
+    r"(?:\s+(?:annually|weekly|daily|monthly|yearly))?",
+    re.I,
+)
+_PERIOD = re.compile(r"\b(?:annual(?:ly)?|weekly|lifetime|daily|monthly|quarterly|yearly)\b", re.I)
+_CAUSE = re.compile(
+    r"\b(?:caus(?:e[ds]?|ing)|leads? to|led to|resulted in|because of|prevents?)\b", re.I
+)
+_PROJECT = re.compile(r"\b(?:project\w*|forecast\w*|estimated|expected|predicted)\b", re.I)
+_REPORT = re.compile(r"\b(?:reports?|reported|according to|attributed to)\b", re.I)
+
+
+def numbers(text: str) -> tuple[str, ...]:
+    return tuple(m.group().rstrip(",") for m in _NUMBER.finditer(text))
+
+
+def unsafe(c: Candidate, a: Assessment) -> str | None:
+    review = a.review
+    if not review or review.basis not in {"outcome", "attributed"}:
+        return "ineligible_basis"
+    if a.axes.evidence_quality < 2:
+        return "low_quality"
+    if review.claim_fit < 2:
+        return "low_fit"
+    if (review.claim_fit == 2 or c.material or a.relationship in {"qualifies", "unresolved"}) and (
+        not statement_has_required_qualification(a.statement)
+    ):
+        return "qualification_required"
+    if c.material and not any(
+        q.role == "contextual" and q.location.text in a.limitations for q in c.quotes
+    ):
+        return "missing_qualification"
+    primary = next(q.location.text for q in c.quotes if q.role == "primary")
+    if (c.pointers or review.basis == "attributed" or _REPORT.search(primary)) and (
+        review.basis != "attributed"
+        or not _REPORT.search(a.statement)
+        or re.search(r"\b(?:verified|confirmed original)\b", a.statement, re.I)
+    ):
+        return "unverified_attribution"
+    if _CAUSE.search(a.statement) and (c.key.kind != "causal" or not _CAUSE.search(primary)):
+        return "unsupported_causation"
+    if (c.key.kind == "projected" or _PROJECT.search(primary)) and not _PROJECT.search(a.statement):
+        return "projection_lost"
+    if (
+        re.search(r"\b(?:no evidence|lack of evidence|insufficient evidence)\b", a.statement, re.I)
+        and a.relationship == "challenges"
+    ):
+        return "absence_only"
+    if re.search(r"\b(?:we hypothesize|our hypothesis|we predict that)\b", primary, re.I) or any(
+        re.fullmatch(r"(?:references|bibliography|works cited)", q.location.section or "", re.I)
+        for q in c.quotes
+        if q.role == "primary"
+    ):
+        return "ineligible_basis"
+    literals = [q.location.text for q in c.quotes if q.role != "contextual"]
+    claimed = numbers(a.statement)
+    for quote in c.quotes:
+        for context in quote.location.tables:
+            if not set(numbers(context.value.value)).intersection(claimed):
+                continue
+            # A table interpretation must name the actual row and the exact column
+            # labels. A detached number cannot advertise an invented association.
+            labels = [context.row_label.value, *(h.value for h in context.headers)]
+            if any(label.casefold() not in a.statement.casefold() for label in labels):
+                return "table_association"
+            if any(note not in a.limitations for _, _, note in quote.location.table_labels):
+                return "table_qualification"
+            literals.extend(labels)
+    values = {n for text in literals for n in numbers(text)}
+    if any(n not in values for n in claimed):
+        return "numeric_mismatch"
+    if not set(_PERIOD.findall(a.statement.lower())) <= {
+        p for text in literals for p in _PERIOD.findall(text.lower())
+    }:
+        return "period_mismatch"
+    return None
+
+
+class FindingPolicy:
+    def __init__(self, assignment: Assignment, extraction: Extraction) -> None:
+        self.view = Occurrences(assignment)
+        extraction.check_input(assignment)
+        self.candidates = dict(zip(extraction.finding_ids, extraction.candidates, strict=True))
+        self.owner = extraction.assignment_sha256
+
+    def decide(self, assessment: Assessment) -> Admission | Withheld:
+        a = Assessment.model_validate(assessment)
+        fid = a.finding_id
+        c = self.candidates.get(fid)
+        if not c:
+            return Withheld(state="rejected", finding_id=fid, reason="foreign_finding")
+        try:
+            self.view.verify(c)
+            reason = unsafe(c, a)
+        except ValueError:
+            reason = "unsafe_occurrence"
+        if reason:
+            return Withheld(state="rejected", finding_id=fid, reason=reason, assessment=a)
+        pair = interpret_score_pair(a.axes.evidence_quality, a.review.claim_fit)
+        binding = digest(f"v3-admission-v1/{self.owner}/{fingerprint(c)}/{fingerprint(a)}")
+        return Admission(
+            state="admitted",
+            assessment=a,
+            placement=pair.placement.value,
+            ledger_id=uuid5(self.view.assignment.source.source_id, fid),
+            binding=binding,
+        )
+
+    def revalidate(self, item: Admission) -> Admission | Withheld:
+        try:
+            result = self.decide(item.assessment)
+            if result == item or isinstance(result, Withheld):
+                return result
+        except ValueError:
+            pass
+        return Withheld(state="rejected", finding_id=item.finding_id, reason="binding_mismatch")

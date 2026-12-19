@@ -1,0 +1,392 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { researchApi, type RunSnapshot } from "@/lib/api";
+import type { ApiSchemas } from "@/lib/generated/api-contracts";
+import { safeWebUrl } from "../results/source-leads";
+
+type Page = ApiSchemas["V3Page"];
+type Row = ApiSchemas["V3Row"];
+type Scope = "live" | "all" | "trail";
+type Props = {
+  runId: string;
+  database: string;
+  watching: boolean;
+  final?: boolean;
+  releaseHash?: string | null;
+};
+const axes = ["Entailment", "Evidence quality", "Relevance", "Directness", "Quote usefulness"];
+
+export function ResearchCounts({ snapshot }: { snapshot: RunSnapshot }) {
+  const data = snapshot.v3_metrics;
+  if (!data) return null;
+  const budget = data.budget;
+  return (
+    <section className="v3-counts">
+      <p>
+        {data.rounds ? `Round ${data.rounds} of 6` : "Round unassigned"} · {data.actions} actions ·{" "}
+        {data.logical_searches} searches · {data.physical_attempts} attempts
+      </p>
+      <p>
+        {data.analyzed_sources} analyzed sources · {data.admitted_findings} findings · {data.quotes}{" "}
+        quotes · Confirmed studies {data.confirmed_studies ?? "unavailable"}
+      </p>
+      <p>
+        {data.pending_groups} pending groups · {data.captures} captures · Screened references{" "}
+        {data.screened_references ?? "unavailable"}
+      </p>
+      {data.stop && (
+        <p>
+          Stopped · {data.stop.reason.replaceAll("_", " ")} · {data.stop.detail}
+        </p>
+      )}
+      <details>
+        <summary>Usage and provider balances</summary>
+        {budget.balances
+          .filter((b) => !b.resource.startsWith("source/"))
+          .map((b) => (
+            <p key={b.resource}>
+              <strong>{b.resource}</strong> · Projected {b.forecast} · Held {b.held} · Committed{" "}
+              {b.committed} · Known spent {b.spent} · Remaining {b.remaining}
+            </p>
+          ))}
+        <p>
+          Unresolved {budget.unresolved.length} · Unmeasured {budget.unmeasured.length}
+        </p>
+      </details>
+    </section>
+  );
+}
+
+function Work({ row, copying }: { row: Row; copying: (delta: number) => void }) {
+  const [notice, setNotice] = useState("");
+  const url = row.url && safeWebUrl(row.url);
+  const ranks = row.rankings ?? [];
+  const title = row.title || url || "Saved source";
+  async function copy(text: string) {
+    copying(1);
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice("Quote copied.");
+    } catch {
+      setNotice("Copy unavailable. Select the quote to copy it.");
+    } finally {
+      copying(-1);
+    }
+  }
+  return (
+    <article
+      className="live-source-card"
+      data-work-id={row.work_id}
+      data-recommended={ranks.some((r) => r.recommended)}
+    >
+      <h3>
+        {url ? (
+          <a href={url} target="_blank" rel="noopener noreferrer">
+            {title}
+          </a>
+        ) : (
+          title
+        )}
+      </h3>
+      <p>
+        {[
+          row.publisher,
+          row.date,
+          row.partial ? "Analysis unfinished" : row.status.replaceAll("_", " "),
+          row.reason,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+      {ranks.map((r) => (
+        <p key={r.direction}>
+          <strong>
+            {r.direction} #{r.position} · {r.score}/5
+          </strong>{" "}
+          {r.recommended && <small>★ Recommended</small>}
+        </p>
+      ))}
+      {row.warnings?.map((w) => (
+        <p key={w}>{w}</p>
+      ))}
+      {row.originals?.map((o) => (
+        <p key={o.reporting_finding_id + o.original_finding_id}>
+          Reported by {o.reporting_finding_id} · Original {o.original_finding_id} ·{" "}
+          {[...o.discrepancies, ...o.incomplete].join(" · ")}
+        </p>
+      ))}
+      {row.section === "analyzed" && (
+        <details>
+          <summary>Findings</summary>
+          {ranks.map((r) => (
+            <p key={r.direction}>
+              {r.direction} · {r.axes.map((v, i) => axes[i] + " " + v).join(" · ")}
+            </p>
+          ))}
+          {row.findings?.map((f) => (
+            <section key={f.finding_id}>
+              <strong>
+                {f.relationship} · {f.score}/5
+              </strong>{" "}
+              · {f.direction} search · {f.placement?.replaceAll("_", " ")}
+              <p>{f.proposition}</p>
+              {f.limitations.map((l) => (
+                <p key={l}>{l}</p>
+              ))}
+              {f.quotes.map((q) => (
+                <figure key={q.role}>
+                  <figcaption>
+                    {q.role} · {q.location || "Source text"} · characters {q.start}–{q.end}
+                  </figcaption>
+                  <blockquote>{q.text}</blockquote>
+                  <button type="button" onClick={() => void copy(q.text)}>
+                    Copy quote
+                  </button>
+                </figure>
+              ))}
+            </section>
+          ))}
+          <span role="status">{notice}</span>
+        </details>
+      )}
+    </article>
+  );
+}
+
+export function RankedSources(props: Props) {
+  return <Inventory key={JSON.stringify([props.database, props.runId])} {...props} scope="live" />;
+}
+
+function Inventory({ runId, database, watching, scope, final, releaseHash }: Props & { scope: Scope }) {
+  const [page, setPage] = useState<Page>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  const [filter, setFilter] = useState("");
+  const [extra, setExtra] = useState<Scope>();
+  const root = useRef<HTMLElement>(null);
+  const holds = useRef({ hover: false, copies: 0, touch: false });
+  const anchor = useRef<{ id: string; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const previous = anchor.current;
+    anchor.current = null;
+    if (!previous || !root.current) return;
+    const node = Array.from(root.current.querySelectorAll<HTMLElement>("[data-work-id]")).find(
+      (el) => el.dataset.workId === previous.id,
+    );
+    if (node) {
+      const delta = node.getBoundingClientRect().top - previous.top;
+      const scroller = root.current.closest("main");
+      if (scroller && scroller.scrollHeight > scroller.clientHeight) scroller.scrollTop += delta;
+      else window.scrollBy(0, delta);
+    }
+  }, [page]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    let timer: ReturnType<typeof setTimeout>;
+    let pending: Page | undefined;
+    let revision: string | undefined;
+    function flush() {
+      const el = root.current;
+      if (!pending || !el || signal.aborted) return;
+      const selection = window.getSelection();
+      if (
+        el.querySelector(".ranked-list [data-work-id]") &&
+        (holds.current.hover ||
+          holds.current.touch ||
+          holds.current.copies ||
+          el.querySelector(".ranked-list")?.contains(document.activeElement) ||
+          (selection &&
+            !selection.isCollapsed &&
+            (el.contains(selection.anchorNode) ||
+              el.contains(selection.focusNode) ||
+              selection.containsNode(el, true))))
+      )
+        return;
+      const visible = Array.from(el.querySelectorAll<HTMLElement>("[data-work-id]")).find((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.bottom > 0 && rect.top < innerHeight;
+      });
+      if (visible)
+        anchor.current = { id: visible.dataset.workId!, top: visible.getBoundingClientRect().top };
+      setPage(pending);
+      pending = undefined;
+    }
+    async function refresh() {
+      let terminal = false;
+      try {
+        if (watching && document.hidden) return;
+        const read = (cursor?: string) =>
+          researchApi.rankedSources(runId, database, {
+            scope,
+            known: cursor ? undefined : revision,
+            cursor,
+            signal,
+          });
+        const first = await read();
+        if (signal.aborted) return;
+        if (
+          first.run_id !== runId ||
+          first.family !== "researchassistant-v3" ||
+          (first.unchanged && first.revision !== revision)
+        )
+          throw Error("Source identity changed");
+        if ((final && !first.released) || (releaseHash && first.release_sha256 !== releaseHash))
+          throw Error("Release unavailable");
+        if (!first.unchanged) {
+          const items = [...first.items];
+          let cursor = first.next_cursor;
+          const seen = new Set<string>();
+          while (cursor) {
+            if (seen.has(cursor) || items.length >= first.total) throw Error("Invalid source window");
+            seen.add(cursor);
+            const next = await read(cursor);
+            if (signal.aborted) return;
+            if (
+              next.family !== first.family ||
+              next.run_id !== runId ||
+              next.revision !== first.revision ||
+              next.total !== first.total ||
+              next.unchanged ||
+              !next.items.length
+            )
+              throw Error("Stale source window");
+            items.push(...next.items);
+            cursor = next.next_cursor;
+          }
+          if (
+            items.length !== first.total ||
+            (scope === "live" && new Set(items.map((r) => r.work_id)).size !== items.length)
+          )
+            throw Error("Incomplete revision");
+          pending = { ...first, items };
+          revision = first.revision;
+          flush();
+        }
+        terminal = ["completed", "cancelled", "failed", "blocked"].includes(first.status);
+        setFailed(false);
+      } catch {
+        if (!signal.aborted) setFailed(true);
+      } finally {
+        if (!signal.aborted && watching && !terminal) timer = setTimeout(refresh, 2000);
+      }
+    }
+    const batch = setInterval(flush, 150);
+    void refresh();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      clearInterval(batch);
+    };
+  }, [database, runId, watching, scope, attempt, final, releaseHash]);
+  const items = page?.items ?? [];
+  const show = (row: Row, index: number) => (
+    <Work
+      key={row.audit_id || (scope === "live" ? row.work_id : row.work_id + index)}
+      row={row}
+      copying={(delta) => {
+        holds.current.copies += delta;
+      }}
+    />
+  );
+  return (
+    <section
+      aria-label={scope === "live" ? (final ? "Sources" : "Sources found so far") : scope}
+      className="live-sources v3-sources"
+      ref={root}
+    >
+      {scope === "live" && (
+        <>
+          <header>
+            <h2>{final ? "Sources" : "Sources so far"}</h2>
+            {(["all", "trail"] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                aria-expanded={extra === s}
+                onClick={() => setExtra(extra === s ? undefined : s)}
+              >
+                {s === "all" ? "All sources" : "Research trail"}
+              </button>
+            ))}
+          </header>
+          {extra && (
+            <Inventory
+              key={extra}
+              runId={runId}
+              database={database}
+              scope={extra}
+              releaseHash={releaseHash}
+              watching={false}
+            />
+          )}
+          <p role="status">
+            {page?.released ? "Released evidence" : "Live evidence · No released brief"}
+          </p>
+          {final && (
+            <label>
+              Relationship{" "}
+              <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+                <option value="">All</option>
+                {Array.from(
+                  new Set(items.flatMap((r) => r.findings?.map((f) => f.relationship) ?? [])),
+                ).map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
+              </select>
+            </label>
+          )}
+        </>
+      )}
+      {failed && (
+        <p role="status">
+          {page ? "Showing the last confirmed sources." : "Sources temporarily unavailable."}{" "}
+          <button type="button" onClick={() => retry((n) => n + 1)}>
+            Retry
+          </button>
+        </p>
+      )}
+      <div
+        className="ranked-list"
+        onPointerMove={(e) => {
+          holds.current.hover = e.pointerType === "mouse";
+        }}
+        onPointerLeave={() => {
+          holds.current.hover = false;
+          holds.current.touch = false;
+        }}
+        onPointerDown={() => {
+          holds.current.touch = true;
+        }}
+        onPointerUp={() => {
+          holds.current.touch = false;
+        }}
+        onPointerCancel={() => {
+          holds.current.touch = false;
+        }}
+      >
+        {scope === "live" ? (
+          (["analyzed", "promising"] as const).map((section) => {
+            const matches = items.filter(
+              (r) =>
+                r.section === section && (!filter || r.findings?.some((f) => f.relationship === filter)),
+            );
+            return (
+              <section key={section}>
+                <h2>{section === "analyzed" ? "Analyzed" : "Promising"}</h2>
+                {matches.length ? (
+                  matches.map(show)
+                ) : (
+                  <p>{page ? "No matching sources." : "Loading…"}</p>
+                )}
+              </section>
+            );
+          })
+        ) : items.length ? (
+          items.map(show)
+        ) : (
+          <p>{page ? "No saved records." : "Loading…"}</p>
+        )}
+      </div>
+    </section>
+  );
+}

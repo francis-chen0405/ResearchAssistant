@@ -1,0 +1,23 @@
+{
+  "version": "bge-small-en-v1.5-xenova-onnx-int8-v1",
+  "model": "BAAI/bge-small-en-v1.5",
+  "export": "Xenova/bge-small-en-v1.5",
+  "revision": "ea104dacec62c0de699686887e3f920caeb4f3e3",
+  "license": "MIT",
+  "dimensions": 384,
+  "max_sequence_length": 512,
+  "pooling": "cls",
+  "normalization": "l2",
+  "query_prefix": "Represent this sentence for searching relevant passages: ",
+  "files": {
+    "model_quantized.onnx": "6c9c6101a956d62dfb5e7190c538226c0c5bb9cb27b651234b6df063ee7dbfe4",
+    "tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+  },
+  "runtime": {
+    "numpy": "1.26.4",
+    "onnxruntime": "1.20.1",
+    "tokenizers": "0.21.0"
+  },
+  "reference_sha256": "839b89370173e20c272fff305924e66f05b38124e315dbce44309157c3e3e7fb",
+  "notice_sha256": "5ea70645dc1fbbe6d5b7b8118a24075db60058db04701c7f03fe834ed36d1b6e"
+}

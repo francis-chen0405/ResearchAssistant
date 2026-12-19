@@ -66,6 +66,7 @@ export function useResult(snapshot: RunSnapshot) {
   };
 
   useEffect(() => {
+    if (snapshot.v3_metrics) return;
     let disposed = false;
     const controller = new AbortController();
     nextSourceLeadsOffset.current = 0;
@@ -145,6 +146,7 @@ export function useResult(snapshot: RunSnapshot) {
       trailRequest.current?.controller.abort();
     };
   }, [
+    snapshot.v3_metrics,
     snapshot.classification,
     snapshot.db_path,
     snapshot.run_id,

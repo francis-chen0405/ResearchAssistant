@@ -18,7 +18,11 @@ from researchassistant.contracts.search import (
 )
 from researchassistant.providers.bounded_network import DeadlineHTTPTransport
 from researchassistant.providers.config import ExaConfig
-from researchassistant.providers.discovery_transport import bounded_send, physical_request
+from researchassistant.providers.discovery_transport import (
+    bounded_send,
+    physical_request,
+    scoped_optional_fields,
+)
 from researchassistant.providers.search import (
     SearchProviderError,
     SearchTimeoutError,
@@ -117,10 +121,22 @@ class ExaSearchAdapter:
             payload["excludeDomains"] = exclusions
         else:
             payload = parameters
+        extras = scoped_optional_fields(request)
+        payload.update(extras)
+        observed = dict(parameters if parameters is not None else payload)
+        if extras:
+            import json
+
+            observed.update(
+                {
+                    key: json.dumps(value, sort_keys=True, separators=(",", ":"))
+                    for key, value in extras.items()
+                }
+            )
         try:
             response = physical_request(
                 request,
-                parameters if parameters is not None else payload,
+                observed,
                 lambda: bounded_send(
                     self._client,
                     "POST",

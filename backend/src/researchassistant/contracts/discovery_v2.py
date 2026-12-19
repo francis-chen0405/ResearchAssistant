@@ -259,6 +259,13 @@ class V2ConceptualQuery(V2DiscoveryArtifact):
         return self
 
 
+class V3ConceptualQuery(V2ConceptualQuery):
+    """Versioned conceptual query allowing the six-round V3 policy."""
+
+    round_number: Annotated[int, Field(strict=True, ge=1, le=6)]
+    version: Literal["v3-conceptual-query-v1"] = "v3-conceptual-query-v1"
+
+
 class V2SanitizedParameter(V2DiscoveryValue):
     name: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")]
     value: str | int | bool
@@ -331,6 +338,13 @@ class V2CompiledQueryAction(V2DiscoveryArtifact):
             sort_keys=True,
             separators=(",", ":"),
         )
+
+
+class V3CompiledQueryAction(V2CompiledQueryAction):
+    """Compiled query with a distinct persisted identity and six-round input."""
+
+    conceptual_query: V3ConceptualQuery
+    version: Literal["v3-compiled-query-v1"] = "v3-compiled-query-v1"
 
 
 class V2SourceLocation(V2DiscoveryValue):
@@ -613,7 +627,20 @@ class V2PreviewResult(V2DiscoveryArtifact):
             self.snapshot_truncated != snapshot.truncated
         ):
             raise ValueError("preview truncation diagnostic differs from snapshot")
+        from researchassistant.contracts.v3_capture import CAPTURE_VERSION, MappedSnapshot
+
+        if snapshot.normalization_version == CAPTURE_VERSION:
+            if not isinstance(snapshot, MappedSnapshot) or (
+                sha256(self.request.exact_claim.encode()).hexdigest()
+                != snapshot.mapping.policy.claim_sha256
+            ):
+                raise ValueError("preview has missing capture map or wrong claim")
+            MappedSnapshot.model_validate(snapshot)
         for span in self.spans:
+            if isinstance(snapshot, MappedSnapshot):
+                snapshot.mapping.region(
+                    span.start - len(span.context_before), span.end + len(span.context_after)
+                )
             if span.end > len(text):
                 raise ValueError("preview offsets exceed immutable snapshot")
             if self.request.preview_identity == "source-claim-preview-v2" and (

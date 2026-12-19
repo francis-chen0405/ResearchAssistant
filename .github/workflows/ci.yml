@@ -40,6 +40,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -c desktop/constraints.txt -e "./backend[dev]"
 
+      - name: Prepare pinned retrieval assets
+        run: python scripts/prepare_retrieval.py
+
       - name: Verify isolated wheel and editable installs outside the checkout
         run: python scripts/verify_distribution.py --constraints desktop/constraints.txt
 

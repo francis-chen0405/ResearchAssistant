@@ -115,6 +115,40 @@ def history(db_path: str | Path, *, limit: int = 100) -> tuple[LiveHistoryItem, 
         items: list[LiveHistoryItem] = []
         for manifest in manifests:
             compatibility_issues: list[RecordCompatibilityResult] = []
+            from researchassistant.storage.store_schema import V3_FINDINGS_SCHEMA_VERSION
+
+            if (
+                store.compatibility.schema_version == V3_FINDINGS_SCHEMA_VERSION
+                and store.connection.execute(
+                    "SELECT 1 FROM v3_runs WHERE run_id=?", (str(manifest.run_id),)
+                ).fetchone()
+            ):
+                from researchassistant.storage.v3_metrics import terminal_status
+                from researchassistant.storage.v3_projection import validated
+                from researchassistant.storage.v3_transactions import _identity, _restore
+
+                try:
+                    state = _restore(
+                        store.connection, _identity(store.connection, manifest.run_id)
+                    ).checkpoint()
+                    status = terminal_status(state, manifest.status, validated(state))
+                    items.append(
+                        _history_item(manifest).model_copy(update={"status": status.value})
+                    )
+                except (ValueError, IntegrityError):
+                    compatibility_issues.append(
+                        RecordCompatibilityResult(
+                            record_key=str(manifest.run_id),
+                            artifact_type="V3Checkpoint",
+                            message="persisted V3 checkpoint could not be validated",
+                        )
+                    )
+                    items.append(
+                        _history_item(manifest, tuple(compatibility_issues)).model_copy(
+                            update={"status": "blocked"}
+                        )
+                    )
+                continue
             result = None
             for artifact_key in (
                 V2_PRODUCTION_ARTIFACT_KEY,

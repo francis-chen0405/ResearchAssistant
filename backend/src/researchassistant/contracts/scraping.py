@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal, Self
 
 from pydantic import ConfigDict, Field, model_validator
 
@@ -11,6 +12,8 @@ from researchassistant.contracts.model_contracts import (
     StrictModel,
     SupportedOriginMediaType,
 )
+from researchassistant.contracts.v3_capture import CAPTURE_VERSION, CaptureMap
+from researchassistant.contracts.v3_common import Digest, fingerprint
 
 
 class ScrapeStatus(StrEnum):
@@ -82,4 +85,24 @@ class ScrapeFailure(StrictModel):
     def validate_failure_status(self) -> ScrapeFailure:
         if self.status not in {ScrapeStatus.FAILED, ScrapeStatus.TIMEOUT}:
             raise ValueError("scrape failures require failed or timeout status")
+        return self
+
+
+class MappedResponse(ScrapeResponse):
+    """V3-only adapter boundary. Historical ScrapeResponse stays capped at 12k."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    mapping: CaptureMap
+    map_sha256: Digest
+    word_count: int = Field(ge=1, le=100_000)
+    normalization_version: Literal["researchassistant-v3-capture-v1"] = CAPTURE_VERSION
+
+    @model_validator(mode="after")
+    def check_capture(self) -> Self:
+        if (
+            self.snapshot_sha256 != self.mapping.text_sha256
+            or fingerprint(self.mapping) != self.map_sha256
+        ):
+            raise ValueError("capture response hash mismatch")
+        self.mapping.check(self.text, self.word_count, self.truncated)
         return self

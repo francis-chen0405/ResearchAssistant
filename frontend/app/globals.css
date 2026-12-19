@@ -611,3 +611,44 @@ nav[aria-label="Primary navigation"] { display: flex; gap: var(--s1); }
 .status-pill.support { background: var(--support-bg); border-color: var(--support-line); color: var(--support); }
 .status-pill.challenge { background: var(--challenge-bg); border-color: var(--challenge-line); color: var(--challenge); }
 .status-pill.active { background: var(--info-bg); border-color: var(--info-line); color: var(--info); }
+
+@media (max-width: 600px) {
+  .settings-draft .settings-nav { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-draft .settings-nav-item { font-size: var(--fs-sm); padding: var(--s2); }
+}
+.settings-model-heading, .settings-model-heading label {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2);
+}
+.settings-model-heading select {
+  background: var(--surface); color: var(--text); padding: var(--s1) var(--s2);
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+}
+.settings-actions {
+  position: sticky; bottom: calc(-1 * var(--s5)); background: var(--surface); z-index: 1;
+  padding-bottom: var(--s3); margin-bottom: calc(-1 * var(--s3));
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: var(--s2); margin-top: var(--s4); padding-top: var(--s3);
+  border-top: 1px solid var(--border);
+}
+.settings-actions [role="alert"] {
+  flex: 1 1 240px; font-size: var(--fs-sm); color: var(--error); overflow-wrap: anywhere;
+}
+
+.v3-sources, .v3-counts, .ranked-list, .ranked-list section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: var(--s3);
+}
+.v3-sources header h2 { margin-right: auto; }
+.v3-sources article[data-recommended="true"] { background: color-mix(in srgb, var(--success-bg) 48%, var(--surface)); }
+.v3-sources small { font-weight: 600; color: var(--success); }
+.v3-sources button, .v3-sources select {
+  border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--s2) var(--s3);
+  background: var(--surface); color: inherit; cursor: pointer;
+}
+.v3-sources :focus-visible, .v3-counts :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.v3-sources figure { margin: 0; padding-inline-start: var(--s3); border-inline-start: 2px solid var(--border); }
+.v3-sources blockquote { white-space: pre-wrap; margin: var(--s2) 0; }
+.v3-sources details > section { padding-top: var(--s4); }
+.v3-counts { font-size: var(--fs-sm); }

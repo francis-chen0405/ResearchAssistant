@@ -1,0 +1,231 @@
+from datetime import timedelta
+from pathlib import Path
+from threading import Event
+from uuid import uuid4
+
+import pytest
+from test_v3_budget import Adapter, owner
+from test_v3_handoffs import NOW
+
+from researchassistant.agents.v3_director import Director, trigger
+from researchassistant.contracts.research_coverage import V2ClaimCoverageDimension
+from researchassistant.contracts.research_directions import ResearchDirection
+from researchassistant.contracts.v3_actions import Gap
+from researchassistant.contracts.v3_director import (
+    DirectorDecision,
+    Invocation,
+    Objective,
+    Opportunities,
+    ReviewIntent,
+)
+from researchassistant.providers.llm import LLMRequest
+from researchassistant.providers.v3_admission import RunBudget
+from researchassistant.storage.v3_transactions import append
+
+
+def gap(b: RunBudget) -> Gap:
+    g = Gap(
+        run=b.run.ref,
+        direction=ResearchDirection.SUPPORT,
+        dimension=V2ClaimCoverageDimension.EFFECT_OR_ASSOCIATION,
+        unsupported_component="A measured comparison",
+    )
+    append(b.path, b.run, g, NOW)
+    return g
+
+
+def decision(g: Gap) -> DirectorDecision:
+    return DirectorDecision(
+        sufficient=True,
+        priorities=(
+            Objective(
+                gap_id=g.gap_id, importance=5, missing="comparison", requirement="Matched controls"
+            ),
+        ),
+        strategy="Find a stronger comparison",
+        intent="targeted",
+        stop_reason=None,
+        override_id=None,
+        justification=None,
+        extension=None,
+    )
+
+
+class Slow(Adapter):
+    def __init__(self, b: RunBudget, g: Gap) -> None:
+        super().__init__(b)
+        self.g = g
+        self.enter = Event()
+        self.resume = Event()
+
+    def generate(self, r: LLMRequest) -> DirectorDecision:
+        self.sends += 1
+        self.enter.set()
+        assert self.resume.wait(10)
+        return decision(self.g)
+
+
+@pytest.mark.parametrize("change", ["closed", "disabled", "budget", "unchanged"])
+def test_single_flight_and_recheck(tmp_path: Path, change: str) -> None:
+    path = tmp_path / "one.db"
+    with owner(path) as b:
+        g = gap(b)
+        current = Opportunities(round_number=1, promising=2, started=True, productive=True)
+        adapter = Slow(b, g)
+        d = Director(b, adapter, lambda _: current)
+        job = d.update()
+        assert job and adapter.enter.wait(4)
+        for _ in range(20):
+            assert d.update() is job
+        assert d.pending
+        if change == "closed":
+            current = current.model_copy(update={"closed": (g.gap_id,)})
+        if change == "disabled":
+            current = current.model_copy(update={"productive": False})
+        if change == "budget":
+            current = current.model_copy(update={"affordable": False})
+        adapter.resume.set()
+        result = job.result(5)
+        assert bool(result.authorization) == (change == "unchanged")
+        assert d.update() is None
+        assert adapter.sends == 1
+        cp = d.checkpoint()
+        intent, invocation, _ = cp.reviews
+        assert isinstance(intent, ReviewIntent) and isinstance(invocation, Invocation)
+        print("review", intent.input_bound, invocation.queue_seconds, result.elapsed_seconds)
+        ids = tuple(uuid4() for _ in range(13))
+        routine = current.model_copy(
+            update={"promising": 4, "productive": True, "affordable": True}
+        )
+        assert trigger(NOW, routine, ids[:4], "a", None, None, False) is None
+        assert trigger(NOW, routine, ids[:5], "a", None, None, False) == "five"
+        assert (
+            trigger(NOW, routine.model_copy(update={"ambiguous": True}), (), "a", None, None, False)
+            == "ambiguity"
+        )
+        assert (
+            trigger(NOW, current.model_copy(update={"started": False}), (), "a", None, None, False)
+            is None
+        )
+        prior = intent.model_copy(update={"sources": ids[:5]})
+        for seconds, material, expected in [
+            (19, "b", None),
+            (20, intent.material, None),
+            (20, "b", "eight_material"),
+        ]:
+            assert (
+                trigger(NOW + timedelta(seconds=seconds), routine, ids, material, prior, NOW, True)
+                == expected
+            )
+        d.close()
+    with owner(path, run_id=b.run.run_id) as resumed:
+        d = Director(resumed, adapter, lambda _: current)
+        assert d.update() is None
+        assert adapter.sends == 1
+        d.close()
+
+
+def test_twenty_settlements_coalesce_and_restart_cooldown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from researchassistant.agents import v3_director as module
+    from researchassistant.contracts.v3_common import digest
+
+    ids = [uuid4() for _ in range(5)]
+    monkeypatch.setattr(module, "assessed_sources", lambda _: tuple(ids))
+    monkeypatch.setattr(module, "material_key", lambda _: digest(str(len(ids))))
+    current = Opportunities(round_number=1, started=True, productive=True, promising=6)
+    path = tmp_path / "clock.db"
+    with owner(path) as b:
+        adapter = Slow(b, gap(b))
+        d = Director(b, adapter, lambda _: current)
+        job = d.update()
+        assert job and adapter.enter.wait(5)
+        for _ in range(20):
+            ids.append(uuid4())
+            assert d.update() is job
+        adapter.resume.set()
+        assert job.result().authorization
+        d.close()
+    with owner(path, run_id=b.run.run_id) as resumed:
+        adapter.b = resumed
+        d = Director(resumed, adapter, lambda _: current)
+        resumed.clock = lambda: NOW + timedelta(seconds=19)
+        assert d.update() is None
+        resumed.clock = lambda: NOW + timedelta(seconds=20)
+        assert d.update().result().authorization
+        assert d.update() is None and adapter.sends == 2
+        assert [
+            e.briefing.reason for e in d.checkpoint().reviews if isinstance(e, ReviewIntent)
+        ] == ["five", "eight_material"]
+        d.close()
+
+
+def test_cancel_waiting_for_ten_slots(tmp_path: Path) -> None:
+    from contextlib import ExitStack
+
+    with owner(tmp_path / "wait.db") as b, ExitStack() as stack:
+        adapter = Slow(b, gap(b))
+        for i in range(10):
+            stack.enter_context(b.scheduler.model_slot("analyst", str(i)))
+        d = Director(
+            b,
+            adapter,
+            lambda _: Opportunities(round_number=1, started=True, productive=True, promising=1),
+        )
+        job = d.update()
+        with b.scheduler.condition:
+            assert b.scheduler.condition.wait_for(
+                lambda: b.scheduler.model_waiting("research_director") == 1, timeout=5
+            )
+        b.scheduler.stop_admission()
+        assert job.result(5).rejected == "cancelled"
+        assert not d.checkpoint().budget.starts
+        assert not adapter.sends
+        d.close()
+
+
+@pytest.mark.parametrize("boundary", ["queued", "outcome", "unknown"])
+def test_director_restart_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boundary: str
+) -> None:
+    from researchassistant.contracts.v3_common import IncompatibleRun
+    from researchassistant.contracts.v3_director import ReviewResult
+    from researchassistant.providers.v3_budget import BudgetFinish
+    from researchassistant.storage.v3_checkpoint import ReviewEvent
+
+    path = tmp_path / "break.db"
+    current = Opportunities(round_number=1, started=True, productive=True, promising=1)
+    with owner(path) as b:
+        adapter = Slow(b, gap(b))
+        adapter.resume.set()
+        d = Director(b, adapter, lambda _: current)
+        original = d.save
+
+        def save(e: ReviewEvent) -> None:
+            if isinstance(e, ReviewResult) and boundary == "outcome":
+                raise KeyboardInterrupt
+            original(e)
+            if isinstance(e, ReviewIntent) and boundary == "queued":
+                raise KeyboardInterrupt
+
+        def cut(f: BudgetFinish) -> None:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(d, "save", save)
+        if boundary == "unknown":
+            monkeypatch.setattr(b, "reconcile", cut)
+        with pytest.raises(KeyboardInterrupt):
+            d.update().result()
+        d.worker.shutdown()
+    if boundary == "unknown":
+        with pytest.raises(IncompatibleRun), owner(path, run_id=b.run.run_id):
+            pytest.fail("unknown response cannot be resent")
+        assert adapter.sends == 1
+        return
+    with owner(path, run_id=b.run.run_id) as resumed:
+        adapter.b = resumed
+        d = Director(resumed, adapter, lambda _: current)
+        assert d.update().result().authorization
+        assert adapter.sends == 1
+        d.close()

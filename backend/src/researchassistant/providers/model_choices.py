@@ -1,15 +1,16 @@
-"""Supported fresh-v2 model choices and their per-stage defaults."""
+"""Versioned internal model catalog and the compatible fresh-v2 choices."""
 
 from __future__ import annotations
 
 from decimal import Decimal
 from enum import StrEnum
+from hashlib import sha256
 from typing import Literal
 
-from pydantic import ConfigDict
+from pydantic import AliasChoices, ConfigDict, Field, field_validator
 
 from researchassistant.contracts.models import StrictModel
-from researchassistant.providers.llm import LLMStage
+from researchassistant.providers.llm import LLMStage, ModelAlias
 
 CONFIGURABLE_PROFILE_ID = "configurable-2026-09"
 
@@ -169,3 +170,143 @@ def completion_limit_for(stage: LLMStage) -> int:
     if stage in ACTIVE_MODEL_STAGES:
         return 8192
     raise ValueError(f"{stage.value} is not an active fresh-v2 model stage")
+
+
+# This catalog is selected by composition, never by an incoming profile string.
+V3_CATALOG_VERSION = "research-models-2026-12-v1"
+V3_PRICE_VERSION = "standard-text-2026-12-12"
+ReasoningEffort = Literal["low", "medium", "high", "xhigh", "max"]
+V3_EFFORTS: tuple[ReasoningEffort, ...] = ("low", "medium", "high", "xhigh", "max")
+
+
+class V3ModelOption(StrictModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: ModelAlias
+    label: str
+    provider: Literal["openai", "mimo"]
+    model: str
+    reasoning_effort: ReasoningEffort | None
+    fixed_thinking: bool
+    base_url: str
+    endpoint: Literal["/chat/completions"] = "/chat/completions"
+    json_mode: Literal["json_object", "json_schema"] = "json_object"
+    context_window: int
+    max_input_tokens: int
+    max_output_tokens: int = 128_000
+    input_per_million: Decimal
+    cached_input_per_million: Decimal
+    output_per_million: Decimal
+    input_cap_per_million: Decimal
+    output_cap_per_million: Decimal
+    price_version: str = V3_PRICE_VERSION
+    catalog_version: str = V3_CATALOG_VERSION
+    unavailable_reason: str | None = None
+
+    @property
+    def adapter_identity(self) -> str:
+        digest = sha256(self.model_dump_json().encode()).hexdigest()
+        return f"{self.catalog_version}:{self.price_version}:{digest}"
+
+
+def _v3_catalog() -> tuple[V3ModelOption, ...]:
+    options: list[V3ModelOption] = []
+    for model, label, ordinary, cached, output in (
+        ("gpt-6-luna", "GPT-6 Luna", "0.10", "0.01", "0.50"),
+        ("gpt-6.1-terra", "GPT-6.1 Terra", "1", "0.05", "5"),
+        ("gpt-6.2-sol", "GPT-6.2 Sol", "2", "0.10", "10"),
+        ("gpt-6.3-astra", "GPT-6.3 Astra", "8", "0.40", "40"),
+    ):
+        for effort in V3_EFFORTS:
+            options.append(
+                V3ModelOption(
+                    id=ModelAlias(f"{model}-{effort}"),
+                    label=label,
+                    provider="openai",
+                    model=model,
+                    reasoning_effort=effort,
+                    fixed_thinking=False,
+                    base_url="https://api.openai.com/v1",
+                    context_window=1_050_000,
+                    max_input_tokens=922_000
+                    if model in ("gpt-6.2-sol", "gpt-6.3-astra")
+                    else 1_050_000,
+                    input_per_million=Decimal(ordinary),
+                    cached_input_per_million=Decimal(cached),
+                    output_per_million=Decimal(output),
+                    input_cap_per_million=Decimal(ordinary) * Decimal("2.5"),
+                    output_cap_per_million=Decimal(output) * Decimal("1.5"),
+                )
+            )
+    for option in MODEL_OPTIONS:
+        if option.provider == "mimo":
+            options.append(
+                V3ModelOption(
+                    **option.model_dump(exclude={"id"}),
+                    id=ModelAlias(option.id.value),
+                    fixed_thinking=True,
+                    base_url="https://api.xiaomimimo.com/v1",
+                    context_window=1_000_000,
+                    max_input_tokens=1_000_000,
+                )
+            )
+    return tuple(options)
+
+
+V3_MODEL_OPTIONS = _v3_catalog()
+V3_RETIRED: dict[ModelAlias, ReasoningEffort] = {
+    ModelAlias.GPT_6_SOL_HIGH: "high",
+    ModelAlias.GPT_5_6_TERRA_HIGH: "high",
+    ModelAlias.GPT_5_6_LUNA_HIGH: "high",
+    ModelAlias.GPT_5_6_LUNA_XHIGH: "xhigh",
+}
+
+
+def v3_option_for(alias: ModelAlias) -> V3ModelOption:
+    for option in V3_MODEL_OPTIONS:
+        if option.id is alias:
+            if option.unavailable_reason:
+                raise ValueError(option.unavailable_reason)
+            return option
+    raise ValueError("Retired or unsupported model. Choose a replacement for this stage.")
+
+
+def v3_stage_key(stage: LLMStage) -> str:
+    if stage not in ACTIVE_MODEL_STAGES:
+        raise ValueError("Not an active model stage")
+    return "research_director" if stage is LLMStage.GAP_ANALYSIS else stage.value
+
+
+class V3SavedStageModels(StrictModel):
+    """Only the preference reader may hold retired choices pending a deliberate edit."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    planner: ModelAlias = ModelAlias.GPT_6_LUNA_XHIGH
+    scout: ModelAlias = ModelAlias.GPT_6_LUNA_HIGH
+    research_director: ModelAlias = Field(
+        default=ModelAlias.GPT_6_LUNA_XHIGH,
+        validation_alias=AliasChoices("research_director", "gap_analysis"),
+    )
+    search_agent: ModelAlias = ModelAlias.GPT_6_LUNA_XHIGH
+    source_selection: ModelAlias = ModelAlias.GPT_6_LUNA_XHIGH
+    extractor: ModelAlias = ModelAlias.GPT_6_LUNA_HIGH
+    analyst: ModelAlias = ModelAlias.GPT_6_LUNA_XHIGH
+
+    @field_validator("*")
+    @classmethod
+    def known_model(cls, value: ModelAlias) -> ModelAlias:
+        if value not in V3_RETIRED and not any(o.id is value for o in V3_MODEL_OPTIONS):
+            raise ValueError("Unknown saved model pair")
+        return value
+
+    def for_stage(self, stage: LLMStage) -> ModelAlias:
+        return getattr(self, v3_stage_key(stage))
+
+
+class V3StageModelSelections(V3SavedStageModels):
+    """Fresh routes must resolve every pair, including inherited Gap Analysis."""
+
+    @field_validator("*")
+    @classmethod
+    def active_model(cls, value: ModelAlias) -> ModelAlias:
+        return v3_option_for(value).id

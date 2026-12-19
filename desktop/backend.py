@@ -42,6 +42,11 @@ def smoke_phase(name: str) -> None:
 
 
 def main() -> None:
+    if sys.argv[1:] == ["--check-retrieval-runtime"]:
+        from researchassistant.common.retrieval import offline_smoke
+
+        print(json.dumps(offline_smoke()), flush=True)
+        return
     if len(sys.argv) > 1 and sys.argv[1] == "--check-tls-runtime":
         import ssl
 

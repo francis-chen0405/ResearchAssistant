@@ -23,16 +23,19 @@ from researchassistant.contracts.models import (
     SupportedOriginMediaType,
 )
 from researchassistant.contracts.scraping import (
+    MappedResponse,
     ScrapeRequest,
     ScrapeResponse,
     VerifiedAcquisitionPreflight,
 )
+from researchassistant.contracts.v3_capture import CaptureInput, CapturePolicy
 from researchassistant.providers.bounded_network import network_deadline, remaining_timeout
 from researchassistant.providers.bounded_resolver import resolve_host_addresses
-from researchassistant.providers.config import WigoloConfig
+from researchassistant.providers.config import CaptureConfig, WigoloConfig
 from researchassistant.providers.normalization import (
     NormalizationError,
     NormalizedDocument,
+    capture_pdf,
     normalize_html,
     normalize_markdown,
     normalize_pdf,
@@ -41,6 +44,7 @@ from researchassistant.providers.normalization import (
 from researchassistant.providers.public_network import PublicDestinationHTTPTransport
 from researchassistant.providers.run_scheduler import explicit_overload_response, retry_after_delay
 from researchassistant.providers.scraper import ScraperProviderError, ScraperTimeoutError
+from researchassistant.providers.v3_web import capture_web
 
 ACQUISITION_VERSION = "mvp6.9-acquisition-provenance-v5"
 HostResolver = Callable[[str], Sequence[str]]
@@ -198,6 +202,114 @@ class WigoloAcquisitionAdapter:
             timeout=httpx.Timeout(config.deadlines.browser_fetch_seconds),
             follow_redirects=False,
             trust_env=False,
+        )
+
+    def capture_input(self, request: ScrapeRequest, claim: str) -> CaptureInput:
+        cfg = self._config
+        policy = CapturePolicy.for_claim(
+            claim,
+            max_pages=cfg.max_pdf_pages,
+            max_words=cfg.max_words if isinstance(cfg, CaptureConfig) else 100_000,
+        )
+        return CaptureInput(
+            policy=policy,
+            url=request.url,
+            timeout_seconds=min(request.timeout_seconds, cfg.deadlines.pdf_fetch_seconds),
+            provider=cfg.provider_name,
+            provider_version=cfg.provider_version,
+            max_pdf_bytes=cfg.max_pdf_bytes,
+            max_html_bytes=cfg.max_html_bytes,
+            max_redirects=cfg.max_redirects,
+        )
+
+    def capture(
+        self, request: CaptureInput, *, check_cancelled: Callable[[], None]
+    ) -> MappedResponse:
+        """Normalize one authorized public-source response. Never follow document links."""
+        check_cancelled()
+        deadline = monotonic() + request.timeout_seconds
+        rendered = False
+        cfg = self._config
+        if (
+            request.policy.max_pages > cfg.max_pdf_pages
+            or request.max_pdf_bytes != cfg.max_pdf_bytes
+            or request.max_html_bytes != cfg.max_html_bytes
+            or request.max_redirects != cfg.max_redirects
+            or request.provider != cfg.provider_name
+            or request.provider_version != cfg.provider_version
+            or (isinstance(cfg, CaptureConfig) and request.policy.max_words > cfg.max_words)
+        ):
+            raise ValueError("capture configuration differs from adapter")
+        preflight = self._preflight(
+            ScrapeRequest(url=request.url, timeout_seconds=request.timeout_seconds)
+        )
+        check_cancelled()
+        limit = (
+            request.max_pdf_bytes
+            if preflight.media_type == "application/pdf"
+            else request.max_html_bytes
+        )
+        if len(preflight.payload) > limit:
+            raise _too_large()
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise ScraperTimeoutError("timeout", "capture deadline exceeded", retryable=True)
+        try:
+            if preflight.media_type == "application/pdf":
+                doc = capture_pdf(
+                    preflight.payload,
+                    policy=request.policy,
+                    deadline_seconds=remaining,
+                    check_cancelled=check_cancelled,
+                )
+            else:
+                try:
+                    doc = capture_web(
+                        preflight.payload,
+                        policy=request.policy,
+                        declared_charset=preflight.charset,
+                        plain=preflight.media_type == "text/plain",
+                    )
+                except NormalizationError as exc:
+                    if preflight.media_type != "text/html" or exc.code != "empty_content":
+                        raise
+                    check_cancelled()
+                    markdown, rendered = self._fetch_markdown(
+                        preflight.final_url, deadline=deadline
+                    )
+                    if len(markdown.encode()) > request.max_html_bytes:
+                        raise NormalizationError(
+                            "too_large", "converted page exceeds bound"
+                        ) from exc
+                    doc = capture_web(preflight.payload, policy=request.policy, markdown=markdown)
+            check_cancelled()
+            if monotonic() >= deadline:
+                raise ScraperTimeoutError("timeout", "capture deadline exceeded", retryable=True)
+        except NormalizationError as exc:
+            raise ScraperProviderError(
+                AcquisitionFailureCode.UNSUPPORTED,
+                str(exc),
+                retryable=exc.retryable,
+                verified_preflight=preflight.verified_context(request.url),
+            ) from exc
+        return MappedResponse(
+            resolved_url=preflight.final_url,
+            original_url=request.url,
+            canonical_url=preflight.canonical_url,
+            content_type=preflight.media_type,
+            text=doc.text,
+            snapshot_sha256=doc.mapping.text_sha256,
+            word_count=doc.word_count,
+            truncated=doc.truncated,
+            mapping=doc.mapping,
+            map_sha256=doc.map_sha256,
+            rendered=rendered,
+            acquisition_version="researchassistant-v3-acquisition-v1",
+            provider_name=self._config.provider_name,
+            provider_version=self._config.provider_version,
+            media_type_provenance=MediaTypeProvenance(
+                verified_media_type=preflight.media_type, verified_source_url=preflight.final_url
+            ),
         )
 
     def scrape(self, request: ScrapeRequest) -> ScrapeResponse:
@@ -411,10 +523,18 @@ class WigoloAcquisitionAdapter:
             payload_sha256=hashlib.sha256(payload).hexdigest(),
         )
 
-    def _fetch_markdown(self, url: str) -> tuple[str, bool]:
+    def _fetch_markdown(self, url: str, *, deadline: float | None = None) -> tuple[str, bool]:
+        def bounded(seconds: float) -> float:
+            if deadline is None:
+                return seconds
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise ScraperTimeoutError("timeout", "capture deadline exceeded", retryable=True)
+            return min(remaining, seconds)
+
         try:
             policy = self._wigolo_client.get(
-                "/ra/network-policy", timeout=self._config.deadlines.health_seconds
+                "/ra/network-policy", timeout=bounded(self._config.deadlines.health_seconds)
             )
             if policy.status_code != 200 or policy.json() != {"identity": "ra-public-network-v1"}:
                 raise ValueError("unsupported network policy")
@@ -425,7 +545,7 @@ class WigoloAcquisitionAdapter:
                 retryable=False,
             ) from exc
         first = self._wigolo_fetch(
-            url, render_js="never", timeout=self._config.deadlines.html_fetch_seconds
+            url, render_js="never", timeout=bounded(self._config.deadlines.html_fetch_seconds)
         )
         if first[0] == "ok":
             return first[1], False
@@ -434,7 +554,9 @@ class WigoloAcquisitionAdapter:
         controls = _CAPTURE_CONTROLS.get()
         with controls.browser_slot() if controls is not None else nullcontext():
             second = self._wigolo_fetch(
-                url, render_js="always", timeout=self._config.deadlines.browser_fetch_seconds
+                url,
+                render_js="always",
+                timeout=bounded(self._config.deadlines.browser_fetch_seconds),
             )
         if second[0] != "ok":
             raise ScraperProviderError(

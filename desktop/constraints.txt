@@ -9,8 +9,10 @@ blinker==1.9.0
 cachetools==7.1.4
 certifi==2026.6.17
 charset-normalizer==3.4.9
+cffi==2.1.1
 click==8.4.2
 coverage==7.15.2
+cryptography==51.0.1
 fastapi==0.141.1
 gitdb==4.0.12
 GitPython==3.1.50
@@ -31,10 +33,14 @@ markdown-it-py==3.0.0
 MarkupSafe==3.0.3
 mdurl==0.1.2
 narwhals==2.23.0
-numpy==2.5.1
+numpy==1.26.4
+onnxruntime==1.20.1
+tokenizers==0.21.0
 packaging==26.2
 pandas==3.0.3
 pillow==12.3.0
+pdfminer.six==20251230
+pdfplumber==0.11.9
 pluggy==1.6.0
 protobuf==7.35.1
 pyarrow==24.0.0
@@ -45,6 +51,8 @@ Pygments==2.20.0
 pyinstaller==6.22.2
 pyinstaller-hooks-contrib==2026.7
 pypdf==5.9.0
+pypdfium2==5.15.2
+pycparser==3.12
 reportlab==4.4.9
 pytest==8.4.2
 pytest-cov==6.3.0

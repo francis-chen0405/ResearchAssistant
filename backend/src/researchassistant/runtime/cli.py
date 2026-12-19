@@ -30,7 +30,12 @@ from researchassistant.contracts.models import (
     ResearchMode,
 )
 from researchassistant.contracts.provider_results import ProviderPipelineResult, ProviderRunStatus
+from researchassistant.contracts.v3_common import IncompatibleRun
 from researchassistant.evidence.brief_export import BriefExportFormat, export_released_brief
+from researchassistant.platform_support.desktop_settings import (
+    CitationProvider,
+    V3InterfaceSettings,
+)
 from researchassistant.providers.config import (
     ProviderConfigurationError,
     RunCeilings,
@@ -41,6 +46,8 @@ from researchassistant.providers.model_choices import (
     ACTIVE_MODEL_STAGES,
     ModelChoice,
     StageModelSelections,
+    V3SavedStageModels,
+    V3StageModelSelections,
 )
 from researchassistant.providers.v2_budget import V2RunCeilings
 from researchassistant.providers.v2_factory import (
@@ -49,7 +56,10 @@ from researchassistant.providers.v2_factory import (
 )
 from researchassistant.research.fixture_pipeline import run_fixture_pipeline
 from researchassistant.research.pipeline_artifacts import FixturePipelineError
-from researchassistant.research.pipeline_compatibility import LegacyPipelineRunner
+from researchassistant.research.pipeline_compatibility import (
+    LegacyPipelineRunner,
+    require_v2_resume_compatible,
+)
 from researchassistant.research.v2_orchestrator import (
     V2_PRODUCTION_ARTIFACT_KEY,
     V2_PRODUCTION_LEGACY_ARTIFACT_KEY,
@@ -61,6 +71,7 @@ from researchassistant.research.v2_orchestrator import (
     v2_cancellation_requested,
 )
 from researchassistant.runtime.application_runtime import CLIExitCode as CLIExitCode
+from researchassistant.storage.database_lock import database_lock
 from researchassistant.storage.provider_history import inspect_provider_run
 from researchassistant.storage.run_cancellation import request_run_cancellation
 from researchassistant.storage.store import (
@@ -262,6 +273,73 @@ def _parse_stage_models(values: list[str]) -> StageModelSelections:
     return StageModelSelections.model_validate(selected)
 
 
+def parse_v3_stage_models(
+    values: list[str],
+    saved: V3SavedStageModels | None = None,
+) -> V3StageModelSelections:
+    """Internal CLI composition. Ordinary run continues to accept only V2 choices."""
+    selected = (saved or V3SavedStageModels()).model_dump(mode="json")
+    seen: set[str] = set()
+    for value in values:
+        stage, separator, choice = value.partition("=")
+        if stage == "gap_analysis":
+            stage = "research_director"
+        if not separator or stage not in selected or stage in seen:
+            raise ValueError("Invalid or repeated --model stage")
+        selected[stage] = choice
+        seen.add(stage)
+    try:
+        return V3StageModelSelections.model_validate(selected)
+    except PydanticValidationError as exc:
+        raise ValueError(
+            "Unsupported or retired --model choice. Select a current model and effort."
+        ) from exc
+
+
+def parse_v3_settings(argv: list[str], saved: V3InterfaceSettings) -> V3InterfaceSettings:
+    """Internal, offline CLI overrides. Do not mutate the native preference file."""
+    parser = _ArgumentParser(prog="ResearchAssistant settings")
+    parser.add_argument("--model", action="append", default=[], metavar="STAGE=CHOICE")
+    parser.add_argument("--semantic-retrieval", action=argparse.BooleanOptionalAction)
+    parser.add_argument("--seed-expansion", action=argparse.BooleanOptionalAction)
+    citations = parser.add_mutually_exclusive_group()
+    citations.add_argument("--citation-provider", action="append", choices=list(CitationProvider))
+    citations.add_argument("--no-citations", action="store_true")
+    text_flags = {
+        "exa": "useExa",
+        "openalex": "useOpenAlex",
+        "arxiv": "useArxiv",
+        "pubmed": "usePubmed",
+        "serper": "useSerper",
+        "serpsearch": "useSerpSearch",
+        "brave": "useBrave",
+    }
+    parser.add_argument("--text-provider", action="append", choices=list(text_flags))
+    parser.add_argument("--max-cost-usd", default=saved.maxCost)
+    parser.add_argument("--max-tokens", type=int, default=saved.maxTokens)
+    parser.add_argument("--max-llm-calls", type=int, default=saved.maxCalls)
+    args = parser.parse_args(argv)
+    fields = saved.model_dump()
+    fields.update(
+        stageModels=parse_v3_stage_models(args.model, saved.stageModels).model_dump(),
+        maxCost=args.max_cost_usd,
+        maxTokens=args.max_tokens,
+        maxCalls=args.max_llm_calls,
+    )
+    if args.semantic_retrieval is not None:
+        fields["semanticRetrieval"] = args.semantic_retrieval
+    if args.seed_expansion is not None:
+        fields["seedExpansionEnabled"] = args.seed_expansion
+    if args.citation_provider or args.no_citations:
+        fields["citationProviders"] = args.citation_provider or ()
+    if args.text_provider:
+        fields.update({key: name in args.text_provider for name, key in text_flags.items()})
+    try:
+        return V3InterfaceSettings.model_validate(fields)
+    except PydanticValidationError as exc:
+        raise CLIArgumentError("Check provider choices and budget limits.") from exc
+
+
 def _run_live_command(
     args: argparse.Namespace,
     *,
@@ -360,8 +438,6 @@ def _run_live_command(
         if isinstance(factory_config, MimoProviderFactoryConfig):
             if legacy_runner is None:
                 raise TypeError("legacy factory requires an explicitly selected legacy runner")
-            from researchassistant.storage.database_lock import database_lock
-
             with database_lock(db_path):
                 result = legacy_runner(
                     claim,
@@ -371,30 +447,33 @@ def _run_live_command(
                     research_controls=controls,
                 )
         else:
-            bundle = build_v2_production_bundle(factory_config)
-            v2_result = run_v2_production_pipeline(
-                claim,
-                db_path=db_path,
-                directions=ResearchDirections(
-                    support_enabled=True,
-                    challenge_enabled=controls.research_mode is ResearchMode.BALANCED,
-                ),
-                discovery_providers=factory_config.discovery_providers,
-                search_providers=bundle.search_providers,
-                wigolo_provider=bundle.wigolo,
-                firecrawl_provider=bundle.firecrawl,
-                llm_provider=bundle.llm,
-                routing_config=factory_config.routing,
-                ceilings=factory_config.ceilings,
-                research_controls=controls,
-                run_id=run_id,
-                provider_policy_fingerprint=factory_config.semantic_fingerprint_sha256(),
-                cancellation_requested=lambda: v2_cancellation_requested(db_path, run_id),
-            )
+            with database_lock(db_path, blocking=True):
+                if args.run_id is not None:
+                    require_v2_resume_compatible(db_path, run_id)
+                bundle = build_v2_production_bundle(factory_config)
+                v2_result = run_v2_production_pipeline(
+                    claim,
+                    db_path=db_path,
+                    directions=ResearchDirections(
+                        support_enabled=True,
+                        challenge_enabled=controls.research_mode is ResearchMode.BALANCED,
+                    ),
+                    discovery_providers=factory_config.discovery_providers,
+                    search_providers=bundle.search_providers,
+                    wigolo_provider=bundle.wigolo,
+                    firecrawl_provider=bundle.firecrawl,
+                    llm_provider=bundle.llm,
+                    routing_config=factory_config.routing,
+                    ceilings=factory_config.ceilings,
+                    research_controls=controls,
+                    run_id=run_id,
+                    provider_policy_fingerprint=factory_config.semantic_fingerprint_sha256(),
+                    cancellation_requested=lambda: v2_cancellation_requested(db_path, run_id),
+                )
     except ClaimMismatchError as exc:
         print(f"invalid input: {exc}", file=sys.stderr)
         return CLIExitCode.INVALID_INPUT
-    except FingerprintMismatchError as exc:
+    except (FingerprintMismatchError, IncompatibleRun) as exc:
         print(f"configuration error: {exc}", file=sys.stderr)
         return CLIExitCode.CONFIGURATION_ERROR
     except PydanticValidationError as exc:
@@ -609,24 +688,62 @@ def _run_fixture_command(fixture_dir: Path, output_dir: Path | None) -> int:
 
 def _inspect_run_command(db_path: Path, run_id: UUID) -> int:
     try:
+        from researchassistant.storage.v3_transactions import optional_checkpoint
+
         with open_read_only_store(db_path) as store:
-            try:
-                identity = store.connection.execute(
-                    "SELECT pipeline_identity, policy_identity FROM v2_run_identities "
-                    "WHERE run_id = ?",
-                    (str(run_id),),
-                ).fetchone()
-            except sqlite3.OperationalError:
-                identity = None
-            if identity is not None and identity["pipeline_identity"] == V2_PIPELINE_IDENTITY:
-                if identity["policy_identity"] != V2_POLICY_IDENTITY:
-                    raise ValueError("persisted v2 run identity is incompatible with this pipeline")
-                return _inspect_v2_run_command(db_path, run_id, store.connection)
-            result = inspect_provider_run(db_path, run_id, source=store.connection)
-            try:
-                contract = read_provider_run_contract(store.connection, run_id)
-            except KeyError:
-                contract = None
+            state = optional_checkpoint(store, run_id)
+            manifest = store.read_run(run_id) if state is not None else None
+            if state is None:
+                try:
+                    identity = store.connection.execute(
+                        "SELECT pipeline_identity, policy_identity FROM v2_run_identities "
+                        "WHERE run_id = ?",
+                        (str(run_id),),
+                    ).fetchone()
+                except sqlite3.OperationalError:
+                    identity = None
+                if identity is not None and identity["pipeline_identity"] == V2_PIPELINE_IDENTITY:
+                    if identity["policy_identity"] != V2_POLICY_IDENTITY:
+                        raise ValueError(
+                            "persisted v2 run identity is incompatible with this pipeline"
+                        )
+                    return _inspect_v2_run_command(db_path, run_id, store.connection)
+                result = inspect_provider_run(db_path, run_id, source=store.connection)
+                try:
+                    contract = read_provider_run_contract(store.connection, run_id)
+                except KeyError:
+                    contract = None
+        if state is not None and manifest is not None:
+            from researchassistant.storage.v3_metrics import metrics, terminal_status
+            from researchassistant.storage.v3_projection import validated
+
+            view = validated(state)
+            progress = metrics(state, view)
+            status = terminal_status(state, manifest.status, view)
+            print(f"database: {db_path.resolve()}")
+            print(f"run_id: {run_id}")
+            print(f"claim: {state.identity.raw_claim}")
+            print(f"status: {status.value}")
+            print(f"rounds: {progress.rounds}; actions: {progress.actions}")
+            print(
+                f"analyzed works: {progress.analyzed_sources}; "
+                f"findings: {progress.admitted_findings}"
+            )
+            print(f"pending groups: {progress.pending_groups}")
+            released = bool(
+                manifest.status.value == "completed" and state.release and state.release.publication
+            )
+            print(f"released: {'yes' if released else 'no'}")
+            if released and state.release and state.release.publication:
+                print(f"rendered hash: {state.release.release_sha256}")
+                print(state.release.publication.text)
+                return CLIExitCode.RELEASED
+            return {
+                "failed": CLIExitCode.FAILED,
+                "cancelled": CLIExitCode.CANCELLED,
+                "planned": CLIExitCode.RUNNING,
+                "running": CLIExitCode.RUNNING,
+            }.get(status.value, CLIExitCode.BLOCKED)
     except Exception as exc:
         print(f"run inspection error: {exc}", file=sys.stderr)
         return CLIExitCode.INVALID_INPUT

@@ -129,6 +129,27 @@ def test_routes_schemas_and_offline_responses_match_before_split(
     normalize_approved_additive_fields(
         after["openapi"]["components"]["schemas"], reference_root="components/schemas"
     )
+    # V3 adds a separate read-only projection while legacy responses stay unchanged.
+    v3_field = schemas["LiveRunSnapshot"]["properties"].pop("v3_metrics")
+    assert v3_field == {"anyOf": [{"$ref": "#/components/schemas/V3Metrics"}, {"type": "null"}]}
+    round_field = schemas["LiveRunSnapshot"]["properties"]["current_research_round"]
+    assert round_field["maximum"] == 6
+    round_field["maximum"] = 4
+    for name in (
+        "Gap",
+        "Stopping",
+        "V3Balance",
+        "V3BudgetProgress",
+        "V3Finding",
+        "V3Metrics",
+        "V3Original",
+        "V3Page",
+        "V3Quote",
+        "V3Rank",
+        "V3Row",
+        "V3RunRef",
+    ):
+        schemas.pop(name, None)
     # The result display and live progress expose optional presentation metadata.
     optional_string = [{"type": "string"}, {"type": "null"}]
     for model, field, title in (

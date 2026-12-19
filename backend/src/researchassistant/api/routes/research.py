@@ -30,6 +30,15 @@ def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRoute
 
     @router.post("/api/research/start", response_model=LiveStartResult)
     def start_research(payload: ResearchStartInput) -> LiveStartResult:
+        if dependencies.v3_preferences_path is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "V3 execution is unavailable: the product entrypoint does not yet provide "
+                    "the required discovery retention permissions and capture budget, or "
+                    "support the configured expansion and fallback services."
+                ),
+            )
         if payload.acknowledged_public is False:
             raise HTTPException(
                 status_code=422,

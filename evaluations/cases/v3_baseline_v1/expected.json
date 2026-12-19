@@ -1,0 +1,224 @@
+{
+  "captures": [
+    {
+      "reuse_verified_html": true,
+      "timeout_seconds": 20.0,
+      "url": "https://example.test/regional-evaluation",
+      "verified_preflight": null
+    }
+  ],
+  "discovery_attempts": [
+    {
+      "actual_cost_usd": null,
+      "limit": 25,
+      "query": "support course completion direct_evidence (also called program completion outcome)",
+      "reserved_usd": "0.03",
+      "response_hash": "9a698349423f0fbe79bb73e6eb8f803953667c472f5d3a26ec55dcfb7ad28abe",
+      "status": "completed"
+    },
+    {
+      "actual_cost_usd": null,
+      "limit": 25,
+      "query": "support course completion mechanism (also called program completion outcome)",
+      "reserved_usd": "0.03",
+      "response_hash": "9a698349423f0fbe79bb73e6eb8f803953667c472f5d3a26ec55dcfb7ad28abe",
+      "status": "completed"
+    },
+    {
+      "actual_cost_usd": null,
+      "limit": 25,
+      "query": "support course completion analysis (also called program completion outcome)",
+      "reserved_usd": "0.03",
+      "response_hash": "9a698349423f0fbe79bb73e6eb8f803953667c472f5d3a26ec55dcfb7ad28abe",
+      "status": "completed"
+    }
+  ],
+  "finding_order": [
+    "0536d531-913d-50bf-8337-8949e15eb386"
+  ],
+  "human_judgments": null,
+  "model_audit": {
+    "completions": [
+      {
+        "cache_write_tokens": null,
+        "cached_input_tokens": null,
+        "completed_at": "2026-08-21T00:00:00Z",
+        "failure": null,
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "run_id": "00000000-0000-0000-0000-000000000065",
+        "sequence": 1,
+        "succeeded": true,
+        "uncached_input_tokens": null,
+        "usage_cost_basis": null,
+        "usage_cost_usd": "0.00001",
+        "usage_tokens": 15
+      },
+      {
+        "cache_write_tokens": null,
+        "cached_input_tokens": null,
+        "completed_at": "2026-08-21T00:00:00Z",
+        "failure": null,
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "run_id": "00000000-0000-0000-0000-000000000065",
+        "sequence": 2,
+        "succeeded": true,
+        "uncached_input_tokens": null,
+        "usage_cost_basis": null,
+        "usage_cost_usd": "0.00001",
+        "usage_tokens": 15
+      },
+      {
+        "cache_write_tokens": null,
+        "cached_input_tokens": null,
+        "completed_at": "2026-08-21T00:00:00Z",
+        "failure": null,
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "run_id": "00000000-0000-0000-0000-000000000065",
+        "sequence": 3,
+        "succeeded": true,
+        "uncached_input_tokens": null,
+        "usage_cost_basis": null,
+        "usage_cost_usd": "0.00001",
+        "usage_tokens": 15
+      },
+      {
+        "cache_write_tokens": null,
+        "cached_input_tokens": null,
+        "completed_at": "2026-08-21T00:00:00Z",
+        "failure": null,
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "run_id": "00000000-0000-0000-0000-000000000065",
+        "sequence": 4,
+        "succeeded": true,
+        "uncached_input_tokens": null,
+        "usage_cost_basis": null,
+        "usage_cost_usd": "0.00001",
+        "usage_tokens": 15
+      },
+      {
+        "cache_write_tokens": null,
+        "cached_input_tokens": null,
+        "completed_at": "2026-08-21T00:00:00Z",
+        "failure": null,
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "run_id": "00000000-0000-0000-0000-000000000065",
+        "sequence": 5,
+        "succeeded": true,
+        "uncached_input_tokens": null,
+        "usage_cost_basis": null,
+        "usage_cost_usd": "0.00001",
+        "usage_tokens": 15
+      }
+    ],
+    "starts": [
+      {
+        "input_artifact_ids": [
+          "00000000-0000-0000-0000-000000000065",
+          "57cdf5ad-5173-58f9-9d80-11a79aa3e7df"
+        ],
+        "model_alias": "gpt-6-luna-xhigh",
+        "reserved_cost_usd": "0.008081500",
+        "reserved_tokens": 15942,
+        "run_id": "00000000-0000-0000-0000-000000000065",
+        "sequence": 1,
+        "source_id": null,
+        "source_physical_call_cap": 3,
+        "source_token_cap": 60000,
+        "stage": "planner",
+        "started_at": "2026-08-21T00:00:00Z"
+      },
+      {
+        "input_artifact_ids": [
+          "00000000-0000-0000-0000-000000000065",
+          "d0de9893-671d-5ac1-9457-199dccd8b6ce"
+        ],
+        "model_alias": "gpt-6-luna-high",
+        "reserved_cost_usd": "0.004157250",
+        "reserved_tokens": 8437,
+        "run_id": "00000000-0000-0000-0000-000000000065",
+        "sequence": 2,
+        "source_id": null,
+        "source_physical_call_cap": 3,
+        "source_token_cap": 60000,
+        "stage": "scout",
+        "started_at": "2026-08-21T00:00:00Z"
+      },
+      {
+        "input_artifact_ids": [
+          "afa70c9a-5665-52b1-97a6-25f839a68e78",
+          "c7d86771-0477-54d9-9e76-e22ff801de69"
+        ],
+        "model_alias": "gpt-6-luna-high",
+        "reserved_cost_usd": "0.007793500",
+        "reserved_tokens": 14790,
+        "run_id": "00000000-0000-0000-0000-000000000065",
+        "sequence": 3,
+        "source_id": "acd5f264-88f2-5a3a-b9cc-8fecb0d5f869",
+        "source_physical_call_cap": 3,
+        "source_token_cap": 60000,
+        "stage": "extractor",
+        "started_at": "2026-08-21T00:00:00Z"
+      },
+      {
+        "input_artifact_ids": [
+          "acd5f264-88f2-5a3a-b9cc-8fecb0d5f869"
+        ],
+        "model_alias": "gpt-6-luna-xhigh",
+        "reserved_cost_usd": "0.015287250",
+        "reserved_tokens": 28381,
+        "run_id": "00000000-0000-0000-0000-000000000065",
+        "sequence": 4,
+        "source_id": "acd5f264-88f2-5a3a-b9cc-8fecb0d5f869",
+        "source_physical_call_cap": 3,
+        "source_token_cap": 60000,
+        "stage": "analyst",
+        "started_at": "2026-08-21T00:00:00Z"
+      },
+      {
+        "input_artifact_ids": [
+          "00000000-0000-0000-0000-000000000065",
+          "5bfba0f1-db1d-5a93-856f-5d7f1f1b67d1"
+        ],
+        "model_alias": "gpt-6-luna-xhigh",
+        "reserved_cost_usd": "0.015688750",
+        "reserved_tokens": 29987,
+        "run_id": "00000000-0000-0000-0000-000000000065",
+        "sequence": 5,
+        "source_id": null,
+        "source_physical_call_cap": 3,
+        "source_token_cap": 60000,
+        "stage": "gap_analysis",
+        "started_at": "2026-08-21T00:00:00Z"
+      }
+    ]
+  },
+  "origin": "synthetic",
+  "quotes": [
+    {
+      "end_char": 297,
+      "ledger_id": "0536d531-913d-50bf-8337-8949e15eb386",
+      "quote": "Among 240 surveyed adults in the regional program, 62 percent reported completing the assigned course within six months, compared with 48 percent of matched adults receiving the standard materials during the same observation period.",
+      "snapshot_sha256": "79e05fc0f918daecff43dfe0e544c7ed7d5a612a96e8474310ec6509fadd4850",
+      "start_char": 65
+    }
+  ],
+  "raw_http_receipts": null,
+  "release_sha256": "20f26c77dd29e32ab6e9c724854e27977a31480a659b10ceab427a0c2db750a4",
+  "selection": "all_survivors_fit",
+  "simulated_budget": {
+    "cost_exposure_usd": "0.00005",
+    "cost_remaining_usd": "0.19995",
+    "physical_calls_remaining": 155,
+    "physical_calls_used": 5,
+    "token_exposure": 75,
+    "tokens_remaining": 999925
+  },
+  "source_order": [
+    "acd5f264-88f2-5a3a-b9cc-8fecb0d5f869"
+  ]
+}

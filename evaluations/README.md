@@ -168,3 +168,15 @@ leads without a final artifact; the new view exposes all five. This measures sav
 record availability, not human readability, useful recall, source truth, admission
 utility or a query-policy winner. Those fields stay unknown. Frozen Prompt 14 files
 and approval inputs are not regenerated.
+
+## V3 comparison arithmetic (synthetic, version 1)
+
+Run `.venv/bin/python -m evaluations.v3_comparison_v1`. This validates the
+phase-01 frozen manifest and protected inputs, then emits only authored arithmetic
+fixtures. It exercises five-position duplicate/unknown handling, a paired family
+bootstrap, zero-baseline ratios, ceiling feasibility, failed-arm denominators, independent synthetic judgments,
+five source positions, shared study IDs and aggregate Decimal spend matching.
+The result is not a comparison of product arms and cannot establish quality, cost or
+performance. It does not load reviewed cases, real observations, private data or
+providers. A reviewed sealed panel, eligible matched arm artifacts, blinded reviews,
+adjudication, complete metering and matched builds remain necessary for evaluation.

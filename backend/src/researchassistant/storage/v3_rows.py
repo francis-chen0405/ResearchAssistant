@@ -1,0 +1,380 @@
+"""Presentation rows derived from a validated, connection-free V3 snapshot."""
+
+from typing import Literal
+from uuid import UUID
+
+from researchassistant.contracts.research_discovery import ScoutBatch
+from researchassistant.contracts.v3_common import V3Model
+from researchassistant.contracts.v3_evidence import display_ratio
+from researchassistant.contracts.v3_pursuit import Target
+from researchassistant.contracts.v3_transition import ActionDone
+from researchassistant.evidence.v3_ranking import VerifiedFinding
+from researchassistant.storage.v3_checkpoint import Checkpoint
+from researchassistant.storage.v3_projection import Projection
+
+
+class V3Quote(V3Model):
+    role: str
+    text: str
+    location: str
+    start: int
+    end: int
+    page: int | None
+    section: str | None
+    table_labels: tuple[tuple[int, int, str], ...]
+
+
+class V3Finding(V3Model):
+    finding_id: str
+    source_id: UUID
+    snapshot_id: UUID
+    snapshot_sha256: str
+    direction: str
+    relationship: str
+    score: str
+    proposition: str
+    placement: str | None = None
+    limitations: tuple[str, ...]
+    quotes: tuple[V3Quote, ...]
+
+
+class V3Rank(V3Model):
+    direction: str
+    position: int | None
+    score: str
+    axes: tuple[str, ...]
+    recommended: bool
+
+
+class V3Original(V3Model):
+    reporting_finding_id: str
+    original_finding_id: str
+    preferred_finding_id: str
+    discrepancies: tuple[str, ...]
+    incomplete: tuple[str, ...]
+
+
+class V3Row(V3Model):
+    section: Literal["analyzed", "promising", "trail"]
+    work_id: str
+    title: str | None = None
+    publisher: str | None = None
+    date: str | None = None
+    url: str | None = None
+    status: str
+    audit_id: str | None = None
+    reason: str | None = None
+    partial: bool = False
+    rankings: tuple[V3Rank, ...] = ()
+    findings: tuple[V3Finding, ...] = ()
+    warnings: tuple[str, ...] = ()
+    originals: tuple[V3Original, ...] = ()
+
+
+def _safe_url(value: str) -> str | None:
+    try:
+        return Target(url=value).location
+    except ValueError:
+        return None
+
+
+def screening(state: Checkpoint) -> dict[UUID, str]:
+    """Join only completed Scout receipts to their frozen input and exact item set."""
+    decisions: dict[UUID, str] = {}
+    plans = {plan.owner: plan for plan in (*state.discovery, *state.linked)}
+    finishes = {f.physical_id: f for f in state.budget.finishes}
+    for start in state.budget.starts:
+        work = start.quote.work
+        if work.stage != "scout" or work.owner not in plans:
+            continue
+        plan = plans[work.owner]
+        finish = finishes.get(start.physical_id)
+        if not finish:
+            continue
+        expected = set(plan.batches[work.index])
+        if finish.state != "completed" or not finish.result_json:
+            decisions.update(dict.fromkeys(expected, "screening_failed"))
+            continue
+        batch = ScoutBatch.model_validate_json(finish.result_json)
+        if (
+            batch.run_id != state.identity.run_id
+            or {item.item_id for item in batch.items} != expected
+        ):
+            raise ValueError("Scout result does not match saved assignment")
+        decisions.update((item.item_id, item.decision.value) for item in batch.items)
+    return decisions
+
+
+def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
+    """Project admitted works and durable pursuit outcomes without performing reads."""
+    assignments = {a.source.source_id: a for a in state.assignments}
+    extractions = {e.source.source_id: e for e in state.extractions}
+    by_work: dict[str, list[VerifiedFinding]] = {}
+    for finding in view.evidence:
+        by_work.setdefault(finding.source.work_id, []).append(finding)
+    result: list[V3Row] = []
+    for work in view.recommendations.combined:
+        indexed = {(f.source.source_id, f.item.finding_id): f for f in by_work[work.work_id]}
+        findings = [indexed[(f.source_id, f.finding_id)] for f in work.findings]
+        if len(findings) != len(indexed):
+            raise ValueError("ranked findings do not match validated evidence")
+        source_ids = {
+            a.source.source_id for a in state.assignments if a.source.work_id == work.work_id
+        }
+        assignment = assignments[findings[0].source.source_id]
+        rendered: list[V3Finding] = []
+        for f in findings:
+            quotes: list[V3Quote] = []
+            for q in f.candidate.quotes:
+                loc = q.location
+                if loc is None:
+                    raise ValueError("validated quote lacks location")
+                label = ", ".join(
+                    x for x in (f"page {loc.page}" if loc.page else "", loc.section or "") if x
+                )
+                quotes.append(
+                    V3Quote(
+                        role=q.role,
+                        text=loc.text,
+                        location=", ".join(
+                            filter(
+                                None,
+                                (
+                                    label,
+                                    *(
+                                        f"row {cell.value.row}, column {cell.value.column}: "
+                                        f"{cell.row_label.value} / "
+                                        + " / ".join(header.value for header in cell.headers)
+                                        for cell in loc.tables
+                                    ),
+                                    *(name for _, _, name in loc.table_labels),
+                                ),
+                            )
+                        ),
+                        start=loc.start,
+                        end=loc.end,
+                        page=loc.page,
+                        section=loc.section,
+                        table_labels=loc.table_labels,
+                    )
+                )
+            rendered.append(
+                V3Finding(
+                    finding_id=f.item.finding_id,
+                    source_id=f.source.source_id,
+                    snapshot_id=f.source.snapshot_id,
+                    snapshot_sha256=f.source.snapshot_sha256,
+                    direction=f.direction.value,
+                    relationship=f.item.assessment.relationship,
+                    score=display_ratio(f.hundredths, 100),
+                    proposition=f.item.assessment.statement,
+                    placement=f.item.placement,
+                    limitations=f.item.assessment.limitations,
+                    quotes=tuple(quotes),
+                )
+            )
+        pending = any(
+            g.group_id in view.pending
+            for sid in source_ids
+            if sid in extractions
+            for g in extractions[sid].groups
+        )
+        ranks = tuple(
+            V3Rank(
+                direction=r.direction.value,
+                position=r.position,
+                score=r.display,
+                axes=r.axes.display if r.axes else (),
+                recommended=r.recommended,
+            )
+            for r in view.rankings
+            if r.source.work_id == work.work_id
+        )
+        originals = tuple(
+            V3Original(
+                reporting_finding_id=o.reporting.item.finding_id,
+                original_finding_id=o.original.item.finding_id,
+                preferred_finding_id=o.preferred.item.finding_id,
+                discrepancies=o.discrepancies,
+                incomplete=o.incomplete,
+            )
+            for o in view.originals
+            if o.reporting.source.work_id == work.work_id
+            or o.original.source.work_id == work.work_id
+        )
+        result.append(
+            V3Row(
+                section="analyzed",
+                work_id=work.work_id,
+                url=_safe_url(str(assignment.snapshot.source_url)),
+                status="analysis_pending" if pending else "analyzed",
+                partial=pending,
+                rankings=ranks,
+                findings=tuple(rendered),
+                warnings=work.warnings,
+                originals=originals,
+            )
+        )
+    targets = [target for plan in state.discovery for _, target in plan.targets]
+    targets.extend(p.target for p in state.pursuits)
+
+    # Redirects retain their original discovery identity and bibliographic metadata.
+    origins = {
+        _safe_url(str(a.snapshot.source_url)): _safe_url(str(a.snapshot.original_url))
+        for a in state.assignments
+        if a.snapshot.original_url
+    }
+    captured = {_safe_url(f.capture.request.url) for f in state.budget.finishes if f.capture}
+
+    def metadata(url: str | None) -> Target | None:
+        return next((t for t in targets if url and t.location in (url, origins.get(url))), None)
+
+    for index, row in enumerate(result):
+        target = metadata(row.url)
+        if target:
+            result[index] = row.model_copy(
+                update={"title": target.title, "date": str(target.year) if target.year else None}
+            )
+    seen = set(by_work)
+    for a in state.assignments:
+        wid = a.source.work_id
+        if wid in seen:
+            continue
+        seen.add(wid)
+        extraction = extractions.get(a.source.source_id)
+        if extraction and (
+            extraction.failure or not any(g.group_id in view.pending for g in extraction.groups)
+        ):
+            section, status = "trail", extraction.failure or "withheld"
+        else:
+            section, status = (
+                "promising",
+                "analysis_pending" if extraction else "extraction_pending",
+            )
+        url = _safe_url(str(a.snapshot.source_url))
+        target = metadata(url)
+        result.append(
+            V3Row(
+                section=section,
+                work_id=wid,
+                url=url,
+                status=status,
+                title=target.title if target else None,
+                date=str(target.year) if target and target.year else None,
+            )
+        )
+    decisions = screening(state)
+    dispositions = {e.action_id: e.outcome for e in state.rounds if isinstance(e, ActionDone)}
+    for pursuit in state.pursuits:
+        action = pursuit.action
+        outcome = dispositions.get(action.action_id) if action else None
+        if pursuit.status == "accepted" and pursuit.work_id not in seen:
+            seen.add(pursuit.work_id)
+            decision = decisions.get(action.action_id) if action else None
+            inactive = outcome or state.release or decision in {"skip", "screening_failed", "maybe"}
+            status = outcome or decision or "screening_pending"
+            if decision == "retrieve" and not inactive:
+                status = (
+                    "extraction_pending"
+                    if pursuit.target.location in captured
+                    else "capture_pending"
+                )
+            result.append(
+                V3Row(
+                    section="trail" if inactive else "promising",
+                    work_id=pursuit.work_id,
+                    title=pursuit.target.title,
+                    url=pursuit.target.location,
+                    status=status,
+                )
+            )
+        elif pursuit.status != "accepted":
+            result.append(
+                V3Row(
+                    section="trail",
+                    work_id=pursuit.work_id,
+                    title=pursuit.target.title,
+                    url=pursuit.target.location,
+                    status=pursuit.status,
+                )
+            )
+    known_urls = {row.url for row in result if row.url} | set(origins.values())
+    done = {event.action_id for event in state.rounds if isinstance(event, ActionDone)}
+    for plan in state.discovery:
+        target_by_id = dict(plan.targets)
+        batched = {item for batch in plan.batches for item in batch}
+        for rank in plan.ranks:
+            target = target_by_id.get(rank.item_id)
+            url = target.location if target else None
+            if rank.work_key in seen or (url and url in known_urls):
+                continue
+            seen.add(rank.work_key)
+            if url:
+                known_urls.add(url)
+            decision = decisions.get(rank.item_id)
+            active = (
+                rank.item_id in batched
+                and plan.owner not in done
+                and decision not in {"skip", "screening_failed", "maybe"}
+            )
+            status = decision or (
+                "screening_unavailable" if rank.item_id in batched else "not_selected"
+            )
+            if active:
+                status = "screening_pending"
+                if decision == "retrieve":
+                    status = "extraction_pending" if url and url in captured else "capture_pending"
+            elif decision == "retrieve":
+                status = dispositions.get(plan.owner, "not_selected")
+            result.append(
+                V3Row(
+                    section="promising" if active else "trail",
+                    work_id=rank.work_key,
+                    title=target.title if target else None,
+                    date=str(target.year) if target and target.year else None,
+                    url=url,
+                    status=status,
+                )
+            )
+    for settlement in state.settlements:
+        for item in settlement.items:
+            if item.state != "admitted":
+                result.append(
+                    V3Row(
+                        section="trail",
+                        work_id=settlement.group.source.work_id,
+                        status=item.state,
+                        audit_id=item.finding_id,
+                        reason=item.reason,
+                    )
+                )
+    recorded = {
+        item.finding_id
+        for settlement in state.settlements
+        for item in settlement.items
+        if item.state != "admitted"
+    }
+    owners = {fid: e.source.work_id for e in state.extractions for fid in e.finding_ids}
+    for item in view.withheld:
+        if item.finding_id not in recorded and item.finding_id in owners:
+            result.append(
+                V3Row(
+                    section="trail",
+                    work_id=owners[item.finding_id],
+                    status=item.state,
+                    audit_id=item.finding_id,
+                    reason=item.reason,
+                )
+            )
+    for outcome in state.outcomes:
+        if outcome.state != "completed":
+            result.append(
+                V3Row(
+                    section="trail",
+                    work_id=outcome.attempt.source.work_id,
+                    status=outcome.state,
+                    audit_id=str(outcome.attempt.physical_id),
+                )
+            )
+    order = {"analyzed": 0, "promising": 1, "trail": 2}
+    return tuple(sorted(result, key=lambda row: order[row.section]))

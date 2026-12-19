@@ -1,0 +1,57 @@
+import type { CitationProvider, ModelOptions } from "@/lib/api";
+import type { Settings } from "./settings";
+import styles from "./v3-options.module.css";
+
+export function RetrievalOptions({
+  settings,
+  modelOptions,
+  onSettings,
+  disabled,
+}: {
+  settings: Settings;
+  modelOptions: ModelOptions;
+  onSettings: (settings: Settings) => void;
+  disabled: boolean;
+}) {
+  const selected = settings.citationProviders ?? [];
+  const providers = modelOptions.citation_providers ?? [];
+  const sharedReason = providers.length && providers.every(provider =>
+    !provider.available && provider.reason === providers[0].reason) ? providers[0].reason : "";
+  return (
+    <div className={styles.retrieval}>
+      <label>
+        <input
+          type="checkbox"
+          checked={settings.semanticRetrieval ?? false}
+          disabled={disabled}
+          onChange={(event) => onSettings({ ...settings, semanticRetrieval: event.target.checked })}
+        />
+        <span>Semantic retrieval</span>
+      </label>
+      <small>{settings.semanticRetrieval ? modelOptions.semantic_fallback : "Using keyword retrieval."}</small>
+      <fieldset disabled={disabled || !settings.seedExpansionEnabled}>
+        <legend>Citation providers</legend>
+        {!settings.seedExpansionEnabled && <p>Enable citation expansion to change these permissions.</p>}
+        {sharedReason && <p>{sharedReason}</p>}
+        {providers.map((provider) => (
+          <div key={provider.id}>
+            <label>
+              <input
+                type="checkbox"
+                checked={selected.includes(provider.id)}
+                onChange={(event) => {
+                  const citationProviders: CitationProvider[] = event.target.checked
+                    ? [...selected, provider.id]
+                    : selected.filter((id) => id !== provider.id);
+                  onSettings({ ...settings, citationProviders });
+                }}
+              />
+              <span>{provider.label}{!provider.available && " — unavailable"}</span>
+            </label>
+            {!provider.available && !sharedReason && <small>{provider.reason}</small>}
+          </div>
+        ))}
+      </fieldset>
+    </div>
+  );
+}

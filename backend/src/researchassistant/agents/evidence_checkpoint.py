@@ -23,6 +23,7 @@ from researchassistant.agents.v2_deep_analysis import (
     _run_source_extraction,
     _single_source_queue,
     exact_body_mirror_policy,
+    prepare_v3_analysis,
 )
 from researchassistant.agents.v2_discovery import _selected_model_input_tokens, uses_claim_ranking
 from researchassistant.agents.v2_extraction import snapshots_by_source
@@ -33,6 +34,7 @@ from researchassistant.agents.v2_source_selection import (
     calculate_v2_deep_analysis_queue,
 )
 from researchassistant.agents.v2_stage_checkpoint import checkpoint_hash, read_checkpoint
+from researchassistant.agents.v3_passages import PassageTask
 from researchassistant.common.money import add_usd
 from researchassistant.contracts.extraction import V2ExactExtractionResult, V2ExtractionState
 from researchassistant.contracts.model_contracts import StrictModel
@@ -46,6 +48,7 @@ from researchassistant.contracts.models import (
     V2SourceSelectionQueueResult,
 )
 from researchassistant.contracts.source_recovery import AssessedSourceFinding
+from researchassistant.contracts.v3_actions import Assignment
 from researchassistant.evidence.evidence_core import validate_snapshot_integrity
 from researchassistant.evidence.report_identity import captured_body_key, same_captured_body
 from researchassistant.providers.llm import LLMProvider, LLMRequest, LLMStage
@@ -53,6 +56,7 @@ from researchassistant.providers.pricing import ModelPriceCap
 from researchassistant.providers.run_scheduler import POLICY, RunScheduler
 from researchassistant.providers.v2_budget import BudgetedV2LLMProvider
 from researchassistant.providers.v2_routing import V2RoutingConfig
+from researchassistant.providers.v3_admission import RunBudget
 from researchassistant.storage.sqlite_policy import overlapping_database_writes
 from researchassistant.storage.store import insert_v2_artifact, read_v2_artifact
 
@@ -846,3 +850,13 @@ class EarlyAssessment:
             return saved
         insert_v2_artifact(self.path, CHECKPOINT_KEY, result, self.clock())
         return result
+
+
+def prepare_v3_early_source(
+    budget: RunBudget, task: PassageTask, *, position: int
+) -> tuple[Assignment, LLMRequest]:
+    """The early frontier owns up to four slots. Later review reuses this assignment."""
+    if not 0 <= position < EARLY_SOURCE_LIMIT:
+        raise ValueError("outside the early assessment frontier")
+    budget.scheduler.check_cancelled()
+    return prepare_v3_analysis(budget, task)

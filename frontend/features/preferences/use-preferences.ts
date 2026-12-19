@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DEFAULT_STAGE_MODELS,
+  fallbackCatalog,
   researchApi,
   type ModelOptions,
 } from "@/lib/api";
@@ -114,7 +115,7 @@ export function usePreferences(notify: (message: string) => void) {
   }, []);
 
   useEffect(() => {
-    if (preferencesStatus !== "ready") return;
+    if (preferencesStatus !== "ready" || settings.settingsVersion) return;
     let disposed = false;
     const timer = window.setTimeout(() => {
       const { runId: _runId, ...preferences } = settings;
@@ -130,5 +131,9 @@ export function usePreferences(notify: (message: string) => void) {
     };
   }, [preferencesStatus, settings, notify]);
 
-  return { settings, setSettings, modelOptions, preferencesStatus, retryPreferences };
+  // A late catalog cannot choose the active workflow or overwrite any saved pairs.
+  const catalog = settings.settingsVersion
+    ? (modelOptions.catalog_version ? modelOptions : fallbackCatalog)
+    : modelOptions.catalog_version ? {choices: defaultModelOptions, defaults: DEFAULT_STAGE_MODELS} : modelOptions;
+  return { settings, setSettings, modelOptions: catalog, preferencesStatus, retryPreferences };
 }

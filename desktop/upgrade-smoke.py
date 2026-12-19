@@ -34,7 +34,17 @@ _SCHEMA13_MIGRATION_DESCRIPTIONS = {
     16: "protect same-run provenance ownership and keys on update",
     17: "index history ordering and native evidence trail lookups",
     18: "allow round-four v2 Ledger admissions without changing historical rows",
+    19: "immutable V3 run, finding and restart journals",
 }
+_SCHEMA19_TABLES = (
+    "v3_runs",
+    "v3_journal",
+    "v3_assignments",
+    "v3_findings",
+    "v3_quotes",
+    "v3_completions",
+    "v3_releases",
+)
 _SCHEMA17_INDEXES = (
     "runs_updated_history",
     "candidates_run_extracted_quote",
@@ -62,8 +72,20 @@ _SCHEMA13_USAGE_COLUMNS = (
 )
 
 
+def _remove_schema19_objects(conn: sqlite3.Connection) -> None:
+    """Remove only empty V3 objects from a generated compatibility fixture."""
+    for table in _SCHEMA19_TABLES:
+        if conn.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone():
+            raise ValueError("Cannot discard populated V3 records from the upgrade fixture")
+    conn.execute("DROP TRIGGER v3_exclude_v2")
+    for table in reversed(_SCHEMA19_TABLES):
+        conn.execute(f'DROP TABLE "{table}"')
+
+
 def _remove_post_schema13_objects(conn: sqlite3.Connection, version: int) -> None:
-    """Remove only schema 14–18 changes from an isolated compatibility fixture."""
+    """Remove only schema 14–19 changes from an isolated compatibility fixture."""
+    if version >= 19:
+        _remove_schema19_objects(conn)
     if version >= 18:
         # This conversion is only for disposable generated installer fixtures.
         # Do not discard or relabel real round-four admissions.
@@ -114,7 +136,7 @@ def _schema13_attempt_columns(conn: sqlite3.Connection) -> set[str]:
 
 
 def _prepare_schema13_fixture(database: Path) -> None:
-    """Convert a recognized generated schema 14–18 DB into a schema-13 fixture."""
+    """Convert a recognized generated schema 14–19 DB into a schema-13 fixture."""
     conn = sqlite3.connect(database)
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -125,8 +147,8 @@ def _prepare_schema13_fixture(database: Path) -> None:
             raise ValueError("Cannot make a schema-13 fixture without migration records")
         versions = [row[0] for row in rows]
         version = versions[-1]
-        if version not in (14, 15, 16, 17, 18) or versions != list(range(1, version + 1)):
-            raise ValueError(f"Expected a complete recognized schema 14–18; found {version}")
+        if version not in (14, 15, 16, 17, 18, 19) or versions != list(range(1, version + 1)):
+            raise ValueError(f"Expected a complete recognized schema 14–19; found {version}")
         descriptions = {row[0]: row[1] for row in rows}
         for introduced_version, expected in _SCHEMA13_MIGRATION_DESCRIPTIONS.items():
             if introduced_version <= version and descriptions.get(introduced_version) != expected:

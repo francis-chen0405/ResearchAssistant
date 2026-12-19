@@ -1,3 +1,4 @@
+import { settingsCatalog } from "./generated/api-contracts";
 import type { ApiSchemas, ApiResponses } from "./generated/api-contracts";
 
 // FastAPI emits defaulted fields in these current response envelopes. Nested
@@ -5,7 +6,7 @@ import type { ApiSchemas, ApiResponses } from "./generated/api-contracts";
 export type ServiceDiagnostic = ApiSchemas["ServiceDiagnostic"];
 export type Configuration = Required<
   ApiResponses["POST /api/configuration/check"]
->;
+> & {stage_checks?: ApiSchemas["StagePreflight"][]};
 export type ResearchProgress = ApiSchemas["ResearchProgress"];
 export type V2ProviderRunDiagnostics = ApiSchemas["V2ProviderRunDiagnostics"];
 export type V2RunDiagnostics = ApiSchemas["V2RunDiagnostics"] &
@@ -26,7 +27,7 @@ export type V2RunDiagnostics = ApiSchemas["V2RunDiagnostics"] &
   >;
 export type RunSnapshot = Omit<
   Required<ApiResponses["GET /api/research/{run_id}"]>,
-  "research_controls" | "v2_diagnostics"
+  "research_controls" | "v2_diagnostics" | "v3_metrics"
 > & {
   research_controls: ApiSchemas["ResearchControls"] &
     Required<
@@ -36,6 +37,7 @@ export type RunSnapshot = Omit<
       >
     >;
   v2_diagnostics: V2RunDiagnostics | null;
+  v3_metrics?: ApiSchemas["V3Metrics"] | null;
 };
 export type UsageTokenCount = ApiSchemas["LiveTokenCount"];
 export type ModelUsageCostBasis = ApiSchemas["ModelUsageCostBasis"];
@@ -49,7 +51,7 @@ export type SourceLeadsResponse = Required<
 >;
 export type SourceLead = SourceLeadsResponse["items"][number];
 export type LiveSourcesResponse = Required<
-  ApiResponses["GET /api/research/{run_id}/live-sources"]
+  ApiSchemas["LiveSourcesPage"]
 >;
 export type LiveSource = LiveSourcesResponse["items"][number];
 export type V2ResultSource = ApiSchemas["V2ResultSource"];
@@ -80,8 +82,18 @@ export const STAGE_MODEL_KEYS = [
 ] as const;
 
 export type StageModelKey = (typeof STAGE_MODEL_KEYS)[number];
-export type ModelChoiceId = ApiSchemas["ModelChoice"];
-export type StageModels = Required<ApiSchemas["StageModelSelections"]>;
+export type ModelChoiceId = ApiSchemas["ModelAlias"];
+export type StageModels = Record<StageModelKey, ModelChoiceId>;
+export type CitationProvider = ApiSchemas["CitationProvider"];
+type V3Stages = Required<ApiSchemas["V3SavedStageModels"]>;
+function readStages(stages: V3Stages): StageModels {
+  const {research_director, ...rest} = stages;
+  return {...rest, gap_analysis: research_director};
+}
+function writeStages(stages: StageModels): V3Stages {
+  const {gap_analysis, ...rest} = stages;
+  return {...rest, research_director: gap_analysis};
+}
 
 export const DEFAULT_STAGE_MODELS: StageModels = {
   planner: "gpt-6-luna-xhigh",
@@ -93,11 +105,32 @@ export const DEFAULT_STAGE_MODELS: StageModels = {
   analyst: "gpt-6-luna-xhigh",
 };
 
-export type ModelOption = ApiSchemas["ModelOptionDisplay"];
-export type ModelOptions = Omit<
-  ApiResponses["GET /api/model-options"],
-  "defaults"
-> & { defaults: StageModels };
+export type ModelOption = Omit<ApiSchemas["ModelOptionDisplay"], "id"> &
+  Partial<ApiSchemas["V3ModelOption"]> & {id: ModelChoiceId};
+export type ModelOptions = Partial<Omit<ApiSchemas["V3ModelOptionsResponse"], "choices" | "defaults">> &
+  { choices: ModelOption[]; defaults: StageModels };
+
+function catalogForRenderer(raw: ApiSchemas["V3ModelOptionsResponse"]): ModelOptions {
+  return {...raw, defaults: readStages(raw.defaults as V3Stages)};
+}
+export const fallbackCatalog = catalogForRenderer(settingsCatalog);
+
+type SavedSettings = Omit<InterfaceSettings, "stageModels"> & {stageModels: V3Stages};
+function readSettings(raw: InterfaceSettings | SavedSettings): InterfaceSettings {
+  if (!("settingsVersion" in raw)) return raw as InterfaceSettings;
+  if (raw.settingsVersion !== "research-settings-1" || !Number.isSafeInteger(raw.revision)
+      || typeof raw.semanticRetrieval !== "boolean" || !Array.isArray(raw.citationProviders)
+      || !("research_director" in raw.stageModels)) throw new Error("Invalid preferences");
+  const stageModels = readStages(raw.stageModels);
+  for (const stage of STAGE_MODEL_KEYS) {
+    const id = stageModels[stage];
+    if (!fallbackCatalog.choices.some(choice => choice.id === id)
+        && !Object.hasOwn(fallbackCatalog.retired_efforts ?? {}, id))
+      throw new Error("Unrecognized saved model selection. Reload Settings.");
+  }
+  return {...raw, stageModels};
+}
+
 type StartResult = ApiResponses["POST /api/research/start"];
 type CredentialInput = Omit<
   ApiSchemas["CredentialSetupRequest"],
@@ -195,12 +228,13 @@ let preferencesSaveQueue: Promise<unknown> = Promise.resolve();
 function savePreferences(
   settings: InterfaceSettings,
 ): Promise<InterfaceSettings> {
-  const body = JSON.stringify(settings);
+  const body = JSON.stringify(settings.settingsVersion
+    ? {...settings, stageModels: writeStages(settings.stageModels)} : settings);
   const operation = preferencesSaveQueue.then(() =>
-    request<InterfaceSettings>("/api/preferences", {
+    request<InterfaceSettings | SavedSettings>("/api/preferences", {
       method: "POST",
       body,
-    }),
+    }).then(readSettings),
   );
   preferencesSaveQueue = operation.catch(() => undefined);
   return operation;
@@ -208,7 +242,10 @@ function savePreferences(
 
 export const researchApi = {
   profiles: () => request<ModelProfile[]>("/api/model-profiles"),
-  modelOptions: () => request<ModelOptions>("/api/model-options"),
+  modelOptions: async (): Promise<ModelOptions> => {
+    const raw = await request<ApiSchemas["V3ModelOptionsResponse"] | ApiResponses["GET /api/model-options"]>("/api/model-options");
+    return "catalog_version" in raw ? catalogForRenderer(raw) : raw as ModelOptions;
+  },
   checkConnection: (name: string, stageModels: StageModels) =>
     request<ApiResponses["POST /api/credentials/{name}/check"]>(
       `/api/credentials/${encodeURIComponent(name)}/check`,
@@ -226,7 +263,7 @@ export const researchApi = {
       { method: "POST", signal },
     ),
   preferences: (signal?: AbortSignal) =>
-    request<InterfaceSettings>("/api/preferences", { signal }),
+    request<InterfaceSettings | SavedSettings>("/api/preferences", { signal }).then(readSettings),
   savePreferences,
   removeCredential: (name: string) =>
     request<ApiResponses["POST /api/credentials/{name}/remove"]>(
@@ -237,13 +274,15 @@ export const researchApi = {
     stageModels: StageModels,
     selection: ProviderSelection,
     signal?: AbortSignal,
+    limits?: Pick<InterfaceSettings, "maxTokens" | "maxCost" | "maxCalls">,
   ) =>
     request<Configuration>("/api/configuration/check", {
       method: "POST",
       signal,
       body: JSON.stringify({
         model_profile: "configurable-2026-09",
-        stage_models: stageModels,
+        stage_models: limits ? writeStages(stageModels) : stageModels,
+        ...(limits && {max_tokens: limits.maxTokens, max_cost_usd: limits.maxCost, max_llm_calls: limits.maxCalls}),
         use_serpsearch: selection.use_serpsearch,
         use_exa: selection.use_exa,
         use_openalex: selection.use_openalex,
@@ -277,7 +316,7 @@ export const researchApi = {
         }),
       },
     ),
-  start: (payload: StartInput) =>
+  start: (payload: Omit<StartInput,"stage_models"> & {stage_models: StageModels}) =>
     request<StartResult>("/api/research/start", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -322,6 +361,14 @@ export const researchApi = {
       }).toString()}`,
       { signal },
     ),
+  rankedSources: (runId: string, database: string, options: {
+    scope: "live" | "trail" | "all"; cursor?: string; known?: string; signal: AbortSignal;
+  }) => {
+    const query = new URLSearchParams({ db_path: database, scope: options.scope });
+    if (options.known) query.set("known", options.known);
+    if (options.cursor) query.set("cursor", options.cursor);
+    return request<ApiSchemas["V3Page"]>(`/api/research/${runId}/live-sources?${query}`, {signal: options.signal}, 10000);
+  },
   liveSources: (
     runId: string,
     database: string,
@@ -351,9 +398,12 @@ export const researchApi = {
     runId: string,
     database: string,
     format: "pdf" | "docx" | "markdown",
+    releaseHash?: string | null,
   ): Promise<Blob> => {
+    const query = new URLSearchParams({ db_path: database, format });
+    if (releaseHash) query.set("release_sha256", releaseHash);
     const response = await fetch(
-      `${API_URL}/api/research/${runId}/export?${new URLSearchParams({ db_path: database, format })}`,
+      `${API_URL}/api/research/${runId}/export?${query}`,
       { cache: "no-store", signal: AbortSignal.timeout(60_000) },
     );
     if (!response.ok) {
@@ -371,7 +421,7 @@ export const researchApi = {
 export type InterfaceSettings = Omit<
   Required<ApiSchemas["InterfaceSettings"]>,
   "modelProfile" | "stageModels"
-> & {
+> & Pick<ApiSchemas["V3InterfaceSettings"], "settingsVersion" | "semanticRetrieval" | "citationProviders" | "revision"> & {
   modelProfile: "configurable-2026-09";
   stageModels: StageModels;
 };

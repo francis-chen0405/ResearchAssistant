@@ -45,11 +45,18 @@ def test_pyproject_declares_phase_dependencies() -> None:
         "httpx>=0.27,<1.0",
         "httpcore>=1.0.9,<1.1",
         "markdown-it-py>=3.0,<4.0",
+        "numpy==1.26.4",
+        "onnxruntime==1.20.1",
+        "tokenizers==0.21.0",
         "pydantic>=2.0,<3.0",
         "pypdf>=5.0,<6.0",
+        "pdfplumber==0.11.9",
         "reportlab>=4.4.9,<5.0",
         "uvicorn>=0.30,<1.0",
     ]
+    assert (ROOT / "backend/requirements.txt").read_text(encoding="utf-8").splitlines() == (
+        pyproject["project"]["dependencies"]
+    )
     assert pyproject["project"]["optional-dependencies"]["dev"] == [
         "setuptools>=84,<85",
         "httpx2>=2.0,<3.0",

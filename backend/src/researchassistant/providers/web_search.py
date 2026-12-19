@@ -25,6 +25,7 @@ from researchassistant.providers.config import (
 from researchassistant.providers.discovery_transport import (
     bounded_send,
     physical_request,
+    scoped_optional_fields,
 )
 from researchassistant.providers.search import (
     SearchProviderError,
@@ -130,6 +131,7 @@ class WebSearchAdapter:
                 SearchFailureCode.PERMANENT_FAILURE,
                 "Web search requires a matching compiled query",
             )
+        expected.update(scoped_optional_fields(request))
         payload = {"params": expected} if endpoint.method == "GET" else {"json": expected}
         try:
             response = physical_request(

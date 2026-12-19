@@ -33,6 +33,7 @@ from researchassistant.providers.model_choices import (
     StageModelSelections,
 )
 from researchassistant.providers.model_profiles import ProfileId
+from researchassistant.storage.v3_metrics import V3Metrics
 
 LEGACY_LIVE_RESEARCH_CONTROLS = ResearchControls(
     discovery_providers=(DiscoveryProvider.EXA, DiscoveryProvider.OPENALEX)
@@ -141,7 +142,7 @@ class LiveRunSnapshot(StrictModel):
     latest_checkpoint: str | None = None
     completed_checkpoints: int = Field(default=0, ge=0)
     total_checkpoints: int = Field(default=5, ge=1)
-    current_research_round: int = Field(default=1, ge=1, le=4)
+    current_research_round: int = Field(default=1, ge=1, le=6)
     progress_percent: int = Field(default=0, ge=0, le=100)
     message: str = Field(min_length=1)
     diagnostic_component: str = Field(min_length=1)
@@ -169,6 +170,7 @@ class LiveRunSnapshot(StrictModel):
     fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     research_controls: ResearchControls = DEFAULT_RESEARCH_CONTROLS
     v2_diagnostics: V2RunDiagnostics | None = None
+    v3_metrics: V3Metrics | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class LiveHistoryItem(StrictModel):

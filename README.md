@@ -17,6 +17,7 @@ The desktop application bundles its runtimes. Python developers can install the 
 and run the console command from any working directory:
 
 ```sh
+python scripts/prepare_retrieval.py
 python -m pip install ./backend
 researchassistant --help
 ```
@@ -25,6 +26,7 @@ For a checkout, use Python 3.12, Node 24.18.0 and the committed locks:
 
 ```sh
 python3.12 -m venv .venv
+.venv/bin/python scripts/prepare_retrieval.py
 .venv/bin/python -m pip install -c desktop/constraints.txt -e "./backend[dev]" -r desktop/requirements-build.txt
 pnpm --dir frontend install --frozen-lockfile
 npm ci --prefix desktop
@@ -102,6 +104,9 @@ pnpm --dir frontend exec tsc --noEmit
 .venv/bin/python scripts/verify_distribution.py --constraints desktop/constraints.txt
 ```
 
+Run `python scripts/prepare_retrieval.py` before building from a clean checkout.
+It downloads the pinned model and tokenizer at build time. Installed packages run
+the retrieval smoke offline. See the [distribution gate](docs/project/DECISIONS.md#offline-retrieval-for-internal-v3-runs).
 Build a wheel with `python -m pip wheel --no-deps --wheel-dir /path/to/dist ./backend`.
 The verifier audits exact installed files and bytes and exercises wheel/editable CLI,
 API, fake-provider fixtures, prompts, font, identity and Unicode PDF output outside

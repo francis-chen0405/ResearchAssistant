@@ -1,0 +1,303 @@
+"""Bridge a validated discovery page to the existing V3 source workers.
+
+The caller supplies the capture quote policy; every physical dispatch remains owned
+by RunBudget. A frozen Scout plan and its completed responses form the replayable
+queue, in rank order. Uncertain requests are deliberately propagated to the owner.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Literal
+from uuid import UUID, uuid5
+
+from researchassistant.agents.v3_analysis import analyst_template
+from researchassistant.agents.v3_capture import capture_source
+from researchassistant.agents.v3_discovery import scout_batch
+from researchassistant.agents.v3_group_workers import analyze
+from researchassistant.agents.v3_link_scout import capture_link, prepare_link_scout
+from researchassistant.agents.v3_passages import prepare_source
+from researchassistant.contracts.discovery_v2 import V2PreviewRequest, discovery_id
+from researchassistant.contracts.research_discovery import ScoutDecision
+from researchassistant.contracts.scraping import ScrapeRequest
+from researchassistant.contracts.v3_actions import Action, SourceRef
+from researchassistant.contracts.v3_pursuit import Pursuit, Target
+from researchassistant.contracts.v3_transition import (
+    ActionDone,
+    OpenRound,
+    SearchAction,
+)
+from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
+from researchassistant.providers.llm import LLMProvider
+from researchassistant.providers.v3_admission import AdmissionDenied, ServiceResult
+from researchassistant.providers.v3_budget import Plan, Work
+from researchassistant.research.source_preview import build_claim_preview
+from researchassistant.research.v3_capacity import bounded_model_template
+from researchassistant.research.v3_coordinator import RoundCoordinator
+from researchassistant.research.v3_pages import PageResult
+from researchassistant.storage import v3_transactions as journal
+
+
+@dataclass(frozen=True)
+class PageFlowResult:
+    source_ids: tuple[UUID, ...]
+    outcome: Literal["settled", "access", "empty", "budget"]
+
+
+class SourceFlow:
+    """Synchronous one-page worker; scheduling and accounting stay with the run owner."""
+
+    def __init__(
+        self,
+        owner: RoundCoordinator,
+        scout: LLMProvider,
+        model_factory: Callable[[], LLMProvider],
+        acquisition: WigoloAcquisitionAdapter,
+        capture_work: Callable[[Action, int, ScrapeRequest], Work],
+    ) -> None:
+        self.owner = owner
+        self.scout = scout
+        self.model_factory = model_factory
+        self.acquisition = acquisition
+        self.capture_work = capture_work
+
+    def process_page(
+        self, search: SearchAction, page: PageResult, *, capacity: int
+    ) -> PageFlowResult:
+        budget = self.owner.budget
+        work = self.owner.prepare_scout(search, page, capacity=capacity)
+        approved = {}
+        scout_blocked = False
+        for index, request in enumerate(work.requests):
+            try:
+                response = scout_batch(budget, work, index, self.scout)
+            except AdmissionDenied as exc:
+                self._raise_if_unsettled(exc)
+                scout_blocked = True
+                break
+            candidates = {
+                item.item_id: item for item in request.input_artifact.candidates
+            }
+            for item in response.items:
+                if item.decision == ScoutDecision.RETRIEVE:
+                    approved[item.item_id] = candidates[item.item_id]
+        ranks = sorted(work.plan.ranks, key=lambda item: item.rank)
+        selected = [rank for rank in ranks if rank.item_id in approved]
+        completed = []
+        had_failure = False
+        budget_blocked = scout_blocked
+        for index, rank in enumerate(selected):
+            candidate = approved[rank.item_id]
+            request = ScrapeRequest(url=candidate.source_url, timeout_seconds=10)
+            quote = self.capture_work(search.action, index, request)
+            if (quote.owner, quote.index, quote.round_number) != (
+                search.action.action_id,
+                index,
+                search.action.round_number,
+            ):
+                raise ValueError("capture quote belongs to a different source")
+            target = dict(work.plan.targets).get(rank.item_id)
+            if not target or not target.aliases:
+                raise ValueError("Scout result lacks a frozen work identity")
+            existing = self._existing_source(target, search.action.direction)
+            if existing is not None:
+                if existing.source.source_id not in completed:
+                    completed.append(existing.source.source_id)
+                continue
+            try:
+                self._reserve_capture(quote, target.aliases[0])
+                result = capture_source(budget, quote, self.acquisition, request)
+            except AdmissionDenied as exc:
+                self._raise_if_unsettled(exc)
+                budget_blocked = True
+                continue
+            if not result.capture:
+                had_failure = True
+                continue
+            completed.append(self._analyze(search.action, target.aliases[0], result))
+        outcome = (
+            "settled"
+            if completed
+            else "budget"
+            if budget_blocked
+            else "access"
+            if had_failure
+            else "empty"
+        )
+        return PageFlowResult(source_ids=tuple(completed), outcome=outcome)
+
+    @staticmethod
+    def _raise_if_unsettled(exc: AdmissionDenied) -> None:
+        if exc.reason.reason in {"unknown_outcome", "wait_for_settlement"}:
+            raise exc
+
+    def _existing_source(self, target: Target, direction):
+        """Converge on a previously frozen work using its persisted aliases."""
+        state = journal.read_checkpoint(
+            self.owner.budget.path, self.owner.budget.run.run_id
+        )
+        aliases = set(target.aliases)
+        for plan in state.discovery:
+            for _, prior in plan.targets:
+                if aliases.intersection(prior.aliases):
+                    aliases.update(prior.aliases)
+        matches = [
+            a
+            for a in state.assignments
+            if a.direction == direction and a.source.work_id in aliases
+        ]
+        if len(matches) > 1:
+            raise ValueError("target aliases identify multiple assigned sources")
+        if matches:
+            assignment = matches[0]
+            if assignment.source.source_id not in state.completed_sources:
+                analyze(self.owner.budget, (assignment,), self.model_factory)
+            return assignment
+        return None
+
+    def _reserve_capture(self, quote: Work, work_id: str) -> None:
+        budget = self.owner.budget
+        state = journal.read_checkpoint(budget.path, budget.run.run_id)
+        if any(s.quote.work.key == quote.key for s in state.budget.starts) or any(
+            q.work.key == quote.key for h in state.budget.holds for q in h.quotes
+        ):
+            return
+        opened = next(
+            e
+            for e in state.rounds
+            if isinstance(e, OpenRound) and e.number == quote.round_number
+        )
+        with budget._transaction() as (_, replay):
+            original = replay.budget.plans[opened.plan_id]
+            extraction = next(
+                q.work for q in original.quotes if q.work.stage == "extractor"
+            )
+            analyst = next(q.work for q in original.quotes if q.work.stage == "analyst")
+        source_id = uuid5(budget.run.run_id, f"source/{work_id}")
+        extraction = extraction.model_copy(update={"owner": source_id})
+        analyst = analyst.model_copy(update={"owner": source_id})
+        limit = min(
+            32000,
+            extraction.source_tokens
+            - extraction.bound.output_tokens
+            - analyst.bound.input_tokens
+            - analyst.bound.output_tokens,
+        )
+        extraction = bounded_model_template(
+            extraction, max_serialized_input_bytes=limit
+        )
+        decision = budget.choose(
+            (Plan(priority="capture", steps=(quote, extraction, analyst)),),
+            plan_id=uuid5(quote.owner, f"capture/{quote.index}"),
+        )
+        if not decision.hold:
+            raise AdmissionDenied(decision.rejected[-1])
+
+    def _analyze(self, action: Action, work_id: str, result: ServiceResult) -> UUID:
+        budget = self.owner.budget
+        if result.capture is None:
+            raise ValueError("analysis requires captured evidence")
+        snapshot = result.capture.snapshot
+        source = SourceRef(
+            run=budget.run.ref,
+            source_id=uuid5(budget.run.run_id, f"source/{work_id}"),
+            work_id=work_id,
+            snapshot_id=snapshot.snapshot_id,
+            snapshot_sha256=snapshot.snapshot_sha256,
+        )
+        preview_key = f"source-preview/{source.source_id}/{snapshot.snapshot_id}"
+        preview = build_claim_preview(
+            V2PreviewRequest(
+                run_id=budget.run.run_id,
+                identity_key=preview_key,
+                artifact_id=discovery_id(
+                    budget.run.run_id, "V2PreviewRequest", preview_key
+                ),
+                exact_claim=budget.run.raw_claim,
+                direction=action.direction,
+                directions=budget.run.settings.directions,
+                source_id=source.source_id,
+                snapshot_id=snapshot.snapshot_id,
+                snapshot_hash=snapshot.snapshot_sha256,
+                preview_identity="source-claim-preview-v2",
+            ),
+            snapshot,
+        )
+        assignment = prepare_source(
+            budget,
+            source,
+            (action.action_id,),
+            analyst_template(budget, source, action.round_number),
+            preview=preview,
+        )
+        analyze(budget, (assignment,), self.model_factory)
+        return source.source_id
+
+    def process_link(self, pursuit: Pursuit) -> tuple[UUID, ...]:
+        """Scout and capture an authorized link, then settle its action."""
+        budget = self.owner.budget
+        action = pursuit.action
+        state = journal.read_checkpoint(budget.path, budget.run.run_id)
+        done = (
+            next(
+                (
+                    e
+                    for e in state.rounds
+                    if isinstance(e, ActionDone) and e.action_id == action.action_id
+                ),
+                None,
+            )
+            if action
+            else None
+        )
+        if done:
+            existing = self._existing_source(pursuit.target, action.direction)
+            return (
+                (existing.source.source_id,)
+                if done.outcome == "settled" and existing
+                else ()
+            )
+        work = prepare_link_scout(budget, pursuit)
+        try:
+            response = scout_batch(budget, work, 0, self.scout)
+        except AdmissionDenied as exc:
+            self._raise_if_unsettled(exc)
+            self.owner.complete(
+                ActionDone(action_id=action.action_id, outcome="budget")
+            )
+            return ()
+        if not action or not pursuit.target.location:
+            raise ValueError("linked action has no location")
+        if response.items[0].decision != ScoutDecision.RETRIEVE:
+            self.owner.complete(ActionDone(action_id=action.action_id, outcome="empty"))
+            return ()
+        request = ScrapeRequest(url=pursuit.target.location, timeout_seconds=10)
+        quote = self.capture_work(action, 0, request)
+        if (quote.owner, quote.index, quote.round_number) != (
+            action.action_id,
+            0,
+            action.round_number,
+        ):
+            raise ValueError("capture quote belongs to a different source")
+        existing = self._existing_source(pursuit.target, action.direction)
+        if existing is not None:
+            self.owner.complete(
+                ActionDone(action_id=action.action_id, outcome="settled")
+            )
+            return (existing.source.source_id,)
+        try:
+            self._reserve_capture(quote, pursuit.work_id)
+            result = capture_link(budget, pursuit, quote, self.acquisition, request)
+        except AdmissionDenied as exc:
+            self._raise_if_unsettled(exc)
+            self.owner.complete(
+                ActionDone(action_id=action.action_id, outcome="budget")
+            )
+            return ()
+        if not result.capture:
+            self.owner.complete(
+                ActionDone(action_id=action.action_id, outcome="access")
+            )
+            return ()
+        source_id = self._analyze(action, pursuit.work_id, result)
+        self.owner.complete(ActionDone(action_id=action.action_id, outcome="settled"))
+        return (source_id,)
