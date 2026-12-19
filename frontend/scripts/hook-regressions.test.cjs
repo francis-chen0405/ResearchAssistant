@@ -1318,6 +1318,47 @@ test("successful research start clears busy before showing the active run", asyn
   assert.equal(research.busy, false);
 });
 
+test("V3 fresh starts send the Director route and explicit retrieval permissions", async () => {
+  let body;
+  const { researchApi, DEFAULT_STAGE_MODELS } = hookHarness("lib/api.ts", {}, {
+    fetch: async (_url, init) => {
+      body = JSON.parse(init.body);
+      return { ok: true, json: async () => ({ started: true }) };
+    },
+  }).exports;
+  await researchApi.start({ raw_claim: "A claim", stage_models: DEFAULT_STAGE_MODELS },
+    { semanticRetrieval: true, citationProviders: [] });
+  assert.equal(body.stage_models.research_director, DEFAULT_STAGE_MODELS.gap_analysis);
+  assert.equal("gap_analysis" in body.stage_models, false);
+  assert.equal(body.semantic_retrieval, true);
+  assert.deepEqual(body.citation_providers, []);
+  await researchApi.start({ raw_claim: "A claim", stage_models: DEFAULT_STAGE_MODELS });
+  assert.equal(body.stage_models.gap_analysis, DEFAULT_STAGE_MODELS.gap_analysis);
+  assert.equal("semantic_retrieval" in body, false);
+});
+
+test("V3 start checks budget and retrieval before dispatch", async () => {
+  const starts = [], notices = [];
+  const h = hookHarness("features/research/use-research.ts", {
+    start: async (...args) => { starts.push(args); return { started: true, run_id: "v3" }; },
+  });
+  const render = () => h.render("useResearch", message => notices.push(message), () => {});
+  render().setClaim("A claim");
+  const settings = { settingsVersion: "research-settings-1", semanticRetrieval: true,
+    citationProviders: [], seedExpansionEnabled: true, dbPath: "db", runId: "" };
+  const configuration = { service: { wigolo_ready: true }, stage_checks: [] };
+  await render().beginResearch(null, settings, { ...configuration,
+    stage_checks: [{ status: "blocked", message: "Budget blocked" }] }, () => {});
+  await render().beginResearch(null, { ...settings, citationProviders: ["openalex"] }, configuration, () => {});
+  assert.equal(starts.length, 0);
+  await render().beginResearch(null, { ...settings, semanticRetrieval: false }, configuration, () => {});
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0][1].semanticRetrieval, false);
+  assert.equal(starts[0][0].use_crossref, false);
+  assert.equal(render().activeRun.id, "v3");
+  assert.ok(notices.includes("Budget blocked"));
+});
+
 test("reset during duplicate-run snapshot lookup ignores its late ownership result", async () => {
   let finishSnapshot;
   const h = hookHarness("features/research/use-research.ts", {
@@ -1463,11 +1504,14 @@ test("saved citation permissions never toggle text search or local semantic retr
   const harness = hookHarness("features/preferences/retrieval-options.tsx", {});
   let settings = { seedExpansionEnabled: true, semanticRetrieval: true, citationProviders: [],
     useExa: true, useSerper: true, useOpenAlex: false };
+  const catalog = { ...fallbackCatalog, citation_providers: fallbackCatalog.citation_providers.map(provider =>
+    ({ ...provider, available: provider.id === "openalex" })) };
   const render = () => elementNodes(harness.render("RetrievalOptions", {
-    settings, modelOptions: fallbackCatalog, onSettings: next => { settings = next; },
+    settings, modelOptions: catalog, onSettings: next => { settings = next; },
   }));
   const inputs = render().filter(node => node.type === "input");
   assert.equal(inputs.length, 6);
+  assert.equal(inputs[1 + fallbackCatalog.citation_providers.findIndex(provider => provider.id === "crossref")].props.disabled, true);
   const openAlex = 1 + fallbackCatalog.citation_providers.findIndex(provider => provider.id === "openalex");
   inputs[openAlex].props.onChange({ target: { checked: true } });
   assert.deepEqual([...settings.citationProviders], ["openalex"]);

@@ -306,6 +306,7 @@ def create_app(
             check_connection=_check_connection,
             remove_credential=_remove_credential,
             import_history=_import_history,
+            v3_preferences_path=DEFAULT_LIVE_DB.parent / "preferences.json",
         ),
     )
 

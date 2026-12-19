@@ -4,6 +4,7 @@ import json
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
+from threading import Event
 from uuid import uuid4
 
 import httpx
@@ -12,10 +13,13 @@ from test_v3_coordinator import concepts
 from test_v3_grouped import judgment
 from test_v3_handoffs import NOW
 
+from researchassistant.api import live_service
+from researchassistant.api.live_contracts import LiveRunRequest
 from researchassistant.contracts.model_contracts import DiscoveryProvider, ResearchControls
 from researchassistant.contracts.research_directions import ResearchDirections
 from researchassistant.contracts.v3_common import IncompatibleRun
 from researchassistant.contracts.v3_settings import V3ProviderBudget
+from researchassistant.contracts.v3_transition import Stopping, StopReason
 from researchassistant.evidence.brief_export import BriefExportFormat, export_released_brief
 from researchassistant.platform_support.desktop_settings import V3InterfaceSettings
 from researchassistant.providers.clients import ProviderClients
@@ -23,13 +27,49 @@ from researchassistant.providers.config import CaptureConfig
 from researchassistant.providers.model_choices import V3StageModelSelections
 from researchassistant.providers.v2_factory import (
     V2ProductionFactoryConfig,
+    V2ProductionProviderBundle,
     build_v2_production_bundle,
 )
-from researchassistant.research.v2_orchestrator import _run_injected_v3_production
+from researchassistant.research.v2_orchestrator import (
+    _run_injected_v3_production,
+    run_v3_production_pipeline,
+)
+from researchassistant.research.v3_coordinator import RoundCoordinator
+from researchassistant.runtime import cli
 from researchassistant.storage.v3_transactions import read_checkpoint
 
 
-def test_factory_to_offline_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "expansion,stop,multi,via_cli,via_api",
+    [
+        (False, True, False, False, False),
+        (True, False, False, False, False),
+        (True, True, True, False, False),
+        (False, True, True, True, False),
+        pytest.param(False, True, True, False, True, id="desktop-api"),
+    ],
+)
+def test_factory_to_offline_release(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    expansion: bool,
+    stop: bool,
+    multi: bool,
+    via_cli: bool,
+    via_api: bool,
+) -> None:
+    linked = expansion and not stop
+    stopped = Event()
+    original_stop = RoundCoordinator.stop
+
+    def record_stop(owner: RoundCoordinator, reason: StopReason, detail: str) -> Stopping:
+        event = original_stop(owner, reason, detail)
+        if event.reason == "strategy":
+            stopped.set()
+        return event
+
+    monkeypatch.setattr(RoundCoordinator, "stop", record_stop)
+
     def no_network(*args: object, **kwargs: object) -> None:
         raise AssertionError("external network must not be used")
 
@@ -88,9 +128,9 @@ def test_factory_to_offline_release(tmp_path: Path, monkeypatch: pytest.MonkeyPa
             answer = dict(
                 sufficient=False,
                 priorities=[],
-                strategy="No further funded work",
-                intent="stop",
-                stop_reason="Fixture limit",
+                strategy="No further funded work" if stop else "Finish pending work",
+                intent="stop" if stop else "continue",
+                stop_reason="Fixture limit" if stop else None,
                 override_id=None,
                 justification=None,
                 extension=None,
@@ -109,6 +149,10 @@ def test_factory_to_offline_release(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     def search(req: httpx.Request) -> httpx.Response:
         calls["page"] += 1
+        if stop and expansion:
+            # Hold the owned page until the Director has committed its decision.
+            # An uncommitted stop can go stale as Scout candidates arrive.
+            assert stopped.wait(15)
         assert json.loads(req.content)["numResults"] == 10
         return httpx.Response(
             200,
@@ -118,26 +162,36 @@ def test_factory_to_offline_release(tmp_path: Path, monkeypatch: pytest.MonkeyPa
             },
         )
 
+    def empty_search(req: httpx.Request) -> httpx.Response:
+        calls["openalex"] += 1
+        return httpx.Response(200, json={"meta": {"cost_usd": 0.001}, "results": []})
+
     def source(req: httpx.Request) -> httpx.Response:
         calls["capture"] += 1
+        calls[req.url.path] += 1
+        reference = " See https://example.org/original. " if req.url.path == "/report" else ""
         html = (
             "<h2>Results</h2><p>Exact Claim measured a 5% effect in Zürich across the "
             "participating sites during the complete study period, with researchers observing "
             "comparable groups and carefully recording outcomes for all participants. "
+            + reference
             + "The groups were similar at baseline. " * 50
             + "</p>"
         )
         return httpx.Response(200, headers={"content-type": "text/html"}, text=html)
 
-    controls = ResearchControls(
-        discovery_providers=(DiscoveryProvider.EXA,),
-        metadata_depth=10,
-        provider_request_limits={DiscoveryProvider.EXA: 1},
-        seed_expansion_enabled=False,
+    providers = (
+        (DiscoveryProvider.EXA, DiscoveryProvider.OPENALEX) if multi else (DiscoveryProvider.EXA,)
     )
-    prefs = V3InterfaceSettings(seedExpansionEnabled=False)
+    controls = ResearchControls(
+        discovery_providers=providers,
+        metadata_depth=10,
+        provider_request_limits={p: 1 for p in providers},
+        seed_expansion_enabled=expansion,
+    )
+    prefs = V3InterfaceSettings(seedExpansionEnabled=expansion)
     factory = V2ProductionFactoryConfig.from_environment(
-        {"LUNA_API_KEY": "fixture", "EXA_API_KEY": "fixture"},
+        {"LUNA_API_KEY": "fixture", "EXA_API_KEY": "fixture", "OPENALEX_API_KEY": "fixture"},
         repository_revision="fixture",
         discovery_providers=controls.discovery_providers,
         research_controls=controls,
@@ -149,17 +203,19 @@ def test_factory_to_offline_release(tmp_path: Path, monkeypatch: pytest.MonkeyPa
             base_url="https://api.openai.com/v1", transport=httpx.MockTransport(model)
         ) as llm,
         httpx.Client(base_url="https://api.exa.ai", transport=httpx.MockTransport(search)) as page,
+        httpx.Client(
+            base_url="https://api.openalex.org", transport=httpx.MockTransport(empty_search)
+        ) as openalex,
         httpx.Client(transport=httpx.MockTransport(source)) as capture,
     ):
-        bundle = build_v2_production_bundle(
-            factory,
-            clients=ProviderClients(
-                llm=llm,
-                search=page,
-                source=capture,
-                host_resolver=lambda _: ("93.184.216.34",),
-            ),
+        clients = ProviderClients(
+            llm=llm,
+            search=page,
+            openalex_search=openalex,
+            source=capture,
+            host_resolver=lambda _: ("93.184.216.34",),
         )
+        bundle = build_v2_production_bundle(factory, clients=clients)
         path, rid = tmp_path / "run.db", uuid4()
         kwargs = dict(
             db_path=path,
@@ -169,18 +225,105 @@ def test_factory_to_offline_release(tmp_path: Path, monkeypatch: pytest.MonkeyPa
             preferences=prefs,
             factory=factory,
             bundle=bundle,
-            retention_allowlist=frozenset({"discovery.exa"}),
+            retention_allowlist=frozenset(f"discovery.{p.value}" for p in providers),
             acquisition_budgets=(
-                V3ProviderBudget(provider="wigolo", max_cost_usd=Decimal(0), max_requests=1),
+                V3ProviderBudget(provider="wigolo", max_cost_usd=Decimal(0), max_requests=2),
             ),
             clock=lambda: NOW,
         )
-        with pytest.raises(IncompatibleRun, match="retention permission"):
-            _run_injected_v3_production(
-                "Exact Claim", **(kwargs | {"retention_allowlist": frozenset()})
+        if via_api:
+
+            def api_bundle(config: V2ProductionFactoryConfig) -> V2ProductionProviderBundle:
+                return build_v2_production_bundle(config, clients=clients)
+
+            monkeypatch.setattr(live_service, "build_v2_production_bundle", api_bundle)
+            monkeypatch.setattr(live_service, "repository_identity", lambda: "fixture")
+            controller = live_service.LiveResearchController(
+                environment={
+                    "LUNA_API_KEY": "fixture",
+                    "EXA_API_KEY": "fixture",
+                    "OPENALEX_API_KEY": "fixture",
+                }
             )
-        assert not path.exists() and not calls
-        result = _run_injected_v3_production("Exact Claim", **kwargs)
+            try:
+                request = LiveRunRequest(
+                    raw_claim="Exact Claim",
+                    db_path=str(path),
+                    run_id=rid,
+                    max_tokens=500000,
+                    research_controls=controls,
+                    directions=ResearchDirections(challenge_enabled=False),
+                )
+                started = controller.start(request)
+                assert started.started, started.message
+                with controller._lock:
+                    active = controller._active.get((str(path.resolve()), rid))
+                if active is not None:
+                    active.future.result(timeout=60)
+                snapshot = controller.snapshot(path, rid)
+                assert snapshot.classification == "released", snapshot.message
+                result = read_checkpoint(path, rid)
+                before_retry = calls.copy()
+                retry = controller.start(request)
+                assert not retry.started and retry.classification == "configuration_error"
+                assert calls == before_retry
+            finally:
+                controller.shutdown(timeout=10)
+        elif via_cli:
+
+            def cli_bundle(config: V2ProductionFactoryConfig) -> V2ProductionProviderBundle:
+                return build_v2_production_bundle(config, clients=clients)
+
+            monkeypatch.setattr(cli, "build_v2_production_bundle", cli_bundle)
+            for name in ("LUNA_API_KEY", "EXA_API_KEY", "OPENALEX_API_KEY"):
+                monkeypatch.setenv(name, "fixture")
+            monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+            argv = [
+                "run",
+                "Exact Claim",
+                "--db-path",
+                str(path),
+                "--run-id",
+                str(rid),
+                "--max-tokens",
+                "500000",
+                "--metadata-depth",
+                "10",
+                "--no-seed-expansion",
+            ]
+
+            def interrupt(*args: object, **kwargs: object) -> None:
+                raise RuntimeError("fixture interruption before dispatch")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(RoundCoordinator, "drive", interrupt)
+                assert cli.main(argv, identity_provider=lambda: "fixture") == cli.CLIExitCode.FAILED
+            assert not calls
+            assert read_checkpoint(path, rid).identity.raw_claim == "Exact Claim"
+            changed = argv.copy()
+            changed[1] = "Changed Claim"
+            assert (
+                cli.main(changed, identity_provider=lambda: "fixture")
+                == cli.CLIExitCode.CONFIGURATION_ERROR
+            )
+            assert not calls
+            code = cli.main(argv, identity_provider=lambda: "fixture")
+            assert code == cli.CLIExitCode.RELEASED
+            result = read_checkpoint(path, rid)
+        else:
+            with pytest.raises(IncompatibleRun, match="retention permission"):
+                _run_injected_v3_production(
+                    "Exact Claim", **(kwargs | {"retention_allowlist": frozenset()})
+                )
+            assert not path.exists() and not calls
+            del kwargs["retention_allowlist"], kwargs["acquisition_budgets"]
+            result = run_v3_production_pipeline("Exact Claim", **kwargs)
+        assert len(result.pages) == 1
+        assert all(
+            "body" not in json.loads(f.result_json)
+            for f in result.budget.finishes
+            if f.result_json and "v3-page-physical-v1" in f.result_json
+        )
 
         assert result.release is not None, (
             tuple(
@@ -192,14 +335,45 @@ def test_factory_to_offline_release(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         )
         assert result == read_checkpoint(path, rid)
         assert not result.budget.holds and not result.budget.unresolved
-        assert calls["page"] == calls["capture"] == 1
-        assert calls["V2InitialPlannerConceptsOutput"] == calls["ScoutBatch"] == 1
-        assert calls["FindingsResponse"] == calls["AnalysisResponse"] == 1
+        expected = 1 + int(linked)
+        assert calls["page"] == calls["/report"] == 1
+        assert calls["openalex"] == int(multi)
+        if multi:
+            assert result.budget.balance("provider/openalex/usd").spent == Decimal("0.001")
+        assert calls["/original"] == int(linked)
+        assert calls["capture"] == len(result.completed_sources) == expected
+        assert len(result.linked) == int(linked)
+        assert calls["V2InitialPlannerConceptsOutput"] == 1
+        assert calls["ScoutBatch"] == expected
+        assert calls["FindingsResponse"] == calls["AnalysisResponse"] == expected
         assert result.budget.balance("model/usd").spent <= Decimal("0.20")
         assert result.budget.balance("provider/exa/usd").spent == Decimal("0.007")
         before = calls.copy()
-        with pytest.raises(IncompatibleRun):
-            _run_injected_v3_production("Exact Claim", **kwargs)
+        if via_api:
+            pass
+        elif via_cli:
+            assert (
+                cli.main(
+                    [
+                        "run",
+                        "Exact Claim",
+                        "--db-path",
+                        str(path),
+                        "--run-id",
+                        str(rid),
+                        "--max-tokens",
+                        "500000",
+                        "--metadata-depth",
+                        "10",
+                        "--no-seed-expansion",
+                    ],
+                    identity_provider=lambda: "fixture",
+                )
+                == cli.CLIExitCode.CONFIGURATION_ERROR
+            )
+        else:
+            with pytest.raises(IncompatibleRun):
+                run_v3_production_pipeline("Exact Claim", **kwargs)
         assert calls == before
         exported = tmp_path / "report.md"
         export_released_brief(

@@ -25,6 +25,7 @@ from researchassistant.contracts.discovery_v2 import (
 from researchassistant.contracts.model_contracts import DiscoveryProvider, SearchIntent
 from researchassistant.contracts.query_compiler import compile_query, conceptual_signature
 from researchassistant.contracts.query_planning import V2InitialPlannerConceptsOutput
+from researchassistant.contracts.research_directions import ResearchDirection
 from researchassistant.contracts.research_planning import (
     V2InitialPlannerInput,
     V2InitialPlannerPolicy,
@@ -165,7 +166,19 @@ def initial(
                     ),
                     b.clock(),
                 )
-    return tuple(q.compiled_query for q in plan.searches if q.compiled_query)
+    # Admission funds a prefix. Visit each provider/direction once before
+    # repeating a strategy so a tight provider cap cannot starve later lanes.
+    lanes: dict[tuple[DiscoveryProvider, ResearchDirection], list[V2CompiledQueryAction]] = {}
+    for search in plan.searches:
+        if compiled := search.compiled_query:
+            query = compiled.conceptual_query
+            lanes.setdefault((query.provider, query.direction), []).append(compiled)
+    return tuple(
+        lane[index]
+        for index in range(max(map(len, lanes.values()), default=0))
+        for lane in lanes.values()
+        if index < len(lane)
+    )
 
 
 def mode(b: RunBudget, p: DiscoveryProvider) -> str:

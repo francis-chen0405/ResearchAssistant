@@ -6,18 +6,35 @@ from uuid import uuid5
 from researchassistant.contracts.research_discovery import ScoutBatch, ScoutDecision
 from researchassistant.contracts.scraping import ScrapeRequest
 from researchassistant.contracts.v3_actions import Action
-from researchassistant.contracts.v3_capture import CaptureReceipt, MappedSnapshot, mapped_id
+from researchassistant.contracts.v3_capture import (
+    FALLBACK_CODES,
+    CaptureFailure,
+    CaptureInput,
+    CaptureReceipt,
+    MappedSnapshot,
+    mapped_id,
+)
 from researchassistant.contracts.v3_common import fingerprint
-from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
+from researchassistant.providers.acquisition import AcquisitionFailureCode, WigoloAcquisitionAdapter
 from researchassistant.providers.scraper import ScraperProviderError
-from researchassistant.providers.v3_admission import RunBudget, ServiceResult
-from researchassistant.providers.v3_budget import ServiceBound, Work
+from researchassistant.providers.v3_admission import (
+    AdmissionDenied,
+    RunBudget,
+    ServiceResult,
+)
+from researchassistant.providers.v3_budget import Plan, ServiceBound, Shortfall, Work
+from researchassistant.providers.v3_firecrawl import V3FirecrawlAdapter
 from researchassistant.storage.v3_checkpoint import Checkpoint
 from researchassistant.storage.v3_transactions import read_checkpoint
 
 
 def capture_source(
-    budget: RunBudget, work: Work, adapter: WigoloAcquisitionAdapter, request: ScrapeRequest
+    budget: RunBudget,
+    work: Work,
+    adapter: WigoloAcquisitionAdapter,
+    request: ScrapeRequest,
+    *,
+    fallback: V3FirecrawlAdapter | None = None,
 ) -> ServiceResult:
     """The dated snapshot and service charge commit atomically before downstream Probe."""
     run = budget.run
@@ -39,19 +56,108 @@ def capture_source(
     ):
         raise ValueError("capture lacks an authorized action in this round")
     linked = next(
-        (p for p in state.pursuits if p.action and p.action.action_id == work.owner), None
+        (p for p in state.pursuits if p.action and p.action.action_id == work.owner),
+        None,
     )
     if linked:
         if work.index or request.url != linked.target.location:
             raise ValueError("unowned linked capture")
         require_retrieve(state, linked.action)
+    result = _dispatch_capture(budget, work, inputs, adapter)
+    if fallback is None or result.state != "failed" or not result.result_json:
+        return result
+    if fallback.primary is not adapter:
+        raise ValueError("fallback belongs to a different primary adapter")
+    try:
+        failure = CaptureFailure.model_validate_json(result.result_json)
+    except ValueError:
+        return result
+    if failure.request != inputs:
+        raise ValueError("fallback failure belongs to a different request")
+    configured = next(
+        (
+            b
+            for b in run.settings.budgets.acquisition_budgets
+            if b.provider == fallback.config.provider_name
+        ),
+        None,
+    )
+    if not configured or configured.max_requests != 1 or configured.max_cost_usd <= 0:
+        return result
+    alternate = failure.firecrawl_input()
+    alternate_work = Work(
+        owner=work.owner,
+        round_number=work.round_number,
+        index=work.index,
+        number=2,
+        stage="capture",
+        bound=ServiceBound(
+            provider=alternate.provider,
+            request_sha256=fingerprint(alternate),
+            max_cost_usd=configured.max_cost_usd,
+            basis="configured_upper_bound",
+        ),
+    )
+
+    def another_fallback_started() -> bool:
+        checkpoint = read_checkpoint(budget.path, run.run_id)
+        return any(
+            s.quote.work.stage == "capture"
+            and s.quote.work.bound.provider == "firecrawl"
+            and s.quote.work.key != alternate_work.key
+            for s in checkpoint.budget.starts
+        )
+
+    if another_fallback_started():
+        return result
+    try:
+        decision = budget.choose(
+            (Plan(priority="capture", steps=(alternate_work,)),),
+            plan_id=uuid5(work.owner, f"firecrawl/{work.index}"),
+        )
+        if not decision.hold:
+            return result
+        return _dispatch_capture(budget, alternate_work, alternate, fallback)
+    except AdmissionDenied as exc:
+        if exc.reason.reason in {"unknown_outcome", "wait_for_settlement"}:
+            raise
+        return result
+    except ValueError:
+        # Another worker may have consumed the single fallback slot since the
+        # checkpoint read. All other validation failures remain visible.
+        if another_fallback_started():
+            return result
+        raise
+
+
+def _dispatch_capture(
+    budget: RunBudget,
+    work: Work,
+    inputs: CaptureInput,
+    adapter: WigoloAcquisitionAdapter | V3FirecrawlAdapter,
+) -> ServiceResult:
+    run = budget.run
+    bound = work.bound
+    if (
+        work.stage != "capture"
+        or not isinstance(bound, ServiceBound)
+        or bound.request_sha256 != fingerprint(inputs)
+        or bound.provider != inputs.provider
+    ):
+        raise ValueError("capture request differs from authorized input")
+    state = read_checkpoint(budget.path, run.run_id)
     for start in state.budget.starts:
         if start.quote.work.key != work.key:
             continue
         if start.quote.work != work:
             raise ValueError("changed capture request")
         for finish in state.budget.finishes:
-            if finish.physical_id == start.physical_id and finish.state in {"completed", "failed"}:
+            if finish.physical_id == start.physical_id and finish.state == "unknown":
+                raise _unknown_transport()
+            if finish.physical_id == start.physical_id and finish.state in {
+                "completed",
+                "failed",
+            }:
                 if finish.state == "completed" and not finish.capture:
                     raise ValueError("missing mapped capture")
                 return ServiceResult(
@@ -68,7 +174,19 @@ def capture_source(
         try:
             result = adapter.capture(inputs, check_cancelled=budget.scheduler.check_cancelled)
         except ScraperProviderError as exc:
-            return ServiceResult(state="failed", cost_usd=cost, result_json=exc.code)
+            if isinstance(adapter, V3FirecrawlAdapter) and exc.code in {
+                AcquisitionFailureCode.TIMEOUT,
+                AcquisitionFailureCode.CONNECTION,
+            }:
+                # The provider may have accepted and billed the request before
+                # the response was lost. Retain the full reservation.
+                return ServiceResult(state="unknown", cost_usd=None, result_json=exc.code)
+            detail = (
+                CaptureFailure(request=inputs, code=exc.code).model_dump_json()
+                if work.number == 1 and exc.code in FALLBACK_CODES
+                else exc.code
+            )
+            return ServiceResult(state="failed", cost_usd=cost, result_json=detail)
         now = budget.clock()
         attempt = uuid5(run.run_id, work.key)
         snapshot = MappedSnapshot(
@@ -97,7 +215,23 @@ def capture_source(
             capture=CaptureReceipt(request=inputs, work_key=work.key, snapshot=snapshot),
         )
 
-    return budget.dispatch_service(work, concrete=lambda: bound, send=send)
+    result = budget.dispatch_service(work, concrete=lambda: bound, send=send)
+    if result.state == "unknown":
+        raise _unknown_transport()
+    return result
+
+
+def _unknown_transport() -> AdmissionDenied:
+    return AdmissionDenied(
+        Shortfall(
+            reason="unknown_outcome",
+            resource="transport",
+            required=Decimal(1),
+            available=Decimal(0),
+            held=Decimal(0),
+            committed=Decimal(1),
+        )
+    )
 
 
 def require_retrieve(state: Checkpoint, action: Action) -> None:

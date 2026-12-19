@@ -52,6 +52,11 @@ from researchassistant.providers.v3_admission import (
     ServiceResult,
 )
 from researchassistant.providers.v3_budget import BudgetRelease, Work
+from researchassistant.research.v3_link_flow import (
+    LinkedSources,
+    consume_extension,
+    extension_pending,
+)
 from researchassistant.research.v3_lookups import expand
 from researchassistant.research.v3_pages import PageAdapter, PageResult, execute_page
 from researchassistant.research.v3_pursuits import freeze, investigate
@@ -185,14 +190,11 @@ class RoundCoordinator:
             if auth.decision.intent == "stop":
                 self.stop("strategy", auth.decision.stop_reason)
                 return None
+            if auth.decision.extension and auth.decision.override_id:
+                # The linked-source owner consumes this before any new search.
+                return None
             if auth.decision.intent == "continue":
-                if not (
-                    current.pending
-                    or current.leads
-                    or current.promising
-                    or auth.priority
-                    or auth.decision.extension
-                ):
+                if not (current.pending or current.promising):
                     self.stop("no_path", "No independent action remains")
                 return None
         self.planning = self.workers.submit(self._plan, capacity, count == 0)
@@ -232,6 +234,8 @@ class RoundCoordinator:
         capacity: Callable[[Checkpoint], Capacity],
         adapters: Mapping[DiscoveryProvider, PageAdapter],
         process_page: Callable[[SearchAction, PageResult], ActionDone],
+        *,
+        linked_sources: LinkedSources | None = None,
     ) -> FinalSettlement | None:
         """Drive one journal-owned frontier, including after an exact restart.
 
@@ -242,6 +246,7 @@ class RoundCoordinator:
         A saved ActionDone is the restart boundary, not an in-memory future.
         """
         active: tuple[SearchAction, Future[ActionDone]] | None = None
+        extension: Future[tuple[UUID, ...]] | None = None
         handed: set[UUID] = set()
         scheduler = self.budget.scheduler
         enabled = {
@@ -281,6 +286,23 @@ class RoundCoordinator:
                             adapter = adapters[search.compiled.conceptual_query.provider]
                             self.page(search, adapter)
                     if active and active[1].done():
+                        # Keep the owning search open until a concurrent review
+                        # and any explicitly granted linked work have drained.
+                        if self.director.running and not self.director.running.done():
+                            scheduler.wait_for_change()
+                            continue
+                        if extension:
+                            if not extension.done():
+                                scheduler.wait_for_change()
+                                continue
+                            extension.result()
+                            extension = None
+                        if extension_pending(self):
+                            if linked_sources is None:
+                                raise ValueError("Director extension has no linked source owner")
+                            extension = worker.submit(consume_extension, self, linked_sources)
+                            extension.add_done_callback(lambda _: scheduler.notify())
+                            continue
                         search, result = active
                         receipt = result.result()
                         if receipt.action_id != search.action.action_id:
@@ -352,7 +374,7 @@ class RoundCoordinator:
                         # A non-search authorization needs to be consumed by its
                         # existing expansion owner, not silently ignored here.
                         auth = self.director.current(latest)
-                        if auth and (auth.priority or auth.decision.extension):
+                        if auth and auth.decision.extension and auth.decision.override_id:
                             raise ValueError("unconsumed Director action")
                         if not stopping:
                             self.stop("no_path", "No executable action remains")
@@ -476,7 +498,8 @@ class RoundCoordinator:
     def register_link(self, lead: Lead) -> Pursuit:
         cp = self.director.checkpoint()
         auth = self.director.current(cp)
-        if not auth or auth.decision.override_id != lead.key or not auth.decision.extension:
+        kind = "trace" if lead.relation == "original" else "citation"
+        if not auth or auth.decision.override_id != lead.key or auth.decision.extension != kind:
             raise ValueError("explicit Director target required")
         return freeze(self.budget, lead, review=auth.review_id)
 

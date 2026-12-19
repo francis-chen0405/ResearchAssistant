@@ -9,6 +9,7 @@ PROMPT_NAMES = (
     "v3_director_v1.md",
     "v3_search_v1.md",
     "v3_findings_v1.md",
+    "v3_source_selection_v1.md",
     "analyst.md",
     "extractor.md",
     "gap_analysis.md",

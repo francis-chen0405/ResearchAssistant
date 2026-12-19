@@ -132,6 +132,9 @@ def test_routes_schemas_and_offline_responses_match_before_split(
     # V3 adds a separate read-only projection while legacy responses stay unchanged.
     v3_field = schemas["LiveRunSnapshot"]["properties"].pop("v3_metrics")
     assert v3_field == {"anyOf": [{"$ref": "#/components/schemas/V3Metrics"}, {"type": "null"}]}
+    assert schemas["LiveRunSnapshot"]["properties"].pop("v3_resume_settings") == {
+        "anyOf": [{"$ref": "#/components/schemas/V3ResumeSettings"}, {"type": "null"}]
+    }
     round_field = schemas["LiveRunSnapshot"]["properties"]["current_research_round"]
     assert round_field["maximum"] == 6
     round_field["maximum"] = 4
@@ -148,6 +151,10 @@ def test_routes_schemas_and_offline_responses_match_before_split(
         "V3Rank",
         "V3Row",
         "V3RunRef",
+        "V3ResumeSettings",
+        "V3StageModelSelections",
+        "ModelAlias",
+        "CitationProvider",
     ):
         schemas.pop(name, None)
     # The result display and live progress expose optional presentation metadata.
@@ -192,6 +199,17 @@ def test_routes_schemas_and_offline_responses_match_before_split(
         key = schemas["CredentialSetupRequest"]["properties"].pop(f"{provider}_api_key")
         assert {"type": "null"} in key["anyOf"]
     start = schemas["ResearchStartInput"]
+    # The shared start envelope now accepts V3 selections and retrieval options.
+    assert start["properties"].pop("semantic_retrieval")["default"] is True
+    assert start["properties"].pop("citation_providers")["default"] == []
+    assert start["properties"]["stage_models"]["anyOf"] == [
+        {"$ref": "#/components/schemas/V3StageModelSelections"},
+        {"$ref": "#/components/schemas/StageModelSelections"},
+    ]
+    assert start["properties"]["use_crossref"]["default"] is False
+    previous_start = before["openapi"]["components"]["schemas"]["ResearchStartInput"]
+    start["properties"]["stage_models"] = previous_start["properties"]["stage_models"]
+    start["properties"]["use_crossref"] = previous_start["properties"]["use_crossref"]
     assert "acknowledged_public" not in start["required"]
     assert start["properties"]["acknowledged_public"]["anyOf"] == [
         {"type": "boolean"},
@@ -301,7 +319,8 @@ def test_legacy_lazy_app_and_runtime_are_one_explicitly_requested_pair(
         assert api.app is first
         assert api.runtime is calls[0]
         assert len(calls) == 1
-        assert len(list(registered_routes(first.routes))) == 24
+        # The V3 settings router replaces the two legacy profile/configuration GETs.
+        assert len(list(registered_routes(first.routes))) == 22
     finally:
         api._default_application.cache_clear()
 

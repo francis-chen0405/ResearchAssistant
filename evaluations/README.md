@@ -176,6 +176,10 @@ phase-01 frozen manifest and protected inputs, then emits only authored arithmet
 fixtures. It exercises five-position duplicate/unknown handling, a paired family
 bootstrap, zero-baseline ratios, ceiling feasibility, failed-arm denominators, independent synthetic judgments,
 five source positions, shared study IDs and aggregate Decimal spend matching.
+The synthetic panel checks the sealed allocation of 36 held-out slots before
+scoring either arm. One deliberately failed candidate remains in the 180-position
+denominator. Unresolved judgments retain lower and upper bounds and suppress
+the paired interval. Model and external charges are compared separately.
 The result is not a comparison of product arms and cannot establish quality, cost or
 performance. It does not load reviewed cases, real observations, private data or
 providers. A reviewed sealed panel, eligible matched arm artifacts, blinded reviews,

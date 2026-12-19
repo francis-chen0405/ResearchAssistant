@@ -10,45 +10,39 @@ credential store; research data stays outside the application bundle.
 
 ## What currently works
 
-Writable initialization advances to schema 19 after verifying a recovery copy
-for older databases. History reads remain non-migrating. Internal V3 tests can
-save multiple findings per source and resume between groups. The internal run
-owner can now protect a smaller follow-up and reconcile spending through the
-same journal. The [admission interface](DECISIONS.md#progressive-spending-for-internal-v3-runs)
-is available to later stage dispatchers. Internal [mapped capture](DECISIONS.md#mapped-capture-for-internal-v3-runs)
-can now retain selected digital PDF pages, structured tables and readable web
-text with explicit gaps. Internal [local retrieval](DECISIONS.md#offline-retrieval-for-internal-v3-runs)
-can freeze exact passages for extraction and rank discovery text for Scout.
-Internal [multi-finding analysis](DECISIONS.md#internal-v3-findings) now settles
-independent findings and revalidates their quotations. Internal [source ranking](DECISIONS.md#internal-v3-source-ranking)
-orders admitted works for live inspection and checks the same order on release
-and replay. The internal [Director and round owner](DECISIONS.md#internal-v3-director-and-rounds)
-can request and settle up to six search rounds, preserve late results and
-recover known alternative locations. Tests inject queue state, downstream
-templates and providers. The internal [citation and trace path](DECISIONS.md#internal-v3-citations-and-originals)
-now shares visits across search, references and original sources, and checks
-provider receipts before passing linked works to Scout. Offline tests cover
-the provider adapters. Internal V3 runs can now display ranked evidence during
-research, publish a settled brief and revalidate it for inspection and export.
-Ordinary research still uses V2. An internal production-factory composition
-now drives validated Settings through a locked V3 run, provider transport,
-Scout, capture, local retrieval, analysis, settlement and immutable export.
-A network-disabled single-provider fixture uses the default model cap and
-actual adapters with injected HTTP responses. Round protection transfers to
-the captured source atomically rather than briefly making reserved funds free.
-It is not ordinary product admission: the guarded composition requires explicit
-retention and local acquisition limits and rejects expansion and paid fallback.
-Rolling refill/selection, multi-provider and linked action execution and operator
-authorization still need integration verification. Ordinary V2 API and CLI
-admission reject a staged V3 resume before building provider clients; the V2
-orchestrator also refuses V3 route selections. Inspection and immutable exports
-remain separate from execution permission. Production activation is pending.
+Fresh desktop, API and CLI research in this checkout uses V3. Existing V2
+runs keep their original execution policy. Writable initialization advances to
+schema 19 after verifying a recovery copy for older databases. History reads
+remain non-migrating.
+
+The shared V3 worker rotates first queries across providers and directions,
+screens results with Scout, captures mapped text, retrieves passages and
+settles multiple findings with exact quotation checks. The Director can
+authorize follow-ups within six rounds. Expansion can follow references in
+captured text. Ranked findings are available during research. Publication
+checks cancellation and settlement before committing an immutable report.
+
+Product runs journal bounded normalized search results for replay without
+retaining raw search responses. Unknown transport outcomes retain their
+reservations. Selected citation services can resolve identities and follow
+eligible links. Semantic Scholar remains unavailable pending license and
+retention clearance. Crossref search enrichment remains disabled. Local
+capture can use one explicitly budgeted Firecrawl fallback per run. The
+configured amount is an estimate and actual billing may differ. Analysis
+uses protected batches within source targets. A bounded Source Selection
+call prioritizes discovery metadata when the full frontier cannot fit. The
+worker skips that call for all-fit frontiers. Selection occurs before capture
+and cannot assess text that has not been retrieved. This source change does not
+update installed applications.
+
 The frozen evaluation protocol has no independently reviewed acceptance panel
 or matched integrated V3 build. The versioned synthetic evaluator checks
 metric arithmetic only, not research quality, spend equivalence, latency, RAM
 or installed-size targets.
 
-Current source uses assessed findings to guide further searches, replaces unusable
+## Historical V2 behavior and verification
+
+The V2 pipeline uses assessed findings to guide further searches, replaces unusable
 sources within existing limits, captures later PDF pages with explicit omissions,
 and performs a bounded follow-up when analysis leaves evidence gaps. Each fresh
 post-analysis finding sample retains distinct recorded evidence relationships before

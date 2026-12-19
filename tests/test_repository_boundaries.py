@@ -18,6 +18,18 @@ from scripts.check_repository_boundaries import (
 )
 
 
+def test_graph_ignore_rule_does_not_allow_local_indexes(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    graph = tmp_path / ".codegraph"
+    graph.mkdir()
+    (graph / ".gitignore").write_text("*\n!.gitignore\n")
+    subprocess.run(["git", "-C", str(tmp_path), "add", ".codegraph/.gitignore"], check=True)
+    assert not root_layout_violations(tmp_path)
+    (graph / "index.db").write_bytes(b"fixture")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-f", ".codegraph/index.db"], check=True)
+    assert root_layout_violations(tmp_path) == ["unsupported tracked root owner: .codegraph"]
+
+
 @pytest.mark.core
 def test_repository_root_and_dependency_boundaries() -> None:
     assert not root_python_violations(ROOT)

@@ -9,9 +9,36 @@ from researchassistant.contracts.discovery_v2 import V3CompiledQueryAction
 from researchassistant.contracts.metadata_ranking import MetadataIdentityConflict, MetadataRank
 from researchassistant.contracts.model_contracts import DiscoveryProvider
 from researchassistant.contracts.research_directions import ResearchDirection
+from researchassistant.contracts.search import SearchResult
 from researchassistant.contracts.v3_common import Digest, Round, V3Model, V3RunRef
+from researchassistant.contracts.v3_excerpts import ExcerptReceipt
 from researchassistant.contracts.v3_pursuit import Target
 from researchassistant.contracts.v3_retrieval import RetrievalMode
+
+
+class NormalizedPage(V3Model):
+    """Provider-independent discovery data bound to completed physical calls."""
+
+    version: Literal["v3-normalized-page-v1"] = "v3-normalized-page-v1"
+    run: V3RunRef
+    owner: UUID
+    number: int = Field(ge=1, le=3)
+    request_sha256: Digest
+    finishes: tuple[Digest, ...] = Field(min_length=1, max_length=2)
+    results: tuple[SearchResult, ...] = Field(max_length=50)
+    next_cursor: str | None = Field(max_length=512)
+    provider_name: str
+    provider_version: str
+    adapter_version: str
+    receipts: tuple[ExcerptReceipt, ...] = Field(max_length=1)
+
+    @model_validator(mode="after")
+    def bounded(self) -> Self:
+        if any(r.raw_base64 is not None for r in self.receipts):
+            raise ValueError("raw response forbidden in normalized discovery")
+        if len(self.model_dump_json().encode()) > 2_000_000:
+            raise ValueError("normalized page exceeds storage limit")
+        return self
 
 
 class V3PageQuery(V3Model):

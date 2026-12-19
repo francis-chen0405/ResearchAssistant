@@ -16,7 +16,7 @@ from researchassistant.contracts.model_contracts import (
     ModelUsageMetadata,
 )
 from researchassistant.contracts.v3_actions import SourceRef
-from researchassistant.contracts.v3_capture import CaptureReceipt
+from researchassistant.contracts.v3_capture import CaptureFailure, CaptureReceipt
 from researchassistant.contracts.v3_common import (
     Digest,
     Round,
@@ -51,7 +51,15 @@ Stage = Literal[
     "citation",
 ]
 Priority = Literal["analysis", "extraction", "capture", "screen", "citation", "targeted", "broad"]
-PRIORITIES = ("analysis", "extraction", "capture", "screen", "citation", "targeted", "broad")
+PRIORITIES = (
+    "analysis",
+    "extraction",
+    "capture",
+    "screen",
+    "citation",
+    "targeted",
+    "broad",
+)
 ZERO = Decimal(0)
 
 
@@ -191,7 +199,11 @@ class Plan(V3Model):
             "source_selection",
         }:
             raise ValueError("invalid source queue")
-        if self.priority == "capture" and not stages <= {"capture", "extractor", "analyst"}:
+        if self.priority == "capture" and not stages <= {
+            "capture",
+            "extractor",
+            "analyst",
+        }:
             raise ValueError("invalid capture queue")
         if self.priority == "screen":
             if (
@@ -431,8 +443,11 @@ class BudgetLedger:
             ):
                 raise ValueError("underpriced citation")
         else:
+            if b.provider == "firecrawl" and w.number != 2:
+                raise ValueError("Firecrawl requires an eligible primary capture failure")
             budget = next(
-                (x for x in settings.budgets.acquisition_budgets if x.provider == b.provider), None
+                (x for x in settings.budgets.acquisition_budgets if x.provider == b.provider),
+                None,
             )
             if not budget:
                 raise ValueError("missing acquisition budget")
@@ -444,10 +459,14 @@ class BudgetLedger:
         for q in quotes:
             w = q.work
             if w.stage in {"extractor", "analyst"}:
-                for suffix, cap in (("calls", w.source_calls), ("tokens", w.source_tokens)):
+                for suffix, cap in (
+                    ("calls", w.source_calls),
+                    ("tokens", w.source_tokens),
+                ):
                     name = f"source/{w.owner}/{suffix}"
                     limits[name] = min(
-                        limits.get(name, self.limits.get(name, Decimal(cap))), Decimal(cap)
+                        limits.get(name, self.limits.get(name, Decimal(cap))),
+                        Decimal(cap),
                     )
             if w.stage == "scout":
                 limits[f"scout/{w.round_number}"] = Decimal(60)
@@ -581,7 +600,44 @@ class BudgetLedger:
             ):
                 if start:
                     raise ValueError("missing downstream protection")
-            if w.number == 2:
+            if w.number == 2 and w.stage == "capture":
+                previous = self.by_work.get(w.key.removesuffix("/2") + "/1")
+                finish = self.finishes.get(previous.physical_id) if previous else None
+                if (
+                    not previous
+                    or not finish
+                    or finish.state != "failed"
+                    or not finish.result_json
+                    or not isinstance(w.bound, ServiceBound)
+                    or w.bound.provider != "firecrawl"
+                ):
+                    raise ValueError("fallback requires a settled eligible capture failure")
+                failure = CaptureFailure.model_validate_json(finish.result_json)
+                configured = next(
+                    (
+                        b
+                        for b in self.run.settings.budgets.acquisition_budgets
+                        if b.provider == "firecrawl"
+                    ),
+                    None,
+                )
+                if (
+                    previous.quote.work.bound.request_sha256 != fingerprint(failure.request)
+                    or previous.quote.work.bound.provider != failure.request.provider
+                    or w.bound.request_sha256 != fingerprint(failure.firecrawl_input())
+                    or not configured
+                    or configured.max_requests != 1
+                    or configured.max_cost_usd <= 0
+                    or w.bound.max_cost_usd != configured.max_cost_usd
+                    or any(
+                        s.quote.work.stage == "capture"
+                        and s.quote.work.bound.provider == "firecrawl"
+                        for s in self.starts.values()
+                    )
+                    or (start and w.key not in self.holds)
+                ):
+                    raise ValueError("changed or exhausted Firecrawl fallback")
+            elif w.number == 2:
                 previous = self.by_work.get(w.key.removesuffix("/2") + "/1")
                 if (
                     not start

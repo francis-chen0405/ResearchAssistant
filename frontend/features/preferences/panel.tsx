@@ -74,7 +74,12 @@ function DraftPanel(props: PanelProps) {
     !props.modelOptions.choices.some(choice => choice.id === id && !choice.unavailable_reason));
   const blocked = configuration?.stage_checks?.find(check =>
     check.status === "blocked" && check.resource !== "credential");
-  const disabled = props.active || unresolved || !!blocked || offline || !configuration?.stage_checks;
+  const unsupportedRetrieval = draft.seedExpansionEnabled &&
+    draft.citationProviders?.some(id => !props.modelOptions.citation_providers?.some(p => p.id === id && p.available));
+  const firecrawlCost = draft.firecrawlMaxCostUsd ?? "0";
+  const invalidFirecrawlCost = !/^\d+(?:\.\d+)?$/.test(firecrawlCost) ||
+    !Number.isFinite(Number(firecrawlCost)) || Number(firecrawlCost) > 20;
+  const disabled = invalidFirecrawlCost || props.active || unresolved || !!blocked || !!unsupportedRetrieval || offline || !configuration?.stage_checks;
   return <SettingsContent {...props} settings={draft}
     configuration={configuration}
     active={props.active || saving}
@@ -87,8 +92,9 @@ function DraftPanel(props: PanelProps) {
     save={{
       submit: async () => { if (!disabled) await submit(); },
       saving, disabled, retry: offline ? refreshConfiguration : undefined,
-      message: saveError || error || (offline ? "Could not check settings." : unresolved ?
-        "Replace retired or unavailable choices in Models." : blocked && "Review the spending and token limits in Models."),
+      message: saveError || error || (invalidFirecrawlCost ? "Enter a Firecrawl estimate from 0 to 20 USD." : offline ? "Could not check settings." : unresolved ?
+        "Replace retired or unavailable choices in Models." : unsupportedRetrieval ?
+        "Review unavailable retrieval and citation options in Research defaults." : blocked && "Review the spending and token limits in Models."),
     }}
   />;
 }
@@ -193,13 +199,13 @@ function SettingsContent({
                 disabled={active}
               />
               {save && <RetrievalOptions settings={settings} modelOptions={modelOptions} onSettings={onSettings} disabled={active} />}
-              <Switch
+              {!save && <Switch
                 label="Crossref metadata enrichment"
                 description="Check DOI details for sources found. Crossref provides metadata only, not evidence."
                 checked={settings.useCrossref}
                 onChange={(value) => update("useCrossref", value)}
                 disabled={active}
-              />
+              />}
               <div className="setting">
                 <div className="setting-copy">
                   <strong>Scholarly search style</strong>
@@ -352,7 +358,7 @@ export function PageReader({
     <div className="setting page-reader">
       <div className="setting-copy">
         <strong>Page reader: {state}</strong>
-        <span>The local tool that opens and reads source pages. It starts automatically when research begins.</span>
+        <span>The local tool that opens and reads source pages. It starts automatically when research begins. External page-reading fallback is unavailable.</span>
       </div>
       <Button size="sm" disabled={active || service?.state === "wrong_service"} onClick={() => onService(ready ? "stop" : "start")}>
         {ready ? "Stop page reader" : "Start page reader"}

@@ -1,22 +1,27 @@
 """Offline source-flow boundary regression."""
 
 from pathlib import Path
+from typing import Never
 from uuid import uuid4
 
 import httpx
 import pytest
 from pydantic import SecretStr
-from researchassistant.contracts.research_discovery import ScoutBatch, ScoutDecision, ScoutItem
-from researchassistant.providers.config import ExaConfig
-from researchassistant.providers.exa import ExaSearchAdapter
-from researchassistant.research.v3_source_flow import SourceFlow
-
 from test_v3_coordinator import next_round, session
 from test_v3_scout import FakeScout
 
+from researchassistant.contracts.research_discovery import ScoutBatch, ScoutDecision, ScoutItem
+from researchassistant.contracts.scraping import ScrapeRequest
+from researchassistant.contracts.v3_actions import Action
+from researchassistant.providers.config import ExaConfig
+from researchassistant.providers.exa import ExaSearchAdapter
+from researchassistant.providers.llm import LLMRequest
+from researchassistant.providers.v3_budget import Work
+from researchassistant.research.v3_source_flow import SourceFlow
+
 
 class SkipScout(FakeScout):
-    def generate(self, request):
+    def generate(self, request: LLMRequest) -> ScoutBatch:
         self.sends += 1
         return ScoutBatch(
             run_id=request.run_id,
@@ -49,7 +54,7 @@ def test_skipped_page_completes_without_capture(tmp_path: Path) -> None:
         page = owner.page(search, adapter).result()
         scout = SkipScout(owner.budget)
 
-        def no_capture(*args):
+        def no_capture(*args: object) -> Never:
             raise AssertionError("skip must not capture")
 
         flow = SourceFlow(owner, scout, no_capture, None, no_capture)
@@ -57,10 +62,17 @@ def test_skipped_page_completes_without_capture(tmp_path: Path) -> None:
         assert scout.sends == 1
 
 
-@pytest.mark.parametrize("count,denied", [(1, False), (2, False), (2, True)])
+@pytest.mark.parametrize(
+    "count,denied,failed",
+    [(1, False, False), (2, False, False), (2, True, False), (2, False, True)],
+)
 def test_page_capture_analysis_and_replay(
-    tmp_path: Path, count: int, denied: bool, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, count: int, denied: bool, failed: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from test_v3_budget import Adapter
+    from test_v3_coordinator import capacity
+    from test_v3_grouped import judgment
+
     from researchassistant.contracts.v3_analysis import AnalysisResponse
     from researchassistant.contracts.v3_common import fingerprint
     from researchassistant.contracts.v3_findings import FindingsResponse
@@ -68,12 +80,8 @@ def test_page_capture_analysis_and_replay(
     from researchassistant.providers.config import CaptureConfig
     from researchassistant.providers.llm import LLMStage
 
-    from test_v3_budget import Adapter
-    from test_v3_coordinator import capacity
-    from test_v3_grouped import judgment
-
     class EmptyExtractor(Adapter):
-        def generate(self, request):
+        def generate(self, request: LLMRequest) -> FindingsResponse | AnalysisResponse:
             self.sends += 1
             if request.stage == LLMStage.EXTRACTOR:
                 return FindingsResponse(
@@ -135,8 +143,10 @@ def test_page_capture_analysis_and_replay(
         )
         captures = []
 
-        def fetch(req):
+        def fetch(req: httpx.Request) -> httpx.Response:
             captures.append(req)
+            if failed and len(captures) == 2:
+                return httpx.Response(404)
             return httpx.Response(
                 200,
                 headers={"content-type": "text/html"},
@@ -149,7 +159,7 @@ def test_page_capture_analysis_and_replay(
             host_resolver=lambda _: ("93.184.216.34",),
         )
 
-        def quote(action, index, request):
+        def quote(action: Action, index: int, request: ScrapeRequest) -> Work:
             base = capacity(owner.budget, 1).capture
             return base.model_copy(
                 update={
@@ -169,6 +179,16 @@ def test_page_capture_analysis_and_replay(
         scout = FakeScout(owner.budget)
         model = EmptyExtractor(owner.budget)
         flow = SourceFlow(owner, scout, lambda: model, acquisition, quote)
+        from researchassistant.research import v3_source_flow
+
+        batches: list[tuple[object, ...]] = []
+        analyze = v3_source_flow.analyze
+
+        def record_batch(budget, assignments, provider):
+            batches.append(assignments)
+            return analyze(budget, assignments, provider)
+
+        monkeypatch.setattr(v3_source_flow, "analyze", record_batch)
         if denied:
             from decimal import Decimal
 
@@ -177,7 +197,7 @@ def test_page_capture_analysis_and_replay(
 
             reserve = flow._reserve_capture
 
-            def limited(work, work_id):
+            def limited(work: Work, work_id: str) -> None:
                 if work.index == 1:
                     raise AdmissionDenied(
                         Shortfall(
@@ -192,20 +212,21 @@ def test_page_capture_analysis_and_replay(
                 reserve(work, work_id)
 
             monkeypatch.setattr(flow, "_reserve_capture", limited)
-        expected = count - int(denied)
+        expected = count - int(denied) - int(failed)
         first = flow.process_page(search, page, capacity=count)
         assert first.outcome == "settled" and len(first.source_ids) == expected
         assert len(set(first.source_ids)) == expected
+        assert len(batches) == 1 and len(batches[0]) == expected
         from researchassistant.contracts.v3_pursuit import Target
 
         assignment = owner.director.checkpoint().assignments[0]
         target = Target(url=assignment.source.work_id.removeprefix("url:"))
-        assert flow._existing_source(target, assignment.direction).source == assignment.source
+        assert flow._existing_source(target) == assignment
         assert flow.process_page(search, page, capacity=count) == first
-        assert len(captures) == expected and scout.sends == 1
+        assert len(captures) == expected + int(failed) and scout.sends == 1
         assert model.sends == 2 * expected
         assert owner.director.checkpoint().settlements
-        from researchassistant.providers.v3_budget import BudgetRebind
+        from researchassistant.providers.v3_budget import BudgetRebind, BudgetRelease
 
         with owner.budget._transaction() as (_, replay):
             rebinds = [e for e in replay.events.values() if isinstance(e, BudgetRebind)]
@@ -214,6 +235,11 @@ def test_page_capture_analysis_and_replay(
             assert transferred.source.source_id == first.source_ids[0]
             assert all(key in replay.budget.closed for key in transferred.keys)
             assert all(key not in replay.budget.holds for key in transferred.keys)
+            if failed:
+                assert any(
+                    isinstance(e, BudgetRelease) and e.reason == "capture_failed"
+                    for e in replay.events.values()
+                )
 
     with session(tmp_path / "capture.db", run_id) as (owner, _):
         scout = FakeScout(owner.budget)

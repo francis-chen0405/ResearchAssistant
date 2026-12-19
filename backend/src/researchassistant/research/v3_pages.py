@@ -17,14 +17,15 @@ from researchassistant.contracts.model_contracts import DiscoveryProvider
 from researchassistant.contracts.search import SearchRequest, SearchResponse, SearchResult
 from researchassistant.contracts.v3_actions import Action
 from researchassistant.contracts.v3_common import digest, fingerprint
+from researchassistant.contracts.v3_discovery import NormalizedPage
 from researchassistant.contracts.v3_excerpts import ExcerptReceipt
 from researchassistant.providers.discovery_transport import RequestKind, observe_physical_requests
 from researchassistant.providers.query_prices import request_cost
-from researchassistant.providers.search import page_parameters
+from researchassistant.providers.search import SearchProviderError, page_parameters
 from researchassistant.providers.v3_admission import RunBudget, ServiceResult
 from researchassistant.providers.v3_budget import ServiceBound, Work
 from researchassistant.providers.v3_excerpts import optional_request_fields, parse_excerpts
-from researchassistant.storage.v3_transactions import read_checkpoint
+from researchassistant.storage.v3_transactions import append, read_checkpoint
 
 
 class PageAdapter(Protocol):
@@ -388,11 +389,74 @@ def execute_page(
             for f in checkpoint.budget.finishes
         ):
             raise ValueError("deeper page lacks completed prior page")
+    normalized = _flag(budget, request.provider.value, "normalized_v1")
+    if normalized:
+        saved = next(
+            (
+                p
+                for p in checkpoint.pages
+                if p.owner == action.action_id and p.number == request.page_number
+            ),
+            None,
+        )
+        if saved:
+            if saved.request_sha256 != fingerprint(request):
+                raise ValueError("normalized discovery request changed")
+            return PageResult(
+                action,
+                PageMetadata(
+                    saved.results,
+                    saved.next_cursor,
+                    saved.provider_name,
+                    saved.provider_version,
+                    saved.adapter_version,
+                ),
+                saved.receipts,
+            )
+        # An interrupted parse can leave a settled charge without a usable page.
+        # Close this action as a service failure and let other owned work drain.
+        # Never retry the physical call or interpret a missing page as empty.
+        if any(
+            start.quote.work.stage == "page"
+            and start.quote.work.owner == action.action_id
+            and start.quote.work.index // 2 == request.page_number - 1
+            for start in checkpoint.budget.starts
+        ):
+            raise SearchProviderError("Discovery response was unavailable after interruption")
     observer = _Observer(budget, action, request, guard)
     with observe_physical_requests(observer):
         response = adapter.search(request)
     if not observer.observed:
         raise ValueError("adapter bypassed physical page accounting")
+    if normalized:
+        # Reuse the exact parsed records. A crash before this checkpoint must
+        # fail closed at the physical receipt, never repeat the provider call.
+        ledger = read_checkpoint(budget.path, budget.run.run_id).budget
+        calls = sorted(
+            (
+                s
+                for s in ledger.starts
+                if s.quote.work.stage == "page"
+                and s.quote.work.owner == action.action_id
+                and s.quote.work.index // 2 == request.page_number - 1
+            ),
+            key=lambda s: s.quote.work.index,
+        )
+        finishes = {f.physical_id: f for f in ledger.finishes}
+        page = NormalizedPage(
+            run=budget.run.ref,
+            owner=action.action_id,
+            number=request.page_number,
+            request_sha256=fingerprint(request),
+            finishes=tuple(fingerprint(finishes[s.physical_id]) for s in calls),
+            results=tuple(response.results),
+            next_cursor=response.next_cursor,
+            provider_name=response.provider_name,
+            provider_version=response.provider_version,
+            adapter_version=response.adapter_version,
+            receipts=tuple(observer.receipts),
+        )
+        append(budget.path, budget.run, page, budget.clock())
     return PageResult(
         action,
         PageMetadata(

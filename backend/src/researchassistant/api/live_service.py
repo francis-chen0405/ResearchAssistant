@@ -74,24 +74,36 @@ from researchassistant.api.live_progress import (
     snapshot_from_v2_result,
     snapshot_from_v3_checkpoint,
 )
-from researchassistant.api.profile_preflight import check_start_reservation
+from researchassistant.api.profile_preflight import check_v3_start_reservation
 from researchassistant.api.security import redact_text
-from researchassistant.common.pipeline_errors import ClaimMismatchError, FingerprintMismatchError
+from researchassistant.common.pipeline_errors import (
+    ClaimMismatchError,
+    FingerprintMismatchError,
+)
 from researchassistant.contracts.models import (
     DEFAULT_RESEARCH_CONTROLS,
     DiscoveryProvider,
     ResearchControls,
 )
 from researchassistant.contracts.provider_results import ProviderPipelineResult
+from researchassistant.contracts.research_policy import V2PipelineIdentity
 from researchassistant.contracts.v3_common import IncompatibleRun
+from researchassistant.contracts.v3_run import V3Run
 from researchassistant.platform_support.desktop_paths import application_data_dir
+from researchassistant.platform_support.desktop_settings import V3InterfaceSettings
 from researchassistant.platform_support.file_lock import FileLock
-from researchassistant.providers.config import ProviderConfigurationError, RunCeilings, WigoloConfig
+from researchassistant.providers.config import (
+    CaptureConfig,
+    ProviderConfigurationError,
+    RunCeilings,
+    WigoloConfig,
+)
 from researchassistant.providers.mimo_factory import MimoProviderFactoryConfig
 from researchassistant.providers.model_choices import (
     CONFIGURABLE_PROFILE_ID,
     DEFAULT_STAGE_MODELS,
     StageModelSelections,
+    V3StageModelSelections,
 )
 from researchassistant.providers.model_profiles import ProfileId, profile_environment
 from researchassistant.providers.v2_budget import (
@@ -112,9 +124,13 @@ from researchassistant.research.v2_orchestrator import (
     V2ProductionPipelineResult,
     configured_v2_providers,
     run_v2_production_pipeline,
+    run_v3_production_pipeline,
     v2_cancellation_requested,
 )
-from researchassistant.runtime.application_runtime import CLIExitCode, repository_identity
+from researchassistant.runtime.application_runtime import (
+    CLIExitCode,
+    repository_identity,
+)
 from researchassistant.storage.provider_history import inspect_provider_run
 from researchassistant.storage.run_cancellation import request_run_cancellation
 from researchassistant.storage.store import (
@@ -124,6 +140,7 @@ from researchassistant.storage.store import (
     read_provider_run_contract,
     read_run,
 )
+from researchassistant.storage.v3_transactions import saved_identity
 
 DEFAULT_LIVE_DB = application_data_dir() / "live-runs.sqlite3"
 
@@ -199,7 +216,7 @@ class LiveResearchController:
         *,
         discovery_providers: tuple[DiscoveryProvider, ...] | None = None,
         model_profile: ProfileId | None = None,
-        stage_models: StageModelSelections = DEFAULT_STAGE_MODELS,
+        stage_models: StageModelSelections | V3StageModelSelections = DEFAULT_STAGE_MODELS,
     ) -> str | None:
         selected_providers = (
             discovery_providers
@@ -241,7 +258,11 @@ class LiveResearchController:
     def _start(self, request: LiveRunRequest) -> LiveStartResult:
         if self._legacy_runner is not None:
             controls = request.research_controls.model_dump(mode="python")
-            for name in ("metadata_depth", "seed_expansion_enabled", "scholarly_search_mode"):
+            for name in (
+                "metadata_depth",
+                "seed_expansion_enabled",
+                "scholarly_search_mode",
+            ):
                 controls.pop(name, None)
             request = request.model_copy(
                 update={"research_controls": ResearchControls.model_validate(controls)}
@@ -277,23 +298,113 @@ class LiveResearchController:
                         "Wait for it to finish or use a different database file."
                     ),
                 )
+        database_lock = _DatabaseLock(db_path)
+        if not database_lock.acquire():
+            return LiveStartResult(
+                started=False,
+                run_id=run_id,
+                classification="duplicate_active",
+                message=(
+                    "Another application process owns this database worker lock. "
+                    "Use inspection to reconnect; no duplicate worker was started."
+                ),
+            )
         try:
-            selected_stage_models = (
-                request.stage_models if request.model_profile == CONFIGURABLE_PROFILE_ID else None
+            saved = (
+                saved_identity(db_path, run_id, requesting_v3=True)
+                if request.run_id is not None and self._legacy_runner is None
+                else None
             )
-            run_environment = profile_environment(
-                self._environment,
-                request.model_profile,
-                stage_models=selected_stage_models,
-            )
-            if request.model_profile is not None and self._legacy_runner is None:
-                check_start_reservation(request, self._environment)
-            wigolo = WigoloConfig(
-                base_url=run_environment.get("WIGOLO_BASE_URL", "http://127.0.0.1:8000")
-            )
-            if self._legacy_runner is None:
+            if isinstance(saved, V3Run) and saved.raw_claim != request.raw_claim:
+                raise IncompatibleRun("The saved V3 claim differs from the requested claim.")
+            resume_v2 = isinstance(saved, V2PipelineIdentity)
+            if resume_v2:
+                require_v2_resume_compatible(db_path, run_id)
+            if self._legacy_runner is None and not resume_v2:
+                # Unrecorded historical controls remain unchanged for V2 resumes.
+                # Fresh V3 runs require an explicit, frozen discovery policy.
+                controls = request.research_controls
+                request = request.model_copy(
+                    update={
+                        "research_controls": controls.model_copy(
+                            update={
+                                "seed_expansion_enabled": (
+                                    True
+                                    if controls.seed_expansion_enabled is None
+                                    else controls.seed_expansion_enabled
+                                ),
+                                "metadata_depth": controls.metadata_depth or 30,
+                                "scholarly_search_mode": controls.scholarly_search_mode
+                                or "lexical",
+                            }
+                        )
+                    }
+                )
+                if request.model_profile not in (None, CONFIGURABLE_PROFILE_ID):
+                    raise IncompatibleRun("Select the configurable V3 model profile.")
+                if request.crossref_enabled:
+                    raise IncompatibleRun("Crossref fallback is unavailable for V3 execution.")
+                raw_selections = request.stage_models.model_dump(mode="json")
+                if "gap_analysis" in raw_selections:
+                    raw_selections["research_director"] = raw_selections.pop("gap_analysis")
+                selections = V3StageModelSelections.model_validate(raw_selections)
+                V3InterfaceSettings(
+                    stageModels=selections,
+                    seedExpansionEnabled=request.research_controls.seed_expansion_enabled,
+                    semanticRetrieval=request.semantic_retrieval,
+                    citationProviders=request.citation_providers,
+                    firecrawlMaxCostUsd=format(request.firecrawl_max_cost_usd, "f"),
+                )
+                run_environment = profile_environment(
+                    self._environment, CONFIGURABLE_PROFILE_ID, stage_models=selections
+                )
+                check_v3_start_reservation(request, run_environment, selections)
+                if request.firecrawl_max_cost_usd:
+                    if not run_environment.get("FIRECRAWL_API_KEY", "").strip():
+                        raise IncompatibleRun("Firecrawl requires a saved API key.")
+                else:
+                    run_environment.pop("FIRECRAWL_API_KEY", None)
                 factory_config: MimoProviderFactoryConfig | V2ProductionFactoryConfig = (
                     V2ProductionFactoryConfig.from_environment(
+                        run_environment,
+                        repository_revision=repository_identity(),
+                        discovery_providers=request.research_controls.discovery_providers,
+                        stage_models=selections,
+                        wigolo=CaptureConfig(
+                            base_url=run_environment.get("WIGOLO_BASE_URL", "http://127.0.0.1:8000")
+                        ),
+                        ceilings=V2RunCeilings(
+                            max_physical_calls=request.max_llm_calls,
+                            max_total_tokens=request.max_tokens,
+                            max_total_cost_usd=request.max_cost_usd,
+                        ),
+                        crossref_enabled=False,
+                        research_controls=request.research_controls,
+                    )
+                )
+            else:
+                if resume_v2:
+                    raw_selections = request.stage_models.model_dump(mode="json")
+                    if "research_director" in raw_selections:
+                        raw_selections["gap_analysis"] = raw_selections.pop("research_director")
+                    selected_stage_models = StageModelSelections.model_validate(raw_selections)
+                else:
+                    selected_stage_models = None
+                    if request.model_profile == CONFIGURABLE_PROFILE_ID:
+                        raw_selections = request.stage_models.model_dump(mode="json")
+                        if "research_director" in raw_selections:
+                            raw_selections["gap_analysis"] = raw_selections.pop("research_director")
+                        selected_stage_models = StageModelSelections.model_validate(raw_selections)
+                run_environment = profile_environment(
+                    self._environment,
+                    request.model_profile,
+                    stage_models=selected_stage_models,
+                )
+                wigolo = WigoloConfig(
+                    base_url=run_environment.get("WIGOLO_BASE_URL", "http://127.0.0.1:8000")
+                )
+                if self._legacy_runner is None:
+                    factory_config = V2ProductionFactoryConfig.from_environment(
                         run_environment,
                         repository_revision=repository_identity(),
                         discovery_providers=request.research_controls.discovery_providers,
@@ -307,20 +418,20 @@ class LiveResearchController:
                         crossref_enabled=request.crossref_enabled,
                         research_controls=request.research_controls,
                     )
-                )
-            else:
-                factory_config = MimoProviderFactoryConfig.from_environment(
-                    run_environment,
-                    repository_revision=repository_identity(),
-                    wigolo=wigolo,
-                    ceilings=RunCeilings(
-                        max_tokens=request.max_tokens,
-                        max_cost_usd=request.max_cost_usd,
-                        max_llm_calls=request.max_llm_calls,
-                    ),
-                    research_controls=request.research_controls,
-                )
+                else:
+                    factory_config = MimoProviderFactoryConfig.from_environment(
+                        run_environment,
+                        repository_revision=repository_identity(),
+                        wigolo=wigolo,
+                        ceilings=RunCeilings(
+                            max_tokens=request.max_tokens,
+                            max_cost_usd=request.max_cost_usd,
+                            max_llm_calls=request.max_llm_calls,
+                        ),
+                        research_controls=request.research_controls,
+                    )
         except Exception as exc:
+            database_lock.release()
             snapshot = self._early_snapshot(
                 request,
                 run_id,
@@ -336,41 +447,9 @@ class LiveResearchController:
                 classification="configuration_error",
                 message=snapshot.message,
             )
-
-        database_lock = _DatabaseLock(db_path)
-        if not database_lock.acquire():
-            return LiveStartResult(
-                started=False,
-                run_id=run_id,
-                classification="duplicate_active",
-                message=(
-                    "Another application process owns this database worker lock. "
-                    "Use inspection to reconnect; no duplicate worker was started."
-                ),
-            )
-        if request.run_id is not None and self._legacy_runner is None:
-            try:
-                require_v2_resume_compatible(db_path, run_id)
-            except (IncompatibleRun, DatabaseCompatibilityError, SQLiteError, OSError) as exc:
-                database_lock.release()
-                snapshot = self._early_snapshot(
-                    request,
-                    run_id,
-                    "configuration_error",
-                    CLIExitCode.CONFIGURATION_ERROR,
-                    self._redact(exc),
-                )
-                with self._lock:
-                    self._remember_early_result_locked(key, snapshot)
-                return LiveStartResult(
-                    started=False,
-                    run_id=run_id,
-                    classification="configuration_error",
-                    message=snapshot.message,
-                )
-            except BaseException:
-                database_lock.release()
-                raise
+        except BaseException:
+            database_lock.release()
+            raise
         with self._lock:
             if self._shutdown_requested.is_set():
                 database_lock.release()
@@ -662,6 +741,35 @@ class LiveResearchController:
         try:
             if isinstance(factory_config, V2ProductionFactoryConfig):
                 bundle = build_v2_production_bundle(factory_config)
+                if isinstance(factory_config.routing.stage_models, V3StageModelSelections):
+                    selections = factory_config.routing.stage_models
+                    preferences = V3InterfaceSettings(
+                        stageModels=selections,
+                        seedExpansionEnabled=request.research_controls.seed_expansion_enabled,
+                        semanticRetrieval=request.semantic_retrieval,
+                        citationProviders=request.citation_providers,
+                        firecrawlMaxCostUsd=str(request.firecrawl_max_cost_usd),
+                    )
+                    run_v3_production_pipeline(
+                        request.raw_claim,
+                        db_path=Path(request.db_path),
+                        run_id=run_id,
+                        directions=request.directions,
+                        controls=request.research_controls,
+                        preferences=preferences,
+                        factory=factory_config,
+                        bundle=bundle,
+                        citation_credentials=self._environment,
+                        cancellation_requested=lambda: (
+                            self._shutdown_requested.is_set()
+                            or v2_cancellation_requested(request.db_path, run_id)
+                        ),
+                        _database_lock_owned=True,
+                    )
+                    snapshot = self._persisted_snapshot(request.db_path, run_id)
+                    if snapshot is None:
+                        raise RuntimeError("V3 worker finished without a saved manifest")
+                    return snapshot
                 result = run_v2_production_pipeline(
                     request.raw_claim,
                     db_path=request.db_path,
@@ -699,9 +807,21 @@ class LiveResearchController:
             return self._snapshot_from_result(legacy_result)
         except ClaimMismatchError as exc:
             return self._early_snapshot(
-                request, run_id, "invalid_input", CLIExitCode.INVALID_INPUT, self._redact(exc)
+                request,
+                run_id,
+                "invalid_input",
+                CLIExitCode.INVALID_INPUT,
+                self._redact(exc),
             )
         except FingerprintMismatchError as exc:
+            return self._early_snapshot(
+                request,
+                run_id,
+                "configuration_error",
+                CLIExitCode.CONFIGURATION_ERROR,
+                self._redact(exc),
+            )
+        except IncompatibleRun as exc:
             return self._early_snapshot(
                 request,
                 run_id,
@@ -719,7 +839,11 @@ class LiveResearchController:
             )
         except ValueError as exc:
             return self._early_snapshot(
-                request, run_id, "invalid_input", CLIExitCode.INVALID_INPUT, self._redact(exc)
+                request,
+                run_id,
+                "invalid_input",
+                CLIExitCode.INVALID_INPUT,
+                self._redact(exc),
             )
         except Exception as exc:
             return self._early_snapshot(

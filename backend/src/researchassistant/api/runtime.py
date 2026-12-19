@@ -25,7 +25,11 @@ from researchassistant.platform_support.credential_store import (
     load_saved_credentials_into_environment,
     save_credentials,
 )
-from researchassistant.providers.model_choices import DEFAULT_STAGE_MODELS, StageModelSelections
+from researchassistant.providers.model_choices import (
+    DEFAULT_STAGE_MODELS,
+    StageModelSelections,
+    V3StageModelSelections,
+)
 from researchassistant.providers.model_profiles import ProfileId
 
 
@@ -37,7 +41,7 @@ class ControllerBoundary(Protocol):
         *,
         discovery_providers: tuple[DiscoveryProvider, ...] | None = None,
         model_profile: ProfileId | None = None,
-        stage_models: StageModelSelections = DEFAULT_STAGE_MODELS,
+        stage_models: StageModelSelections | V3StageModelSelections = DEFAULT_STAGE_MODELS,
     ) -> str | None: ...
 
     def start(self, request: LiveRunRequest) -> LiveStartResult: ...

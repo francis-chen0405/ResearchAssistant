@@ -20,6 +20,7 @@ from researchassistant.contracts.v3_pursuit import Pursuit
 from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
 from researchassistant.providers.v3_admission import RunBudget, ServiceResult
 from researchassistant.providers.v3_budget import Work
+from researchassistant.providers.v3_firecrawl import V3FirecrawlAdapter
 from researchassistant.storage import v3_transactions as journal
 
 
@@ -99,6 +100,8 @@ def capture_link(
     work: Work,
     adapter: WigoloAcquisitionAdapter,
     request: ScrapeRequest,
+    *,
+    fallback: V3FirecrawlAdapter | None = None,
 ) -> ServiceResult:
     """Only a settled Scout retrieve decision can authorize linked capture."""
     state = journal.read_checkpoint(budget.path, budget.run.run_id)
@@ -113,4 +116,4 @@ def capture_link(
         or work.index != 0
     ):
         raise ValueError("unowned linked capture")
-    return capture_source(budget, work, adapter, request)
+    return capture_source(budget, work, adapter, request, fallback=fallback)

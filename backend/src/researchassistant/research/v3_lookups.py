@@ -26,13 +26,18 @@ from researchassistant.contracts.v3_pursuit import Lead, Pursuit, Status, Target
 from researchassistant.providers.bounded_network import DeadlineHTTPTransport
 from researchassistant.providers.discovery_transport import bounded_send
 from researchassistant.providers.search import SearchProviderError
-from researchassistant.providers.v3_admission import AdmissionDenied, RunBudget, ServiceResult
+from researchassistant.providers.v3_admission import (
+    AdmissionDenied,
+    RunBudget,
+    ServiceResult,
+)
 from researchassistant.providers.v3_budget import Plan, ServiceBound
 from researchassistant.providers.v3_citation_adapters import endpoint
 from researchassistant.providers.v3_citations import (
     METHODS,
     choose_method,
     lookup_work,
+    normalize_response,
     receipt,
     request_hash,
 )
@@ -53,7 +58,8 @@ def _send(
     q = intent.lookup
     url, params = endpoint(q)
     key = credentials.get(
-        {"pubmed": "PUBMED_API_KEY", "openalex": "OPENALEX_API_KEY"}.get(q.provider, ""), ""
+        {"pubmed": "PUBMED_API_KEY", "openalex": "OPENALEX_API_KEY"}.get(q.provider, ""),
+        "",
     ).strip()
     if key:
         params["api_key"] = key
@@ -72,7 +78,8 @@ def _send(
     if resp.status_code in (429, 503):
         retry = resp.headers.get("retry-after", "")
         b.scheduler.overload(
-            "provider:" + q.provider, float(retry) if retry.isdigit() and len(retry) < 7 else 0
+            "provider:" + q.provider,
+            float(retry) if retry.isdigit() and len(retry) < 7 else 0,
         )
     # No request metadata, upstream headers, errors or reflected credentials in the journal.
     body = resp.content if resp.status_code == 200 else b""
@@ -81,7 +88,13 @@ def _send(
         and key.encode() in body
         or any(
             t in body.lower()
-            for t in (b"authorization", b"api_key", b"access_token", b"set-cookie", b'"abstract"')
+            for t in (
+                b"authorization",
+                b"api_key",
+                b"access_token",
+                b"set-cookie",
+                b'"abstract"',
+            )
         )
     ):
         body = b""
@@ -107,7 +120,7 @@ def _send(
     return ServiceResult(
         state="failed" if parsed.status in {"provider_failure", "rate_limited"} else "completed",
         cost_usd=fee,
-        result_json=raw.model_dump_json(),
+        result_json=normalize_response(intent, raw).model_dump_json(),
     )
 
 
@@ -166,7 +179,8 @@ def lookup(
     )
     work = lookup_work(intent)
     existing = next(
-        (i for i in cp.lookups if isinstance(i, LookupIntent) and i.owner == intent.owner), None
+        (i for i in cp.lookups if isinstance(i, LookupIntent) and i.owner == intent.owner),
+        None,
     )
     if existing and existing != intent:
         return skip("duplicate", q)
@@ -207,7 +221,8 @@ def lookup(
     else:
         try:
             choice = b.choose(
-                (Plan(priority="citation", steps=(work,)),), plan_id=uuid5(intent.owner, "hold")
+                (Plan(priority="citation", steps=(work,)),),
+                plan_id=uuid5(intent.owner, "hold"),
             )
             if not choice.hold:
                 return skip("budget", q)
@@ -230,7 +245,10 @@ def lookup(
                 return skip("interrupted", q)
             value = result.result_json
         except AdmissionDenied as error:
-            return skip("interrupted" if error.reason.reason == "unknown_outcome" else "budget", q)
+            return skip(
+                "interrupted" if error.reason.reason == "unknown_outcome" else "budget",
+                q,
+            )
     parsed = receipt(intent, value)
     journal.append(b.path, b.run, parsed, b.clock())
     return parsed
@@ -321,7 +339,10 @@ def expand(
 
     def stop(reason: Status) -> tuple[Pursuit, ...]:
         journal.append(
-            b.path, b.run, LookupSkip(parent=parent, relation=relation, status=reason), b.clock()
+            b.path,
+            b.run,
+            LookupSkip(parent=parent, relation=relation, status=reason),
+            b.clock(),
         )
         return local
 

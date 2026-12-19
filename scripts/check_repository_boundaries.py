@@ -58,7 +58,13 @@ def root_layout_violations(root: Path) -> list[str]:
     return [
         f"unsupported tracked root owner: {name}"
         for name in sorted(
-            {path.split("/", 1)[0] for path in tracked if path and (root / path).exists()}
+            {
+                path.split("/", 1)[0]
+                for path in tracked
+                # Only the tracked ignore rule is repository metadata. Never allow
+                # local graph indexes, sockets or other files under this owner.
+                if path and path != ".codegraph/.gitignore" and (root / path).exists()
+            }
         )
         if name not in SUPPORTED_ROOT_FILES | SUPPORTED_ROOT_DIRECTORIES
     ]

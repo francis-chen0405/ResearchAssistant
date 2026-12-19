@@ -330,9 +330,9 @@ including retained query/gap provenance without fabricated recommendations.
 
 ### V3 integration readiness
 
-`test_v3_production_guard.py` verifies that the ordinary V2 executor rejects V3
-routes and that API/CLI admission refuses a staged V3 resume before constructing
-provider bundles, preserving the saved manifest for read-only inspection.
+`test_v3_production_guard.py` checks that the V2 executor rejects V3 routes
+and that a changed V3 claim fails before API provider construction.
+
 `test_v3_release.py` covers internal six-round parity, forged publication rejection,
 durable cancellation before release, transactional interruption, history and all
 three export formats. `test_v3_restart.py` and `test_v3_budget.py` cover durable
@@ -340,10 +340,12 @@ intents, partial group recovery, retained unknown exposure and replay. These are
 internal component compositions, not ordinary fresh V3 product acceptance.
 `test_v3_production_composition.py` drives the real factory/route adapters with
 offline HTTP doubles from V3 Settings, through the journal and Markdown export.
+It checks a linked capture, disabled expansion, a Director stop and a mixed
+Exa/OpenAlex round with one request per provider and separate cost receipts.
 `test_v3_source_flow.py` covers one/two distinct captures, atomic reservation
 transfer and exact replay; `test_v3_frontier_driver.py` covers interruption after
-a physical page and restart without retransmission. These do not activate V3 or
-prove its throughput on the ordinary API/CLI.
+a physical page and restart without retransmission. The offline CLI case covers interrupted startup and
+exact restart. These checks do not measure live throughput.
 `test_distribution_resources.py` checks complete retrieval resources and isolated
 missing-model/corrupt-tokenizer cases. `test_v3_comparison_v1.py` exercises the
 synthetic-only frozen comparison arithmetic; it cannot attest eligible research

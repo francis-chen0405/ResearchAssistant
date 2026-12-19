@@ -97,6 +97,10 @@ def read_preferences(path: Path | None = None) -> Preferences:
     if not path.exists():
         return Preferences()
     payload: object = json.loads(path.read_text(encoding="utf-8"))
+    return _legacy_preferences_from_payload(payload)
+
+
+def _legacy_preferences_from_payload(payload: object) -> Preferences:
     if isinstance(payload, dict):
         interface = payload.get("interface")
         if isinstance(interface, dict):
@@ -169,6 +173,15 @@ class V3InterfaceSettings(InterfaceSettings):
     stageModels: V3SavedStageModels = Field(default_factory=V3SavedStageModels)
     settingsVersion: Literal["research-settings-1"] = "research-settings-1"
     semanticRetrieval: StrictBool = True
+    firecrawlMaxCostUsd: str = Field(default="0", pattern=r"^\d+(?:\.\d+)?$")
+
+    @field_validator("firecrawlMaxCostUsd")
+    @classmethod
+    def validate_firecrawl_cost(cls, value: str) -> str:
+        if Decimal(value) > Decimal("20"):
+            raise ValueError("Firecrawl estimated request cost must be at most $20")
+        return value
+
     citationProviders: tuple[CitationProvider, ...] = ()
     revision: int = Field(default=0, ge=0, strict=True)
 
@@ -212,6 +225,10 @@ def read_v3_preferences(path: Path) -> V3Preferences:
     if not path.exists():
         return V3Preferences()
     payload: object = json.loads(path.read_text(encoding="utf-8"))
+    return _v3_preferences_from_payload(payload)
+
+
+def _v3_preferences_from_payload(payload: object) -> V3Preferences:
     if isinstance(payload, dict) and isinstance(payload.get("interface"), dict):
         interface = payload["interface"]
         if (
@@ -223,6 +240,43 @@ def read_v3_preferences(path: Path) -> V3Preferences:
     if "settingsVersion" in result.interface.model_fields_set:
         result.interface.require_complete_save()
     return result
+
+
+def read_provider_preferences(path: Path | None = None) -> Preferences | V3Preferences:
+    """Read the stored format without converting legacy preferences on disk."""
+    path = path or application_data_dir() / "preferences.json"
+    if not path.exists():
+        return Preferences()
+    payload: object = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(payload, dict):
+        interface = payload.get("interface")
+        if isinstance(interface, dict) and "settingsVersion" in interface:
+            return _v3_preferences_from_payload(payload)
+    return _legacy_preferences_from_payload(payload)
+
+
+def update_provider_settings(
+    provider_settings: dict[str, str], *, path: Path | None = None
+) -> Preferences | V3Preferences:
+    """Merge non-secret provider settings while preserving the stored format and revision."""
+    path = path or application_data_dir() / "preferences.json"
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = FileLock(path.with_suffix(".lock"))
+    if not lock.acquire(blocking=True):
+        raise RuntimeError("Preferences are busy in another process")
+    try:
+        previous = read_provider_preferences(path)
+        merged = {**previous.provider_settings, **provider_settings}
+        if isinstance(previous, V3Preferences):
+            result: Preferences | V3Preferences = V3Preferences(
+                interface=previous.interface, provider_settings=merged
+            )
+        else:
+            result = Preferences(interface=previous.interface, provider_settings=merged)
+        _write_preferences(path, result)
+        return result
+    finally:
+        lock.release()
 
 
 def update_v3_preferences(*, path: Path, interface: V3InterfaceSettings) -> V3Preferences:

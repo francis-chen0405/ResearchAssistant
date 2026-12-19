@@ -26,6 +26,8 @@ from researchassistant.contracts.models import (
     Stage,
 )
 from researchassistant.contracts.provider_results import ProviderPipelineResult, ProviderRunStatus
+from researchassistant.contracts.research_policy import V2PipelineIdentity
+from researchassistant.providers.model_choices import V3StageModelSelections
 from researchassistant.research.v2_orchestrator import (
     V2ProductionPipelineResult,
     V2ProductionState,
@@ -124,7 +126,7 @@ def _request(tmp_path: Path, run_id: UUID) -> LiveRunRequest:
 
 
 @pytest.mark.core
-def test_cli_defaults_to_v2_even_when_legacy_compatibility_name_is_rebound(
+def test_cli_defaults_to_v3_even_when_legacy_compatibility_name_is_rebound(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     environment = _environment()
@@ -157,12 +159,12 @@ def test_cli_defaults_to_v2_even_when_legacy_compatibility_name_is_rebound(
         bundle_calls.append(config)
         return bundle
 
-    def run_v2(raw_claim: str, **kwargs: object) -> V2ProductionPipelineResult:
+    def run_v3(raw_claim: str, **kwargs: object) -> None:
         pipeline_calls.append((raw_claim, kwargs))
-        return _v2_result(str(kwargs["db_path"]), UUID(str(kwargs["run_id"])), raw_claim)
 
     monkeypatch.setattr(cli, "build_v2_production_bundle", build_bundle)
-    monkeypatch.setattr(cli, "run_v2_production_pipeline", run_v2)
+    monkeypatch.setattr(cli, "run_v3_production_pipeline", run_v3)
+    monkeypatch.setattr(cli, "_inspect_run_command", lambda path, run_id: CLIExitCode.RUNNING)
 
     run_id = uuid4()
     result = cli.main(
@@ -170,11 +172,11 @@ def test_cli_defaults_to_v2_even_when_legacy_compatibility_name_is_rebound(
         identity_provider=lambda: IDENTITY,
     )
 
-    assert result == CLIExitCode.FAILED
+    assert result == CLIExitCode.RUNNING
     assert legacy_calls == []
     assert len(bundle_calls) == 1
     assert bundle_calls[0].routing.repository_revision == IDENTITY
-    assert bundle_calls[0].routing.stage_models == DEFAULT_STAGE_MODELS
+    assert bundle_calls[0].routing.stage_models == V3StageModelSelections()
     assert (
         bundle_calls[0].routing.configuration_for_stage(LLMStage.SCOUT).route.physical_model
         == "gpt-6-luna"
@@ -184,8 +186,46 @@ def test_cli_defaults_to_v2_even_when_legacy_compatibility_name_is_rebound(
     assert raw_claim == CLAIM
     assert kwargs["run_id"] == run_id
     assert kwargs["directions"] == ResearchDirections(support_enabled=True, challenge_enabled=False)
-    assert kwargs["discovery_providers"] == (DiscoveryProvider.EXA, DiscoveryProvider.OPENALEX)
-    assert kwargs["ceilings"] == bundle_calls[0].ceilings
+    assert kwargs["factory"] == bundle_calls[0]
+    assert kwargs["bundle"] is bundle
+    assert kwargs["controls"].discovery_providers == (
+        DiscoveryProvider.EXA,
+        DiscoveryProvider.OPENALEX,
+    )
+    assert kwargs["_database_lock_owned"] is True
+
+
+def test_cli_resumes_v2_with_its_original_routes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import researchassistant.storage.v3_transactions as transactions
+
+    for name, value in _environment().items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("LUNA_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("LUNA_MODEL", "gpt-6-luna")
+    monkeypatch.setattr(
+        transactions, "saved_identity", lambda *args, **kwargs: V2PipelineIdentity()
+    )
+    monkeypatch.setattr(cli, "require_v2_resume_compatible", lambda *args: None)
+    monkeypatch.setattr(
+        cli,
+        "build_v2_production_bundle",
+        lambda config: SimpleNamespace(search_providers={}, wigolo=None, firecrawl=None, llm=None),
+    )
+    calls: list[dict[str, object]] = []
+
+    def run_v2(raw_claim: str, **kwargs: object) -> V2ProductionPipelineResult:
+        calls.append(kwargs)
+        return _v2_result(str(kwargs["db_path"]), UUID(str(kwargs["run_id"])), raw_claim)
+
+    monkeypatch.setattr(cli, "run_v2_production_pipeline", run_v2)
+    result = cli.main(
+        _cli_argv(tmp_path / "v2.sqlite3", uuid4()), identity_provider=lambda: IDENTITY
+    )
+    assert result == CLIExitCode.FAILED
+    assert len(calls) == 1
+    assert calls[0]["routing_config"].stage_models == DEFAULT_STAGE_MODELS
 
 
 @pytest.mark.core
@@ -318,51 +358,58 @@ def test_cli_explicit_legacy_runner_receives_legacy_configuration_and_identity(
 
 
 @pytest.mark.core
-def test_live_controller_default_configures_and_starts_v2(
+def test_live_controller_default_configures_and_starts_v3(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     environment = _environment()
+    environment.update(
+        MIMO_BASE_URL="https://api.xiaomimimo.com/v1",
+        LUNA_BASE_URL="https://api.openai.com/v1",
+        LUNA_MODEL="gpt-6-luna",
+    )
     bundle_calls: list[V2ProductionFactoryConfig] = []
     pipeline_calls: list[dict[str, object]] = []
+    pipeline_started = Event()
     bundle = SimpleNamespace(
-        search_providers={DiscoveryProvider.EXA: object(), DiscoveryProvider.OPENALEX: object()},
-        wigolo=object(),
-        firecrawl=None,
-        crossref_resolver=None,
-        llm=object(),
+        search_providers={}, wigolo=object(), firecrawl=None, crossref_resolver=None, llm=object()
     )
 
     def build_bundle(config: V2ProductionFactoryConfig) -> SimpleNamespace:
         bundle_calls.append(config)
         return bundle
 
-    def run_v2(raw_claim: str, **kwargs: object) -> V2ProductionPipelineResult:
+    def run_v3(raw_claim: str, **kwargs: object) -> None:
         pipeline_calls.append({"raw_claim": raw_claim, **kwargs})
-        return _v2_result(str(kwargs["db_path"]), UUID(str(kwargs["run_id"])), raw_claim)
+        pipeline_started.set()
+        raise RuntimeError("offline dispatch observed")
 
     monkeypatch.setattr(live_service, "build_v2_production_bundle", build_bundle)
-    monkeypatch.setattr(live_service, "run_v2_production_pipeline", run_v2)
+    monkeypatch.setattr(live_service, "run_v3_production_pipeline", run_v3)
     monkeypatch.setattr(live_service, "repository_identity", lambda: IDENTITY)
 
     controller = live_service.LiveResearchController(environment=environment)
     try:
         request = _request(tmp_path, uuid4())
-        assert (
-            controller.configuration_message(
-                discovery_providers=request.research_controls.discovery_providers
-            )
-            is None
-        )
         start = controller.start(request)
-        assert start.started is True
-        assert len(bundle_calls) == 1
-        assert len(pipeline_calls) == 1
+        assert start.started is True, start.message
+        assert pipeline_started.wait(5)
+        assert len(bundle_calls) == len(pipeline_calls) == 1
+        assert bundle_calls[0].routing.stage_models == V3StageModelSelections()
+        assert bundle_calls[0].firecrawl is None
         call = pipeline_calls[0]
         assert call["raw_claim"] == CLAIM
         assert call["run_id"] == start.run_id
         assert call["directions"] == request.directions
-        assert call["discovery_providers"] == request.research_controls.discovery_providers
-        assert call["ceilings"] == bundle_calls[0].ceilings
+        assert call["controls"] == request.research_controls.model_copy(
+            update={
+                "seed_expansion_enabled": True,
+                "metadata_depth": 30,
+                "scholarly_search_mode": "lexical",
+            }
+        )
+        assert call["factory"] == bundle_calls[0]
+        assert call["bundle"] is bundle
+        assert call["_database_lock_owned"] is True
     finally:
         assert controller.shutdown(timeout=5)
 

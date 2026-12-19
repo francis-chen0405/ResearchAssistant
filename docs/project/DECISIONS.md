@@ -758,15 +758,22 @@ manifest update shares the journal transaction. A rank-only checkpoint cannot
 authorize export. Replay reconstructs publication before trusting the text, and
 recovery can restore the completion marker without starting research.
 
+## Internal V3 discovery and linked work
+
+The budget owner funds a prefix of the proposed pages. Preserve Planner order
+within each provider and direction, taking one query from each lane per pass.
+A provider with a one-request limit can otherwise prevent another provider
+from receiving its first page. Keep local reference acquisition under the
+parent page until its children settle. Resolve existing assignments through
+the journal's validated visit table across search directions. Unscreened
+metadata cannot establish an alias or merge two assigned works.
+
 ## Fresh execution cutover boundary
 
-Settings preflight and the ability to read a saved V3 journal do not grant
-production execution authority. Until the existing run owner drives the V3
-discovery-to-release lifecycle under its shared lock, scheduler and accounting
-journal, keep normal desktop/API/CLI research on the existing V2 policy. Do
-not label a V2 run as V3 or execute V2 stages using V3 model routes. A supplied
-run ID is checked under the database lock before normal API/CLI provider
-construction; exact V2 claim and executable checks remain in the orchestrator.
-No user-visible mode switch is introduced. A durable cancellation request
-prevents the V3 release transaction from completing the manifest even if an
-in-memory cancellation callback has not yet observed it.
+Use the same V3 runner for fresh desktop, API and CLI research. Select the
+saved run family under the database lock before constructing providers.
+Keep V2 stages and model routes together for compatible historical resumes.
+The product has no version switch. Save bounded normalized pages for recovery
+without granting permission to retain raw provider responses. Unknown
+transport outcomes block redispatch. A durable cancellation request prevents
+the release transaction from completing the manifest.

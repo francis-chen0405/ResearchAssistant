@@ -4,6 +4,7 @@ import argparse
 import sqlite3
 import sys
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation
 from os import environ, urandom
 from pathlib import Path
@@ -13,10 +14,16 @@ from pydantic import ValidationError as PydanticValidationError
 
 import researchassistant.runtime.application_runtime as application_runtime
 from researchassistant.agents.v2_final_output import render_v2_final_output
-from researchassistant.api.live_progress import snapshot_from_v2_progress, snapshot_from_v2_result
+from researchassistant.api.live_progress import (
+    snapshot_from_v2_progress,
+    snapshot_from_v2_result,
+)
 
 # Retain the historical symbol as an explicit compatibility seam for callers and tests.
-from researchassistant.common.pipeline_errors import ClaimMismatchError, FingerprintMismatchError
+from researchassistant.common.pipeline_errors import (
+    ClaimMismatchError,
+    FingerprintMismatchError,
+)
 from researchassistant.contracts.models import (
     V2_PIPELINE_IDENTITY,
     V2_POLICY_IDENTITY,
@@ -29,14 +36,22 @@ from researchassistant.contracts.models import (
     ResearchFocus,
     ResearchMode,
 )
-from researchassistant.contracts.provider_results import ProviderPipelineResult, ProviderRunStatus
+from researchassistant.contracts.provider_results import (
+    ProviderPipelineResult,
+    ProviderRunStatus,
+)
 from researchassistant.contracts.v3_common import IncompatibleRun
-from researchassistant.evidence.brief_export import BriefExportFormat, export_released_brief
+from researchassistant.contracts.v3_run import V3Run
+from researchassistant.evidence.brief_export import (
+    BriefExportFormat,
+    export_released_brief,
+)
 from researchassistant.platform_support.desktop_settings import (
     CitationProvider,
     V3InterfaceSettings,
 )
 from researchassistant.providers.config import (
+    CaptureConfig,
     ProviderConfigurationError,
     RunCeilings,
     WigoloConfig,
@@ -68,6 +83,7 @@ from researchassistant.research.v2_orchestrator import (
     V2ProductionState,
     configured_v2_providers,
     run_v2_production_pipeline,
+    run_v3_production_pipeline,
     v2_cancellation_requested,
 )
 from researchassistant.runtime.application_runtime import CLIExitCode as CLIExitCode
@@ -84,6 +100,17 @@ from researchassistant.storage.store import (
 
 class CLIArgumentError(ValueError):
     """Invalid command-line input without argparse's process-level exit."""
+
+
+_TEXT_PROVIDER_FIELDS = {
+    "exa": "useExa",
+    "openalex": "useOpenAlex",
+    "arxiv": "useArxiv",
+    "pubmed": "usePubmed",
+    "serper": "useSerper",
+    "serpsearch": "useSerpSearch",
+    "brave": "useBrave",
+}
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -126,8 +153,13 @@ def main(
     if args.command == "import-history":
         return _import_history_command(args.source_path, args.destination_dir)
     if args.command == "record-report-review":
-        from researchassistant.api.application_services.result_reads import read_evidence
-        from researchassistant.evidence.report_review import V2ReportStudyReview, record_review
+        from researchassistant.api.application_services.result_reads import (
+            read_evidence,
+        )
+        from researchassistant.evidence.report_review import (
+            V2ReportStudyReview,
+            record_review,
+        )
 
         try:
             review = V2ReportStudyReview.model_validate_json(args.review_path.read_text())
@@ -182,14 +214,14 @@ def _build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="STAGE=CHOICE",
-        help="Choose one of the six supported models for a research stage; repeat per stage.",
+        help="Choose a supported model and effort for a research stage; repeat per stage.",
     )
     live_run.add_argument(
         "--metadata-depth",
         type=int,
         choices=(10, 20, 30, 50),
         default=None,
-        help="Metadata search depth (default 50), subject to provider budgets.",
+        help="Metadata search depth (default 30), subject to provider budgets.",
     )
     live_run.add_argument(
         "--seed-expansion",
@@ -202,6 +234,24 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=("lexical", "semantic", "auto"),
         default=None,
         help="Scholarly query mode (default lexical).",
+    )
+    live_run.add_argument(
+        "--semantic-retrieval",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Enable semantic source retrieval (default enabled).",
+    )
+    live_run.add_argument(
+        "--text-provider",
+        action="append",
+        choices=list(_TEXT_PROVIDER_FIELDS),
+        help="Select a text discovery provider; repeat to select multiple providers.",
+    )
+    live_run.add_argument("--citation-provider", action="append", choices=list(CitationProvider))
+    live_run.add_argument(
+        "--firecrawl-max-cost-usd",
+        default=None,
+        help="Opt into one Firecrawl fallback request with this estimated maximum USD cost.",
     )
     live_run.add_argument("--depth", type=ResearchDepth, default=ResearchDepth.STANDARD)
     live_run.add_argument("--length", type=ReportLength, default=ReportLength.REPORT)
@@ -277,7 +327,7 @@ def parse_v3_stage_models(
     values: list[str],
     saved: V3SavedStageModels | None = None,
 ) -> V3StageModelSelections:
-    """Internal CLI composition. Ordinary run continues to accept only V2 choices."""
+    """Resolve current stage choices for a fresh V3 execution."""
     selected = (saved or V3SavedStageModels()).model_dump(mode="json")
     seen: set[str] = set()
     for value in values:
@@ -305,16 +355,7 @@ def parse_v3_settings(argv: list[str], saved: V3InterfaceSettings) -> V3Interfac
     citations = parser.add_mutually_exclusive_group()
     citations.add_argument("--citation-provider", action="append", choices=list(CitationProvider))
     citations.add_argument("--no-citations", action="store_true")
-    text_flags = {
-        "exa": "useExa",
-        "openalex": "useOpenAlex",
-        "arxiv": "useArxiv",
-        "pubmed": "usePubmed",
-        "serper": "useSerper",
-        "serpsearch": "useSerpSearch",
-        "brave": "useBrave",
-    }
-    parser.add_argument("--text-provider", action="append", choices=list(text_flags))
+    parser.add_argument("--text-provider", action="append", choices=list(_TEXT_PROVIDER_FIELDS))
     parser.add_argument("--max-cost-usd", default=saved.maxCost)
     parser.add_argument("--max-tokens", type=int, default=saved.maxTokens)
     parser.add_argument("--max-llm-calls", type=int, default=saved.maxCalls)
@@ -333,7 +374,9 @@ def parse_v3_settings(argv: list[str], saved: V3InterfaceSettings) -> V3Interfac
     if args.citation_provider or args.no_citations:
         fields["citationProviders"] = args.citation_provider or ()
     if args.text_provider:
-        fields.update({key: name in args.text_provider for name, key in text_flags.items()})
+        fields.update(
+            {key: name in args.text_provider for name, key in _TEXT_PROVIDER_FIELDS.items()}
+        )
     try:
         return V3InterfaceSettings.model_validate(fields)
     except PydanticValidationError as exc:
@@ -347,6 +390,45 @@ def _run_live_command(
     legacy_runner: LegacyPipelineRunner | None,
     identity_provider: Callable[[], str],
 ) -> int:
+    from researchassistant.storage.v3_transactions import saved_identity
+
+    if legacy_runner is not None:
+        return _execute_live_command(
+            args,
+            environment=environment,
+            legacy_runner=legacy_runner,
+            identity_provider=identity_provider,
+            use_v3=False,
+        )
+    # Keep family selection and execution under the same database lock on resume.
+    lock = database_lock(args.db_path.resolve(), blocking=True) if args.run_id else nullcontext()
+    try:
+        with lock:
+            saved = (
+                saved_identity(args.db_path.resolve(), args.run_id, requesting_v3=True)
+                if args.run_id
+                else None
+            )
+            return _execute_live_command(
+                args,
+                environment=environment,
+                legacy_runner=None,
+                identity_provider=identity_provider,
+                use_v3=not (saved is not None and not isinstance(saved, V3Run)),
+            )
+    except (IncompatibleRun, DatabaseCompatibilityError, sqlite3.Error, OSError) as exc:
+        print(f"configuration error: {exc}", file=sys.stderr)
+        return CLIExitCode.CONFIGURATION_ERROR
+
+
+def _execute_live_command(
+    args: argparse.Namespace,
+    *,
+    environment: Mapping[str, str],
+    legacy_runner: LegacyPipelineRunner | None,
+    identity_provider: Callable[[], str],
+    use_v3: bool,
+) -> int:
     try:
         claim = _validate_exact_claim(args.claim)
         ceilings = _parse_run_ceilings(
@@ -354,9 +436,21 @@ def _run_live_command(
             max_cost_usd=args.max_cost_usd,
             max_llm_calls=args.max_llm_calls,
         )
-        stage_models = _parse_stage_models(args.model)
+        stage_models = (
+            parse_v3_stage_models(args.model) if use_v3 else _parse_stage_models(args.model)
+        )
         if legacy_runner is not None and args.model:
             raise ValueError("per-stage model choices are available only for fresh v2 runs")
+        firecrawl_cost = Decimal(args.firecrawl_max_cost_usd or "0")
+        if not firecrawl_cost.is_finite() or not 0 <= firecrawl_cost <= 20:
+            raise ValueError("Firecrawl estimated request cost must be between 0 and 20 USD")
+        if not use_v3 and (
+            args.semantic_retrieval is not None
+            or args.text_provider
+            or args.citation_provider
+            or args.firecrawl_max_cost_usd is not None
+        ):
+            raise ValueError("semantic retrieval and text provider options require a V3 run")
         focus_values = {
             "geographic_area": args.focus_geographic_area,
             "timeframe": args.focus_timeframe,
@@ -370,7 +464,11 @@ def _run_live_command(
         )
         if legacy_runner is not None and any(
             value is not None
-            for value in (args.metadata_depth, args.seed_expansion, args.scholarly_search_mode)
+            for value in (
+                args.metadata_depth,
+                args.seed_expansion,
+                args.scholarly_search_mode,
+            )
         ):
             raise ValueError("discovery settings are available only for fresh v2 runs")
         controls = ResearchControls(
@@ -388,14 +486,25 @@ def _run_live_command(
             length=args.length,
             tone=args.tone,
             focus=focus,
-            discovery_providers=(DiscoveryProvider.EXA, DiscoveryProvider.OPENALEX),
+            discovery_providers=(
+                tuple(
+                    provider
+                    for provider in DiscoveryProvider
+                    if provider.value in args.text_provider
+                )
+                if args.text_provider
+                else (DiscoveryProvider.EXA, DiscoveryProvider.OPENALEX)
+            ),
         )
-    except (ValueError, PydanticValidationError) as exc:
+    except (ValueError, InvalidOperation, PydanticValidationError) as exc:
         print(f"invalid input: {exc}", file=sys.stderr)
         return CLIExitCode.INVALID_INPUT
 
     try:
-        wigolo = WigoloConfig(base_url=environment.get("WIGOLO_BASE_URL", "http://127.0.0.1:8000"))
+        wigolo_type = CaptureConfig if use_v3 else WigoloConfig
+        wigolo = wigolo_type(base_url=environment.get("WIGOLO_BASE_URL", "http://127.0.0.1:8000"))
+        if use_v3 and firecrawl_cost and not environment.get("FIRECRAWL_API_KEY", "").strip():
+            raise ValueError("Firecrawl requires a saved API key")
         repository_revision = identity_provider()
         if legacy_runner is not None:
             factory_config: MimoProviderFactoryConfig | V2ProductionFactoryConfig = (
@@ -409,7 +518,9 @@ def _run_live_command(
             )
         else:
             factory_config = V2ProductionFactoryConfig.from_environment(
-                environment,
+                {k: v for k, v in environment.items() if k != "FIRECRAWL_API_KEY" or firecrawl_cost}
+                if use_v3
+                else environment,
                 repository_revision=repository_revision,
                 wigolo=wigolo,
                 discovery_providers=controls.discovery_providers,
@@ -433,7 +544,7 @@ def _run_live_command(
     if isinstance(factory_config, MimoProviderFactoryConfig):
         _print_launch_summary(db_path, run_id, claim, factory_config)
     else:
-        _print_v2_launch_summary(db_path, run_id, claim, factory_config, controls)
+        _print_v2_launch_summary(db_path, run_id, claim, factory_config, controls, use_v3=use_v3)
     try:
         if isinstance(factory_config, MimoProviderFactoryConfig):
             if legacy_runner is None:
@@ -448,28 +559,59 @@ def _run_live_command(
                 )
         else:
             with database_lock(db_path, blocking=True):
-                if args.run_id is not None:
+                if use_v3:
+                    preferences = V3InterfaceSettings(
+                        stageModels=stage_models,
+                        maxTokens=ceilings.max_tokens,
+                        maxCost=str(ceilings.max_cost_usd),
+                        maxCalls=ceilings.max_llm_calls,
+                        seedExpansionEnabled=controls.seed_expansion_enabled,
+                        citationProviders=args.citation_provider or (),
+                        firecrawlMaxCostUsd=format(firecrawl_cost, "f"),
+                        semanticRetrieval=(
+                            args.semantic_retrieval if args.semantic_retrieval is not None else True
+                        ),
+                    )
+                    bundle = build_v2_production_bundle(factory_config)
+                    run_v3_production_pipeline(
+                        claim,
+                        db_path=db_path,
+                        run_id=run_id,
+                        directions=ResearchDirections(
+                            support_enabled=True,
+                            challenge_enabled=controls.research_mode is ResearchMode.BALANCED,
+                        ),
+                        controls=controls,
+                        preferences=preferences,
+                        factory=factory_config,
+                        bundle=bundle,
+                        citation_credentials=environment,
+                        cancellation_requested=lambda: v2_cancellation_requested(db_path, run_id),
+                        _database_lock_owned=True,
+                    )
+                else:
                     require_v2_resume_compatible(db_path, run_id)
-                bundle = build_v2_production_bundle(factory_config)
-                v2_result = run_v2_production_pipeline(
-                    claim,
-                    db_path=db_path,
-                    directions=ResearchDirections(
-                        support_enabled=True,
-                        challenge_enabled=controls.research_mode is ResearchMode.BALANCED,
-                    ),
-                    discovery_providers=factory_config.discovery_providers,
-                    search_providers=bundle.search_providers,
-                    wigolo_provider=bundle.wigolo,
-                    firecrawl_provider=bundle.firecrawl,
-                    llm_provider=bundle.llm,
-                    routing_config=factory_config.routing,
-                    ceilings=factory_config.ceilings,
-                    research_controls=controls,
-                    run_id=run_id,
-                    provider_policy_fingerprint=factory_config.semantic_fingerprint_sha256(),
-                    cancellation_requested=lambda: v2_cancellation_requested(db_path, run_id),
-                )
+                if not use_v3:
+                    bundle = build_v2_production_bundle(factory_config)
+                    v2_result = run_v2_production_pipeline(
+                        claim,
+                        db_path=db_path,
+                        directions=ResearchDirections(
+                            support_enabled=True,
+                            challenge_enabled=controls.research_mode is ResearchMode.BALANCED,
+                        ),
+                        discovery_providers=factory_config.discovery_providers,
+                        search_providers=bundle.search_providers,
+                        wigolo_provider=bundle.wigolo,
+                        firecrawl_provider=bundle.firecrawl,
+                        llm_provider=bundle.llm,
+                        routing_config=factory_config.routing,
+                        ceilings=factory_config.ceilings,
+                        research_controls=controls,
+                        run_id=run_id,
+                        provider_policy_fingerprint=factory_config.semantic_fingerprint_sha256(),
+                        cancellation_requested=lambda: v2_cancellation_requested(db_path, run_id),
+                    )
     except ClaimMismatchError as exc:
         print(f"invalid input: {exc}", file=sys.stderr)
         return CLIExitCode.INVALID_INPUT
@@ -486,8 +628,13 @@ def _run_live_command(
         print(f"invalid input: {exc}", file=sys.stderr)
         return CLIExitCode.INVALID_INPUT
     except Exception as exc:
-        print(f"run failed before a terminal result: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(
+            f"run failed before a terminal result: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
         return CLIExitCode.FAILED
+    if use_v3:
+        return _inspect_run_command(db_path, run_id)
     return (
         _print_provider_result(result)
         if isinstance(factory_config, MimoProviderFactoryConfig)
@@ -621,11 +768,17 @@ def _print_v2_launch_summary(
     claim: str,
     config: V2ProductionFactoryConfig,
     controls: ResearchControls,
+    *,
+    use_v3: bool = False,
 ) -> None:
     print(f"database: {db_path}")
     print(f"run id: {run_id}")
     print(f"claim: {claim}")
-    print("production pipeline: ResearchAssistant v2 analyzer-admission release")
+    print(
+        "production pipeline: ResearchAssistant v3"
+        if use_v3
+        else "production pipeline: ResearchAssistant v2 analyzer-admission release"
+    )
     print("model routes:")
     for stage, route in config.routing.preflight().routing:
         print(f"- {stage.value}: {route.logical_alias.value} ({route.physical_model})")
@@ -771,7 +924,10 @@ def _inspect_run_command(db_path: Path, run_id: UUID) -> int:
     print("retrieval attempts:")
     retrieval_outcomes = []
     if result.researcher_result is not None:
-        for side in (result.researcher_result.supporting, result.researcher_result.opposing):
+        for side in (
+            result.researcher_result.supporting,
+            result.researcher_result.opposing,
+        ):
             if side.retrieval_batch is not None:
                 retrieval_outcomes.extend(side.retrieval_batch.outcomes)
     if not retrieval_outcomes:
@@ -945,7 +1101,10 @@ def _inspect_v2_run_command(db_path: Path, run_id: UUID, source: sqlite3.Connect
     print(f"rendered hash: {snapshot.rendered_brief_hash or 'none'}")
     if snapshot.final_brief is not None:
         print("final brief:")
-        print(snapshot.final_brief, end="" if snapshot.final_brief.endswith("\n") else "\n")
+        print(
+            snapshot.final_brief,
+            end="" if snapshot.final_brief.endswith("\n") else "\n",
+        )
     return snapshot.exit_code if snapshot.exit_code is not None else CLIExitCode.RUNNING
 
 

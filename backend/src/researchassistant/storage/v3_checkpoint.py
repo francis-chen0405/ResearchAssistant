@@ -25,7 +25,11 @@ from researchassistant.contracts.v3_director import (
     ReviewIntent,
     ReviewResult,
 )
-from researchassistant.contracts.v3_discovery import DiscoveryPlan, LinkedDiscoveryPlan
+from researchassistant.contracts.v3_discovery import (
+    DiscoveryPlan,
+    LinkedDiscoveryPlan,
+    NormalizedPage,
+)
 from researchassistant.contracts.v3_evidence import (
     Admission,
     AnalysisGroup,
@@ -37,6 +41,7 @@ from researchassistant.contracts.v3_evidence import (
     Settlement,
 )
 from researchassistant.contracts.v3_lookup import (
+    CitationReceipt,
     LookupIntent,
     LookupSkip,
     ParsedLookup,
@@ -100,6 +105,7 @@ Event: TypeAlias = (
     | LinkedDiscoveryPlan
     | Pursuit
     | DiscoveryPlan
+    | NormalizedPage
     | Gap
     | Action
     | MaterialChange
@@ -138,6 +144,7 @@ EVENT_TYPES = {
         LinkedDiscoveryPlan,
         Pursuit,
         DiscoveryPlan,
+        NormalizedPage,
         Gap,
         Action,
         MaterialChange,
@@ -192,6 +199,8 @@ def event_key(event: Event) -> str:
             return "pursuit/" + event.lead.key + ("/grant" if event.grant else "")
         case LinkedDiscoveryPlan():
             return f"linked-discovery/{event.owner}"
+        case NormalizedPage():
+            return f"page/{event.owner}/{event.number}"
         case DiscoveryPlan():
             return f"discovery/{event.owner}"
         case Gap():
@@ -228,6 +237,7 @@ class Checkpoint(V3Model):
     lookups: tuple[LookupIntent | LookupSkip | ParsedLookup, ...] = ()
     pursuits: tuple[Pursuit, ...] = ()
     linked: tuple[LinkedDiscoveryPlan, ...] = ()
+    pages: tuple[NormalizedPage, ...] = Field(default=(), exclude_if=lambda v: not v)
     discovery: tuple[DiscoveryPlan, ...]
     assignments: tuple[Assignment, ...]
     extractions: tuple[Extraction, ...]
@@ -302,6 +312,7 @@ class Replay:
             ),
             pursuits=tuple(e for e in self.events.values() if isinstance(e, Pursuit)),
             linked=tuple(e for e in self.events.values() if isinstance(e, LinkedDiscoveryPlan)),
+            pages=tuple(e for e in self.events.values() if isinstance(e, NormalizedPage)),
             discovery=tuple(e for e in self.events.values() if isinstance(e, DiscoveryPlan)),
             assignments=tuple(self.assigned.values()),
             extractions=tuple(self.extracted.values()),
@@ -425,6 +436,8 @@ class Replay:
                 ):
                     raise ValueError("unowned linked discovery")
                 self._capacity(event.round_number)
+            case NormalizedPage():
+                self._normalized_page(event)
             case DiscoveryPlan():
                 if (
                     event.run != self.ref
@@ -584,6 +597,58 @@ class Replay:
             case FinalOrder():
                 self._release(event)
 
+    def _normalized_page(self, page: NormalizedPage) -> None:
+        import json
+
+        action = next((a for a in self.history.actions if a.action_id == page.owner), None)
+        starts = sorted(
+            (
+                s
+                for s in self.budget.starts.values()
+                if s.quote.work.stage == "page"
+                and s.quote.work.owner == page.owner
+                and s.quote.work.index // 2 == page.number - 1
+            ),
+            key=lambda s: s.quote.work.index,
+        )
+        if not action or action.kind != "search" or page.run != self.ref or not starts:
+            raise ValueError("unowned normalized page")
+        bound = starts[0].quote.work.bound
+        provider = bound.provider
+        finishes = tuple(self.budget.finishes.get(s.physical_id) for s in starts)
+        if (
+            not any(
+                s.name == f"discovery.{provider}.normalized_v1" and s.value is True
+                for s in self.identity.settings.ranking
+            )
+            or len(starts) != (2 if provider == "pubmed" else 1)
+            or any(f is None or f.state != "completed" for f in finishes)
+            or tuple(fingerprint(f) for f in finishes) != page.finishes
+            or len(page.results) > bound.depth
+            or len(page.receipts) != int(provider != "arxiv")
+        ):
+            raise ValueError("normalized page differs from physical receipts")
+        record = json.loads(finishes[-1].result_json)
+        for parsed in page.receipts:
+            if (
+                parsed.sha256,
+                parsed.provider,
+                parsed.lane,
+                parsed.query,
+                parsed.depth,
+                parsed.status,
+                parsed.parser_version,
+            ) != (
+                record["sha256"],
+                provider,
+                action.direction.value,
+                record["query"],
+                bound.depth,
+                record["parser_status"],
+                record["parser_version"],
+            ):
+                raise ValueError("normalized page parser receipt changed")
+
     def _capacity(self, number: int) -> None:
         limits = self.identity.settings.round_limits
         plans = [
@@ -742,7 +807,20 @@ class Replay:
                 intent = self.events["lookup/" + str(start.quote.work.owner)]
                 if not isinstance(intent, LookupIntent) or not event.result_json:
                     raise ValueError("citation response missing")
-                response = Response.model_validate_json(event.result_json)
+                if (
+                    any(
+                        s.name == f"citation.{intent.lookup.provider}.normalized_v1"
+                        and s.value is True
+                        for s in self.identity.settings.ranking
+                    )
+                    and '"v3-citation-receipt-1"' not in event.result_json
+                ):
+                    raise ValueError("raw citation response is forbidden")
+                response = (
+                    CitationReceipt.model_validate_json(event.result_json)
+                    if '"v3-citation-receipt-1"' in event.result_json
+                    else Response.model_validate_json(event.result_json)
+                )
                 if response.provider != "openalex" and response.credits is not None:
                     raise ValueError("foreign credit settlement")
                 fee = (

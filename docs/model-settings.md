@@ -8,14 +8,15 @@ returned to the renderer and are excluded from preferences, SQLite, exports and 
 OpenAlex and optional PubMed keys are sent in query parameters to their upstream HTTPS
 APIs; other provider credentials use their configured authorization headers.
 
-## Configurable research profile
+Fresh runs use the [V3 catalog](#v3-seven-stage-catalog). The earlier
+profiles below describe saved runs.
 
-`configurable-2026-09` is the default for fresh desktop, research-start API and ordinary
-CLI runs. Each of the seven active model steps has one frozen choice from the six options
+## Historical V2 configurable research profile
+
+The V2 configurable profile uses `configurable-2026-09`. Each of the seven model steps has one frozen choice from the six options
 below. Scout and exact Extractor default to Luna High; Planner, Gap Analysis, Search Agent,
 Source Selection and Evidence Analyst default to Luna XHigh. Reviewer and synthesis are
-deterministic in fresh runs, so they have no selector. The model-options API returns the
-same catalog and defaults as the desktop. The selection-aware configuration check asks
+deterministic in fresh runs, so they have no selector. The selection-aware configuration check asks
 only for keys used by the chosen model steps and enabled search providers.
 
 | Choice | Provider model | Reasoning | Published input / cached / output per million | Conservative input / output cap per million |
@@ -150,11 +151,10 @@ storage, loopback authentication, renderer isolation and per-run immutable snaps
 are unchanged. No new dependency, provider, account system, database migration or cloud
 service was introduced.
 
-## Internal seven-stage catalog
+## V3 seven-stage catalog
 
-Public documentation reviewed on 2026-12-12 Pacific time, without account or generation
-probes. These settings remain internal until the fresh workflow is connected. The ordinary
-desktop, CLI and research-start API keep their existing selections and historical decoders.
+Fresh desktop, CLI and API research use this catalog. Public documentation
+was reviewed on 2026-12-12 Pacific time without account or generation probes.
 
 The catalog in `providers/model_choices.py` is `research-models-2026-12-v1`. Its price
 policy is `standard-text-2026-12-12`. Stable OpenAI IDs append one of `-low`, `-medium`,
@@ -206,29 +206,43 @@ column shows conservative reservation rates for the selected transport.
   duration is assumed for MiMo. No user-selected retention or alternate schema
   mode is enabled. Account access and actual provider responses remain untested.
 
-### Internal configuration and handoff
+### Configuration and handoff
 
-Inject a disposable `ApiDependencies.v3_preferences_path` to exercise the alternate
-Settings contracts. No public switch selects this composition. Its research-start route
-returns 409. `GET /api/model-options` supplies the catalog, defaults, retired efforts,
+`GET /api/model-options` supplies the catalog, defaults, retired efforts,
 citation capability reasons and local fallback. The generated renderer fallback comes
 from that same response. `GET /api/preferences` reads without writing. A complete
 `POST /api/preferences` compares the revision under the native file lock and advances it
 once on atomic save. A stale editor receives 409. A failed read requires retry.
 
-Passing the internal offline configuration check does not activate V3. Ordinary
-research still selects V2 settings; the V2 runner refuses a V3 stage-model catalog
-rather than silently running historical stages with new model routes.
+Research start validates the actual claim and model routes before dispatch.
 
 The non-secret `interface` keeps ordinary provider flags and adds
 `settingsVersion: "research-settings-1"`, `revision` (initially zero),
-`semanticRetrieval` (initially true with keyword fallback) and `citationProviders`
-(initially empty). The allowed permissions are `crossref`, `openalex`,
-`semantic_scholar`, `opencitations` and `pubmed_pmc`. All five lookups remain
-unavailable until their owners connect them. Turning off `seedExpansionEnabled`
-suppresses all saved citation permissions without erasing them. Text search and
-Crossref metadata enrichment remain independent. No additional credential is needed
-for these inactive permissions.
+`semanticRetrieval` (initially true), `firecrawlMaxCostUsd` (initially zero)
+and `citationProviders` (initially empty). The allowed permissions are
+`crossref`, `openalex`, `semantic_scholar`, `opencitations` and `pubmed_pmc`.
+Turning off `seedExpansionEnabled` suppresses saved citation permissions
+without erasing them. With expansion enabled, the worker can follow references found in captured
+text and use selected citation services. Crossref resolves exact bibliographic
+identities. OpenAlex, OpenCitations and PubMed/PMC provide eligible graph
+links when the seed has the required identifiers. OpenAlex requires its saved
+key. PubMed accepts an optional key. Semantic Scholar remains unavailable.
+Its [API license](https://api.semanticscholar.org/license/) limits standard use
+to internal noncommercial research or education and directs commercial users
+to request expanded permission. Confirm permitted use and retention before
+enabling it. Separate Crossref search enrichment
+remains disabled for V3.
+
+Firecrawl fallback is disabled by default. Enter a positive estimated maximum
+USD charge in Research defaults and save a Firecrawl key to permit one
+fallback request per run after an eligible local capture failure. The estimate
+is reserved separately from model spending. Actual provider billing may
+differ from the estimate. Use zero to disable fallback.
+
+Source Selection runs when the bounded discovery frontier cannot all fit the
+available protection or direction limit. It prioritizes candidates using
+discovery metadata before capture. All-fit frontiers skip the model call.
+Capture and analysis still require their own budget approvals.
 
 The seven `stageModels` keys are `planner`, `scout`, `research_director`, `search_agent`,
 `source_selection`, `extractor` and `analyst`. Scout and Exact Extractor default to Luna
@@ -237,7 +251,7 @@ Research Director with fixed thinking. A saved `gpt-6-sol-high` or `gpt-5.6-terr
 requires an explicit replacement in that row. Older GPT-5.6 Luna IDs also remain
 visible for replacement. Choosing another GPT preserves compatible effort.
 `parse_v3_settings` applies the same IDs to a copy of preferences, for example
-`--model research_director=gpt-6.1-terra-max --text-provider exa --text-provider serper --citation-provider openalex --no-semantic-retrieval`.
+`--model research_director=gpt-6.1-terra-max --text-provider exa --text-provider serper --no-semantic-retrieval`.
 
 `POST /api/configuration/check` calls `v3_stage_checks`. A blocked result names
 the resource and remedy. A conditional result describes the maximum input before

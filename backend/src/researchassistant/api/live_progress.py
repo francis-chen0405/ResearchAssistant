@@ -29,6 +29,7 @@ from researchassistant.api.live_contracts import (
     LiveRunSnapshot,
     LiveTokenCount,
     ResearchProgress,
+    V3ResumeSettings,
 )
 from researchassistant.common.money import add_usd, nonnegative_difference_usd
 from researchassistant.contracts.artifact_keys import V2_ACQUISITION_PROBE_ARTIFACT_KEY
@@ -57,6 +58,8 @@ from researchassistant.contracts.provider_results import (
     ProviderPipelineResult,
     ProviderRunStatus,
 )
+from researchassistant.contracts.v3_settings import V3Settings
+from researchassistant.platform_support.desktop_settings import CitationProvider
 from researchassistant.providers.v2_budget import (
     V2BudgetSnapshot,
     V2RunCeilings,
@@ -1002,6 +1005,72 @@ def snapshot_from_v2_result(
     )
 
 
+def _v3_resume_settings(settings: V3Settings) -> V3ResumeSettings | None:
+    """Recover only settings that the current start API can reproduce exactly."""
+    controls = settings.product_controls
+    directions = settings.directions
+    # The desktop start request can reproduce only the product's currently
+    # supported controls and citation policy. Older checkpoints retain their
+    # history without presenting an approximate resume request.
+    if controls is not None:
+        from researchassistant.contracts.models import ResearchMode
+        from researchassistant.providers.model_choices import V3StageModelSelections
+
+        request_controls = ResearchControls(
+            research_mode=(
+                ResearchMode.BALANCED if directions.challenge_enabled else ResearchMode.FOCUSED
+            ),
+            sources_per_stance_per_round=controls.sources_per_stance_per_round,
+            provider_request_limits=controls.provider_request_limits,
+            metadata_depth=controls.metadata_depth,
+            seed_expansion_enabled=controls.seed_expansion_enabled,
+            scholarly_search_mode=controls.scholarly_search_mode,
+            discovery_providers=controls.discovery_providers,
+        )
+        if (
+            controls == request_controls
+            and controls.metadata_depth is not None
+            and controls.seed_expansion_enabled is not None
+            and controls.scholarly_search_mode is not None
+            and controls.sources_per_stance_per_round in (5, 10, 15, 20, 30)
+        ):
+            return V3ResumeSettings(
+                controls=controls,
+                directions=directions,
+                stage_models=V3StageModelSelections.model_validate(
+                    {route.stage: route.choice for route in settings.routes}
+                ),
+                semantic_retrieval=settings.local_retrieval.embedding_enabled,
+                citation_providers=tuple(
+                    CitationProvider(name)
+                    for name in sorted(
+                        settings.expansion_permissions.citation_providers,
+                        key=lambda name: next(
+                            (
+                                int(s.value)
+                                for s in settings.ranking
+                                if s.name == f"citation.priority.{name}"
+                            ),
+                            100,
+                        ),
+                    )
+                    for name in ("pubmed_pmc" if name == "pubmed" else name,)
+                ),
+                firecrawl_max_cost_usd=next(
+                    (
+                        b.max_cost_usd
+                        for b in settings.budgets.acquisition_budgets
+                        if b.provider == "firecrawl"
+                    ),
+                    Decimal(0),
+                ),
+                max_tokens=settings.round_limits.model_tokens_per_run,
+                max_llm_calls=settings.round_limits.physical_calls_per_run,
+                max_cost_usd=settings.budgets.max_model_cost_usd,
+            )
+    return None
+
+
 def snapshot_from_v3_checkpoint(
     db_path: str, manifest: RunManifest, saved: JournalSnapshot
 ) -> LiveRunSnapshot:
@@ -1024,6 +1093,9 @@ def snapshot_from_v3_checkpoint(
     complete = not models.intersection((*state.budget.unresolved, *state.budget.unmeasured))
     captures = sum(s.quote.work.stage == "capture" for s in starts)
     directions = state.identity.settings.directions
+    settings = state.identity.settings
+    controls = settings.product_controls
+    resume_settings = _v3_resume_settings(settings)
     released = manifest.status is RunStatus.COMPLETED and publication is not None
     classification: LiveClassification = {
         RunStatus.PLANNED: "starting",
@@ -1076,5 +1148,7 @@ def snapshot_from_v3_checkpoint(
         ),
         final_brief=publication.text if released else None,
         rendered_brief_hash=state.release.release_sha256 if released and state.release else None,
+        research_controls=controls or DEFAULT_RESEARCH_CONTROLS,
         v3_metrics=values,
+        v3_resume_settings=resume_settings,
     )

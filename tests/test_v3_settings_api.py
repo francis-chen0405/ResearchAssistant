@@ -3,6 +3,8 @@
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from test_mlp3_api import FakeController, FakeServices
+
 from researchassistant.api.application import create_app
 from researchassistant.api.dependencies import ApiDependencies
 from researchassistant.api.runtime import ApiRuntime
@@ -12,8 +14,6 @@ from researchassistant.providers.llm import LLMStage
 from researchassistant.providers.model_choices import V3StageModelSelections
 from researchassistant.providers.v2_routing import V2RoutingConfig
 from researchassistant.runtime.cli import parse_v3_settings
-
-from test_mlp3_api import FakeController, FakeServices
 
 
 def _client(path: Path, saved: list[ProviderCredentials]) -> TestClient:
@@ -118,8 +118,8 @@ def test_api_and_cli_round_trip(tmp_path: Path) -> None:
         assert client.post("/api/preferences", json=initial).status_code == 409
         assert "fake-" not in path.read_text()
         start = client.post("/api/research/start", json={"raw_claim": "Example"})
-        assert start.status_code == 409
-        assert "retention permissions and capture budget" in start.json()["detail"]
+        assert start.status_code == 200
+        assert start.json()["started"] and start.json()["classification"] == "starting"
         assert not path.with_suffix(".sqlite3").exists()
     with _client(path, saved) as restarted:
         restored = restarted.get("/api/preferences").json()

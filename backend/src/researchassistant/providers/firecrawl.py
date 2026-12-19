@@ -8,6 +8,7 @@ import httpx
 
 from researchassistant.contracts.models import MediaTypeProvenance
 from researchassistant.contracts.scraping import ScrapeRequest, ScrapeResponse
+from researchassistant.contracts.v3_capture import FALLBACK_CODES
 from researchassistant.providers.acquisition import (
     ACQUISITION_VERSION,
     AcquisitionFailureCode,
@@ -16,25 +17,21 @@ from researchassistant.providers.acquisition import (
     _validate_public_url,
 )
 from researchassistant.providers.config import FirecrawlConfig
-from researchassistant.providers.normalization import NormalizationError, normalize_markdown
-from researchassistant.providers.run_scheduler import explicit_overload_response, retry_after_delay
+from researchassistant.providers.normalization import (
+    NormalizationError,
+    normalize_markdown,
+)
+from researchassistant.providers.run_scheduler import (
+    explicit_overload_response,
+    retry_after_delay,
+)
 from researchassistant.providers.scraper import (
     ScraperProvider,
     ScraperProviderError,
     ScraperTimeoutError,
 )
 
-_FALLBACK_CODES = frozenset(
-    {
-        AcquisitionFailureCode.WIGOLO_CONNECTION,
-        AcquisitionFailureCode.WIGOLO_TIMEOUT,
-        AcquisitionFailureCode.MALFORMED,
-        AcquisitionFailureCode.EXTRACTION,
-        AcquisitionFailureCode.CHALLENGE,
-        AcquisitionFailureCode.AUTHENTICATION,
-        AcquisitionFailureCode.PAYWALL,
-    }
-)
+_FALLBACK_CODES = FALLBACK_CODES
 
 
 class FallbackAcquisitionAdapter:
@@ -82,6 +79,11 @@ class FirecrawlAcquisitionAdapter:
         self._host_resolver = host_resolver or _resolve_host_addresses
 
     def scrape(self, request: ScrapeRequest) -> ScrapeResponse:
+        response, _ = self.scrape_with_markdown(request)
+        return response
+
+    def scrape_with_markdown(self, request: ScrapeRequest) -> tuple[ScrapeResponse, str]:
+        """Return the original conversion for V3's structured mapping boundary."""
         preflight = request.verified_preflight
         target_url = preflight.resolved_url if preflight is not None else request.url
         _validate_public_url(target_url, resolver=self._host_resolver)
@@ -92,12 +94,21 @@ class FirecrawlAcquisitionAdapter:
                     "Authorization": f"Bearer {self._config.api_key.get_secret_value()}",
                     "Content-Type": "application/json",
                 },
-                json={"url": target_url, "formats": ["markdown"], "onlyMainContent": True},
-                timeout=min(request.timeout_seconds, self._config.deadlines.browser_fetch_seconds),
+                json={
+                    "url": target_url,
+                    "formats": ["markdown"],
+                    "onlyMainContent": True,
+                },
+                timeout=min(
+                    request.timeout_seconds,
+                    self._config.deadlines.browser_fetch_seconds,
+                ),
             )
         except httpx.TimeoutException as exc:
             raise ScraperTimeoutError(
-                AcquisitionFailureCode.TIMEOUT, "Firecrawl fallback timed out", retryable=True
+                AcquisitionFailureCode.TIMEOUT,
+                "Firecrawl fallback timed out",
+                retryable=True,
             ) from exc
         except httpx.HTTPError as exc:
             raise ScraperProviderError(
@@ -133,7 +144,8 @@ class FirecrawlAcquisitionAdapter:
         markdown = data.get("markdown") if isinstance(data, dict) else None
         if not isinstance(metadata, dict) or not isinstance(markdown, str) or not markdown.strip():
             raise ScraperProviderError(
-                AcquisitionFailureCode.MALFORMED, "Firecrawl returned no usable markdown"
+                AcquisitionFailureCode.MALFORMED,
+                "Firecrawl returned no usable markdown",
             )
         status = metadata.get("statusCode")
         if isinstance(status, int) and not 200 <= status < 300:
@@ -169,7 +181,7 @@ class FirecrawlAcquisitionAdapter:
             if preflight is not None and preflight.resolved_url == resolved
             else "text/markdown"
         )
-        return ScrapeResponse(
+        result = ScrapeResponse(
             resolved_url=resolved,
             original_url=preflight.original_url if preflight is not None else request.url,
             canonical_url=canonical,
@@ -185,6 +197,7 @@ class FirecrawlAcquisitionAdapter:
             rendered=False,
             media_type_provenance=provenance,
         )
+        return result, markdown
 
 
 def _text(value: Any) -> str | None:

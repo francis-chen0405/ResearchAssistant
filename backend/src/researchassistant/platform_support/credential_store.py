@@ -14,8 +14,8 @@ from pydantic import ConfigDict, SecretStr, ValidationError, field_validator
 from researchassistant.contracts.models import StrictModel
 from researchassistant.platform_support.desktop_settings import (
     SETTING_NAMES,
-    read_preferences,
-    update_preferences,
+    read_provider_preferences,
+    update_provider_settings,
 )
 
 KEYCHAIN_ACCOUNT = "ResearchAssistant"
@@ -145,7 +145,7 @@ def save_credentials(credentials: ProviderCredentials) -> None:
         else:
             _write_keychain_secret(environment_name, secret)
     if settings:
-        update_preferences(provider_settings=settings)
+        update_provider_settings(settings)
 
 
 def load_saved_credentials() -> ProviderCredentials | None:
@@ -153,7 +153,7 @@ def load_saved_credentials() -> ProviderCredentials | None:
     if not _keychain_available():
         return None
     mimo = _read_secret("MIMO_API_KEY")
-    settings = read_preferences().provider_settings
+    settings = read_provider_preferences().provider_settings
 
     def setting(name: str) -> str | None:
         # Preserve legacy non-secret Keychain settings on first desktop launch.
@@ -187,7 +187,7 @@ def load_saved_credentials() -> ProviderCredentials | None:
         if name in SETTING_NAMES and name not in settings
     }
     if migrated:
-        update_preferences(provider_settings=migrated)
+        update_provider_settings(migrated)
     if not credentials.environment_items():
         return None
     return credentials

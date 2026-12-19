@@ -16,6 +16,7 @@ import { useHistory } from "@/features/history/use-history";
 import { terminalStates } from "@/features/shared/presentation";
 import type { MainView, Settings } from "@/features/preferences/settings";
 import type { RetryKind } from "@/features/results/result";
+import { readStages } from "@/lib/api";
 
 type ToastTone = "info" | "success" | "warning" | "error";
 const inferTone = (message: string): ToastTone =>
@@ -78,16 +79,37 @@ export default function Home() {
   const goNew = () => (runActive || research.busy ? navigate("research") : newResearch());
   const retryRun = (kind: RetryKind) => {
     if (!snapshot) return;
-    const providers = snapshot.research_controls.discovery_providers;
+    const resume = snapshot.v3_resume_settings;
+    if (kind === "resume" && snapshot.v3_metrics && !resume) {
+      notify("This saved run cannot be resumed with the available settings.", "warning");
+      return;
+    }
+    const controls = resume?.controls ?? snapshot.research_controls;
+    const providers = controls.discovery_providers ?? [];
     const uses = (name: string) => providers.includes(name as never);
     const frozen: Settings = {
       ...settings,
       runId: kind === "resume" ? snapshot.run_id : "",
       dbPath: snapshot.db_path,
-      supportEnabled: snapshot.supporting.status !== "disabled",
-      challengeEnabled: snapshot.opposing.status !== "disabled",
-      sourceTarget: (snapshot.research_controls.sources_per_stance_per_round ?? settings.sourceTarget) as Settings["sourceTarget"],
+      supportEnabled: resume?.directions.support_enabled ?? (snapshot.supporting.status !== "disabled"),
+      challengeEnabled: resume?.directions.challenge_enabled ?? (snapshot.opposing.status !== "disabled"),
+      sourceTarget: (controls.sources_per_stance_per_round ?? settings.sourceTarget) as Settings["sourceTarget"],
       maxCost: snapshot.cost_budget_limit_usd != null ? String(snapshot.cost_budget_limit_usd) : settings.maxCost,
+      ...(resume ? {
+        settingsVersion: "research-settings-1" as const,
+        stageModels: readStages(resume.stage_models as Required<typeof resume.stage_models>),
+        maxCost: String(resume.max_cost_usd),
+        maxTokens: resume.max_tokens,
+        maxCalls: resume.max_llm_calls,
+        providerRequestLimits: controls.provider_request_limits ?? {},
+        metadataDepth: controls.metadata_depth ?? settings.metadataDepth,
+        seedExpansionEnabled: controls.seed_expansion_enabled ?? false,
+        scholarlySearchMode: controls.scholarly_search_mode ?? settings.scholarlySearchMode,
+        semanticRetrieval: resume.semantic_retrieval,
+        firecrawlMaxCostUsd: String(resume.firecrawl_max_cost_usd ?? "0"),
+        citationProviders: resume.citation_providers,
+        useCrossref: false,
+      } : {}),
       ...(providers.length
         ? {
             useSerpSearch: uses("serpsearch"),
@@ -102,7 +124,7 @@ export default function Home() {
     };
     history.invalidateSelection();
     research.setClaim(snapshot.raw_claim);
-    void research.beginResearch(null, frozen, configuration, updateService, snapshot.raw_claim);
+    void research.beginResearch(null, frozen, configuration, updateService, snapshot.raw_claim, Boolean(resume && kind === "resume"));
   };
   const navigate = (next: MainView) => {
     if (next !== "history") history.invalidateSelection();
@@ -186,6 +208,8 @@ export default function Home() {
                   settings={settings}
                   onSettings={updateSettings}
                   ready={Boolean(configuration?.configured && !offline)}
+                  blockedReason={configuration?.stage_checks?.find(check => check.status === "blocked" && check.resource !== "credential")?.message}
+                  onReviewModels={() => setSettingsOpen("models")}
                   onSetup={() => setSettingsOpen("providers")}
                   claim={research.claim}
                   busy={research.busy}

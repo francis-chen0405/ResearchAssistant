@@ -144,7 +144,12 @@ class CredentialSetupResponse(StrictModel):
 
 class ResearchStartInput(StrictModel):
     model_profile: ProfileId = CONFIGURABLE_PROFILE_ID
-    stage_models: StageModelSelections = DEFAULT_STAGE_MODELS
+    stage_models: V3StageModelSelections | StageModelSelections = Field(
+        default_factory=V3StageModelSelections
+    )
+    semantic_retrieval: bool = True
+    firecrawl_max_cost_usd: Decimal = Field(default=Decimal(0), ge=0, le=Decimal("20"))
+    citation_providers: tuple[CitationProvider, ...] = ()
     raw_claim: str = Field(min_length=1)
     acknowledged_public: bool | None = None
     db_path: str | None = None
@@ -163,7 +168,7 @@ class ResearchStartInput(StrictModel):
     use_pubmed: bool = False
     use_brave: bool = False
     use_serper: bool = False
-    use_crossref: bool = True
+    use_crossref: bool = False
     provider_request_limits: ProviderRequestLimits = Field(default_factory=dict)
     metadata_depth: Literal[10, 20, 30, 50] = 30
     seed_expansion_enabled: bool = Field(default=True, strict=True)

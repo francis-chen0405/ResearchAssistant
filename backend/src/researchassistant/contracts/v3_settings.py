@@ -7,8 +7,9 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
+from researchassistant.contracts.model_contracts import ResearchControls
 from researchassistant.contracts.research_directions import ResearchDirections
-from researchassistant.contracts.v3_common import Digest, Text, V3Model
+from researchassistant.contracts.v3_common import Digest, Text, V3Model, digest
 from researchassistant.contracts.v3_rounds import V3RoundLimits
 
 
@@ -137,6 +138,15 @@ class V3Settings(V3Model):
     routes: tuple[V3StageRoute, ...] = Field(min_length=7, max_length=7)
     routing_fingerprint: Digest
     controls_fingerprint: Digest
+    # Earlier journals stored only a digest. Never invent missing resume choices.
+    product_controls_json: str | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @property
+    def product_controls(self) -> ResearchControls | None:
+        if self.product_controls_json is None:
+            return None
+        return ResearchControls.model_validate_json(self.product_controls_json)
+
     compiler: V3NamedIdentity
     prompts: tuple[V3NamedIdentity, ...] = Field(min_length=1)
     schemas: tuple[V3NamedIdentity, ...] = Field(min_length=1)
@@ -148,6 +158,14 @@ class V3Settings(V3Model):
 
     @model_validator(mode="after")
     def unique_and_canonical(self) -> V3Settings:
+        controls = self.product_controls
+        if controls is not None:
+            canonical = controls.canonical_json()
+            if (
+                canonical != self.product_controls_json
+                or digest(canonical) != self.controls_fingerprint
+            ):
+                raise ValueError("saved controls differ from execution identity")
         for values, field in (
             (self.providers, "provider"),
             (self.routes, "stage"),

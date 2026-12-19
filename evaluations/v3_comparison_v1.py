@@ -12,7 +12,16 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from evaluations.v3_baseline import MANIFEST, validate
-from evaluations.v3_protocol import FAMILIES, Finding, Lane, Source, score
+from evaluations.v3_protocol import (
+    FAMILIES,
+    Finding,
+    Lane,
+    Slot,
+    Source,
+    score,
+    synthetic_panel,
+    verify_panel,
+)
 
 
 @dataclass(frozen=True)
@@ -55,20 +64,23 @@ def source_metrics(positions: tuple[SourcePosition, ...]) -> dict[str, int]:
         for p in positions
     ):
         raise ValueError("invalid source position")
-    seen: set[str] = set()
+    by_work: dict[str, list[SourcePosition]] = {}
+    for position in positions[:5]:
+        by_work.setdefault(position.work, []).append(position)
     studies: set[str] = set()
     lower = unknown = unknown_study = 0
-    for position in positions[:5]:
-        if position.work in seen:
-            continue
-        seen.add(position.work)
-        if position.qualifies is True:
+    for occurrences in by_work.values():
+        qualifying = [p for p in occurrences if p.qualifies is True]
+        if qualifying:
             lower += 1
-            if position.study is None:
+            study_ids = {p.study for p in qualifying if p.study is not None}
+            if len(study_ids) > 1:
+                raise ValueError("conflicting study identities for one work")
+            if not study_ids:
                 unknown_study += 1
             else:
-                studies.add(position.study)
-        elif position.qualifies is None:
+                studies.update(study_ids)
+        elif any(p.qualifies is None for p in occurrences):
             unknown += 1
     return {
         "slots": 5,
@@ -191,6 +203,69 @@ def context_counts(sources: tuple[Source, ...], directions: tuple[Lane, ...]) ->
     return counts
 
 
+@dataclass(frozen=True)
+class SyntheticArm:
+    slot: Slot
+    sources: tuple[Source, ...]
+    failed: bool
+    model_usd: str | None
+    external_usd: str | None
+
+
+def synthetic_pairs(
+    baseline: tuple[SyntheticArm, ...], candidate: tuple[SyntheticArm, ...]
+) -> dict[str, object]:
+    """Exercise complete paired accounting without accepting research artifacts."""
+    manifest = validate(MANIFEST.read_bytes())
+    cases = synthetic_panel()
+    verify_panel(
+        cases, trusted_sha256=manifest["panel"]["synthetic_seal_sha256"], origin="synthetic"
+    )
+    slots = tuple(c.slot for c in cases if c.slot.split == "held_out")
+    families = {key: [] for key in FAMILIES["held_out"]}
+    totals = []
+    for arm in (baseline, candidate):
+        if tuple(item.slot for item in arm) != slots:
+            raise ValueError("incomplete or reordered synthetic arm")
+        lower = upper = failed = 0
+        for item in arm:
+            if type(item.failed) is not bool or (item.failed and item.sources):
+                raise ValueError("failed arm must have an empty display")
+            result = score(item.sources, item.slot.directions)
+            lower += result.lower
+            upper += result.upper
+            failed += item.failed
+        totals.append(dict(lower=lower, upper=upper, failures=failed, positions=5 * len(slots)))
+    rows = list(zip(baseline, candidate, strict=True))
+    complete = all(t["lower"] == t["upper"] for t in totals)
+    if complete:
+        for left, right in rows:
+            directions = left.slot.directions
+            families[left.slot.family].append(
+                (score(left.sources, directions).lower, score(right.sources, directions).lower)
+            )
+    return {
+        "origin": "synthetic",
+        "pairs": len(rows),
+        "baseline": totals[0],
+        "candidate": totals[1],
+        "paired": paired(list(families.values())) if complete else None,
+        "model_usd": aggregate_spend([(a.model_usd, b.model_usd) for a, b in rows]),
+        "external_usd": aggregate_spend([(a.external_usd, b.external_usd) for a, b in rows]),
+    }
+
+
+def fixture_arm(*, failed_first: bool) -> tuple[SyntheticArm, ...]:
+    rows = []
+    for case in synthetic_panel():
+        if case.slot.split != "held_out":
+            continue
+        failed = failed_first and not rows
+        sources = (Source(1, (Finding("one", case.slot.directions[0], True),)),)
+        rows.append(SyntheticArm(case.slot, () if failed else sources, failed, "0.01", "0"))
+    return tuple(rows)
+
+
 def main() -> None:
     validate(MANIFEST.read_bytes())
     item = score(
@@ -220,6 +295,9 @@ def main() -> None:
         ),
         "unresolved_judgment": judgment((Vote("reviewer-1", True), Vote("reviewer-2", False))),
         "aggregate_spend": aggregate_spend([("1", "1.1"), ("1", "1")]),
+        "synthetic_panel": synthetic_pairs(
+            fixture_arm(failed_first=False), fixture_arm(failed_first=True)
+        ),
         "quality_verdict": "untested",
         "comparative_arms": {
             name: {"status": "unavailable", "pairs": None, "reason": reason}

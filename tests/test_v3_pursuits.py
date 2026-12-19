@@ -100,21 +100,30 @@ def test_alias_conflict_and_replay_guard() -> None:
         r.visits.resolve(Target(url=target.url, doi="10.1234/b"))
 
 
-def test_concrete_director_grant(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("resume_grant", [False, True])
+def test_concrete_director_grant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume_grant: bool
+) -> None:
     """Use the ordinary Planner, review worker, grant and saved action history."""
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+
     import httpx
     from test_v3_coordinator import capacity, next_round, session
 
     from researchassistant.agents.v3_analysis import analyst_template
     from researchassistant.agents.v3_capture import capture_source
     from researchassistant.agents.v3_passages import prepare_source
+    from researchassistant.contracts.model_contracts import DiscoveryProvider
     from researchassistant.contracts.scraping import ScrapeRequest
     from researchassistant.contracts.v3_actions import SourceRef
     from researchassistant.contracts.v3_common import fingerprint
     from researchassistant.contracts.v3_director import DirectorDecision
+    from researchassistant.contracts.v3_transition import ActionDone
     from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
     from researchassistant.providers.config import CaptureConfig
     from researchassistant.providers.llm import LLMRequest
+    from researchassistant.research.v3_link_flow import consume_extension, extension_pending
 
     with session(tmp_path / "grant.db", uuid4()) as (coordinator, roles):
         opened = next_round(coordinator, 1)
@@ -180,17 +189,51 @@ def test_concrete_director_grant(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         assert coordinator.director.update().result().authorization
         with pytest.raises(ValueError):
             coordinator.register_link(extras[1])
-        approved = coordinator.register_link(first)
-        assert approved.grant and approved.action and approved.depth == 1
-        with pytest.raises(ValueError):
-            coordinator.register_link(extras[1])
+        if resume_grant:
+            approved = coordinator.register_link(first)
+            assert approved.grant and approved.action and approved.depth == 1
+            with pytest.raises(ValueError):
+                coordinator.register_link(extras[1])
+        calls = []
+
+        def finish(pursuit: Pursuit) -> tuple:
+            calls.append(pursuit.action.action_id)
+            coordinator.complete(ActionDone(action_id=pursuit.action.action_id, outcome="empty"))
+            return ()
+
+        source_owner = SimpleNamespace(process_link=finish)
+        assert extension_pending(coordinator)
+        page = Future()
+        page.set_result(None)
+
+        def ready(search, _):
+            coordinator.pages[search.action.action_id] = page
+            return page
+
+        monkeypatch.setattr(coordinator, "page", ready)
+        previous = coordinator.director.opportunities
+
+        def frontier(cp):
+            current = previous(cp)
+            if any(
+                isinstance(e, ActionDone) and e.action_id == action.action_id for e in cp.rounds
+            ):
+                return current.model_copy(update={"productive": False})
+            return current
+
+        coordinator.director.opportunities = frontier
+        coordinator.drive(
+            lambda cp: capacity(b, 2),
+            {DiscoveryProvider.EXA: None},
+            lambda search, _: ActionDone(action_id=search.action.action_id, outcome="empty"),
+            linked_sources=source_owner,
+        )
+        assert not extension_pending(coordinator)
+        assert consume_extension(coordinator, source_owner) == ()
+        approved = next(p for p in coordinator.director.checkpoint().pursuits if p.grant)
+        assert approved.action and approved.depth == 1
+        assert calls == [approved.action.action_id]
         assert (
-            len(
-                [
-                    x
-                    for x in coordinator.director.checkpoint().rounds
-                    if isinstance(x, ExpansionGrant)
-                ]
-            )
+            sum(isinstance(e, ExpansionGrant) for e in coordinator.director.checkpoint().rounds)
             == 1
         )

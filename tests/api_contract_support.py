@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 from test_mlp3_api import FakeController, FakeServices
 
 from researchassistant.api import api
+from researchassistant.api.application import create_app
+from researchassistant.api.dependencies import ApiDependencies
 from researchassistant.api.provider_connections import ConnectionCheck
 from researchassistant.platform_support.desktop_settings import InterfaceSettings, Preferences
 from researchassistant.storage.history_import import HistoryImportResult
@@ -59,7 +61,22 @@ def contract_inventory(monkeypatch: pytest.MonkeyPatch, folder: Path) -> dict[st
         environment=environment,
         credential_saver=lambda credentials: None,
     )
-    app = api.create_app(runtime, load_keychain_on_start=False, allowed_hosts=("testserver",))
+    # This inventory preserves the historical V2 API contract. V3 settings and
+    # dispatch are exercised separately by the V3 API tests.
+    app = create_app(
+        runtime,
+        load_keychain_on_start=False,
+        allowed_hosts=("testserver",),
+        dependencies=ApiDependencies(
+            default_db_path=api.DEFAULT_LIVE_DB,
+            prepare_default_database=api._prepare_default_database,
+            read_preferences=api._read_preferences,
+            update_preferences=api._update_preferences,
+            check_connection=api._check_connection,
+            remove_credential=api._remove_credential,
+            import_history=api._import_history,
+        ),
+    )
     client = TestClient(app)
     routes = sorted(
         (method, route.path, route.name, route.status_code or 200)

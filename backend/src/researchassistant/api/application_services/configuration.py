@@ -256,11 +256,12 @@ def v3_model_options() -> V3ModelOptionsResponse:
             CitationCapability(
                 id=provider,
                 label=label,
-                available=False,
+                available=METHODS[
+                    "pubmed" if provider == CitationProvider.PUBMED_PMC else provider.value
+                ].available,
                 reason=METHODS[
                     "pubmed" if provider == CitationProvider.PUBMED_PMC else provider.value
-                ].requirement
-                + " Inactive in ordinary runs.",
+                ].requirement,
             )
             for provider, label in (
                 (CitationProvider.CROSSREF, "Crossref"),
@@ -270,7 +271,10 @@ def v3_model_options() -> V3ModelOptionsResponse:
                 (CitationProvider.PUBMED_PMC, "PubMed/PMC"),
             )
         ),
-        semantic_fallback="Local semantic search is not installed. Retrieval will use keywords.",
+        semantic_fallback=(
+            "Local retrieval uses packaged keyword and semantic models. "
+            "Disabling semantic retrieval uses keywords only."
+        ),
     )
 
 

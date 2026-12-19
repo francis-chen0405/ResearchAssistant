@@ -112,7 +112,7 @@ def test_missing_configuration_keeps_useful_safe_diagnostic(
             "--db-path",
             str(path),
             "--max-tokens",
-            "1000",
+            "100000",
         ]
     )
     result = _run_live_command(
@@ -123,5 +123,5 @@ def test_missing_configuration_keeps_useful_safe_diagnostic(
     )
     output = capsys.readouterr()
     assert result is CLIExitCode.CONFIGURATION_ERROR
-    assert "required" in output.err and "key" in output.err.casefold()
+    assert "OpenAI key" in output.err and "configuration error" in output.err
     assert not path.exists()

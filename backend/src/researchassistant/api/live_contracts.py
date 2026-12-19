@@ -28,9 +28,10 @@ from researchassistant.contracts.models import (
     V2RunDiagnostics,
 )
 from researchassistant.contracts.research_policy import V2_MAX_TOTAL_TOKENS
+from researchassistant.platform_support.desktop_settings import CitationProvider
 from researchassistant.providers.model_choices import (
-    DEFAULT_STAGE_MODELS,
     StageModelSelections,
+    V3StageModelSelections,
 )
 from researchassistant.providers.model_profiles import ProfileId
 from researchassistant.storage.v3_metrics import V3Metrics
@@ -74,7 +75,9 @@ class LiveModelUsageDetails(StrictModel):
 
 class LiveRunRequest(StrictModel):
     model_profile: ProfileId | None = None
-    stage_models: StageModelSelections = DEFAULT_STAGE_MODELS
+    stage_models: V3StageModelSelections | StageModelSelections = Field(
+        default_factory=V3StageModelSelections
+    )
     raw_claim: str = Field(min_length=1)
     db_path: str = Field(min_length=1)
     run_id: UUID | None = None
@@ -84,6 +87,9 @@ class LiveRunRequest(StrictModel):
     research_controls: ResearchControls = LEGACY_LIVE_RESEARCH_CONTROLS
     directions: ResearchDirections = ResearchDirections()
     crossref_enabled: bool = False
+    semantic_retrieval: bool = True
+    firecrawl_max_cost_usd: Decimal = Field(default=Decimal(0), ge=0, le=Decimal("20"))
+    citation_providers: tuple[CitationProvider, ...] = ()
 
     @field_validator("raw_claim")
     @classmethod
@@ -126,6 +132,20 @@ class LiveAttemptDiagnostic(StrictModel):
     exit_code: int | None = None
     message: str = Field(min_length=1)
     diagnostic_component: str = Field(min_length=1)
+
+
+class V3ResumeSettings(StrictModel):
+    """Public inputs needed to reconstruct a compatible desktop resume request."""
+
+    controls: ResearchControls
+    directions: ResearchDirections
+    stage_models: V3StageModelSelections
+    semantic_retrieval: bool
+    citation_providers: tuple[CitationProvider, ...]
+    firecrawl_max_cost_usd: ExactUSD = Decimal(0)
+    max_tokens: int = Field(ge=1)
+    max_llm_calls: int = Field(ge=1)
+    max_cost_usd: ExactUSD
 
 
 class LiveRunSnapshot(StrictModel):
@@ -171,6 +191,9 @@ class LiveRunSnapshot(StrictModel):
     research_controls: ResearchControls = DEFAULT_RESEARCH_CONTROLS
     v2_diagnostics: V2RunDiagnostics | None = None
     v3_metrics: V3Metrics | None = Field(default=None, exclude_if=lambda value: value is None)
+    v3_resume_settings: V3ResumeSettings | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class LiveHistoryItem(StrictModel):

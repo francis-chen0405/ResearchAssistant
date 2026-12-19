@@ -12,6 +12,67 @@ from researchassistant.providers.llm import LLMStage
 from researchassistant.storage.v3_transactions import append
 
 
+def test_frontier_selection_only_when_competing_and_replays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from uuid import uuid4
+
+    from test_v3_budget import Adapter
+
+    from researchassistant.agents import v3_selection
+    from researchassistant.contracts.research_discovery import ScoutCandidate
+    from researchassistant.contracts.research_selection import (
+        V2SourceSelectionModelOutput,
+        V2SourceSelectionRecommendation,
+    )
+
+    with owner(tmp_path / "frontier.db") as budget:
+        direction = budget.run.settings.directions.enabled_directions[0]
+        candidates = tuple(
+            ScoutCandidate(
+                item_id=uuid4(), direction=direction, source_url=f"https://example.org/{i}"
+            )
+            for i in range(2)
+        )
+
+        class Selector(Adapter):
+            def generate(self, request):
+                self.sends += 1
+                return V2SourceSelectionModelOutput(
+                    recommendations=(
+                        V2SourceSelectionRecommendation(
+                            source_id=candidates[1].item_id, rationale="More direct"
+                        ),
+                    )
+                )
+
+        provider = Selector(budget)
+        steps = tuple(pair(budget) for _ in candidates)
+        action = uuid4()
+        args = dict(
+            action_id=action,
+            round_number=6,
+            candidates=candidates,
+            gaps=(),
+            steps=steps,
+            provider=provider,
+        )
+        original_capacity = v3_selection.frontier_capacity
+        monkeypatch.setattr(v3_selection, "frontier_capacity", lambda b, groups: len(groups))
+        assert v3_selection.prioritize_frontier(budget, **args) == tuple(
+            c.item_id for c in candidates
+        )
+        assert provider.sends == 0
+        monkeypatch.setattr(
+            v3_selection, "frontier_capacity", lambda b, groups: min(1, len(groups))
+        )
+        expected = (candidates[1].item_id, candidates[0].item_id)
+        assert v3_selection.prioritize_frontier(budget, **args) == expected
+        assert v3_selection.prioritize_frontier(budget, **args) == expected
+        assert provider.sends == 1
+        monkeypatch.setattr(v3_selection, "frontier_capacity", original_capacity)
+
+
 def test_all_fit_hold_then_refill_skips_owned_and_mirror(tmp_path: Path) -> None:
     with owner(tmp_path / "selection.db") as budget:
         history, first, _ = sample(budget.run)
