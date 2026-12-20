@@ -13,7 +13,7 @@ import frontend.live_service as live_service
 import researchassistant.runtime.cli as cli
 from frontend.live_contracts import LiveRunRequest
 from providers.config import RunCeilings
-from providers.llm import LLMStage
+from providers.llm import LLMStage, V2CancellationRequested
 from providers.mimo_factory import MimoProviderFactoryConfig
 from providers.model_choices import ACTIVE_MODEL_STAGES, DEFAULT_STAGE_MODELS
 from providers.v2_budget import V2BudgetSnapshot
@@ -193,6 +193,31 @@ def test_cli_defaults_to_v3_even_when_legacy_compatibility_name_is_rebound(
         DiscoveryProvider.OPENALEX,
     )
     assert kwargs["_database_lock_owned"] is True
+
+
+def test_v3_cli_reports_persisted_cancellation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    environment = {
+        "LUNA_API_KEY": "fixture",
+        "EXA_API_KEY": "fixture",
+        "OPENALEX_API_KEY": "fixture",
+    }
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(cli, "build_v2_production_bundle", lambda config: object())
+
+    def cancel(*args: object, **kwargs: object) -> None:
+        raise V2CancellationRequested("cancelled")
+
+    monkeypatch.setattr(cli, "run_v3_production_pipeline", cancel)
+    monkeypatch.setattr(cli, "_inspect_run_command", lambda path, run_id: CLIExitCode.CANCELLED)
+    assert (
+        cli.main(
+            _cli_argv(tmp_path / "cancel.sqlite3", uuid4()), identity_provider=lambda: IDENTITY
+        )
+        == CLIExitCode.CANCELLED
+    )
 
 
 def test_cli_resumes_v2_with_its_original_routes(

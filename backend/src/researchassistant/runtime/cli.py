@@ -57,6 +57,7 @@ from researchassistant.providers.config import (
     RunCeilings,
     WigoloConfig,
 )
+from researchassistant.providers.llm import V2CancellationRequested
 from researchassistant.providers.mimo_factory import MimoProviderFactoryConfig
 from researchassistant.providers.model_choices import (
     ACTIVE_MODEL_STAGES,
@@ -621,6 +622,11 @@ def _execute_live_command(
                         provider_policy_fingerprint=factory_config.semantic_fingerprint_sha256(),
                         cancellation_requested=lambda: v2_cancellation_requested(db_path, run_id),
                     )
+    except V2CancellationRequested as exc:
+        if use_v3:
+            return _inspect_run_command(db_path, run_id)
+        print(f"run failed: {_safe_run_error(exc, environment)}", file=sys.stderr)
+        return CLIExitCode.FAILED
     except ClaimMismatchError as exc:
         print(f"invalid input: {_safe_run_error(exc, environment)}", file=sys.stderr)
         return CLIExitCode.INVALID_INPUT
