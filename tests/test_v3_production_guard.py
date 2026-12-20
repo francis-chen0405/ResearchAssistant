@@ -1,5 +1,6 @@
 from pathlib import Path
 from typing import cast
+from uuid import uuid4
 
 import pytest
 from test_pipeline_selection import _environment, _request
@@ -67,3 +68,18 @@ def test_api_rejects_changed_v3_claim_before_provider_construction(
     finally:
         assert controller.shutdown(timeout=5)
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+def test_api_rejects_unavailable_citation_before_starting_worker(tmp_path: Path) -> None:
+    request = _request(tmp_path, uuid4()).model_copy(
+        update={"citation_providers": ("semantic_scholar",)}
+    )
+    controller = live_service.LiveResearchController(environment=_environment())
+    try:
+        response = controller.start(request)
+        assert not response.started and response.classification == "configuration_error"
+        assert "unavailable" in response.message.lower()
+        assert not controller.has_active_runs()
+        assert not Path(request.db_path).exists()
+    finally:
+        assert controller.shutdown(timeout=5)

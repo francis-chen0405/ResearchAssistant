@@ -8,12 +8,14 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
 
 import pytest
 from api_contract_support import contract_inventory, registered_routes
 from fastapi.testclient import TestClient
+from pydantic import ValidationError as PydanticValidationError
 from review_schema_compatibility import normalize_approved_additive_fields
 from test_mlp3_api import FakeController, FakeServices
 from test_v2_phase10_reviewer_ledger import Phase10Provider, _approved, _run
@@ -22,8 +24,20 @@ from test_v2_phase11_final_output import _continuation, _synthesis
 from researchassistant.agents.v2_final_output import build_v2_final_research_output
 from researchassistant.api import api
 from researchassistant.api.application_services import result_reads
+from researchassistant.api.http_contracts import ResearchStartInput
 from researchassistant.contracts.models import ValidationError
 from researchassistant.storage.store import ReadOnlyStore, insert_v2_artifact
+
+
+def test_firecrawl_start_budget_defaults_to_zero_and_enforces_bounds() -> None:
+    assert ResearchStartInput(raw_claim="claim").firecrawl_max_cost_usd == Decimal("0")
+    for value in ("0", "0.05", "20"):
+        assert ResearchStartInput(
+            raw_claim="claim", firecrawl_max_cost_usd=value
+        ).firecrawl_max_cost_usd == Decimal(value)
+    for value in ("-0.01", "20.01"):
+        with pytest.raises(PydanticValidationError):
+            ResearchStartInput(raw_claim="claim", firecrawl_max_cost_usd=value)
 
 
 def test_routes_schemas_and_offline_responses_match_before_split(
@@ -202,6 +216,10 @@ def test_routes_schemas_and_offline_responses_match_before_split(
     # The shared start envelope now accepts V3 selections and retrieval options.
     assert start["properties"].pop("semantic_retrieval")["default"] is True
     assert start["properties"].pop("citation_providers")["default"] == []
+    firecrawl = start["properties"].pop("firecrawl_max_cost_usd")
+    assert firecrawl["default"] == "0"
+    assert firecrawl["anyOf"][0] == {"maximum": 20.0, "minimum": 0.0, "type": "number"}
+    assert firecrawl["anyOf"][1]["type"] == "string"
     assert start["properties"]["stage_models"]["anyOf"] == [
         {"$ref": "#/components/schemas/V3StageModelSelections"},
         {"$ref": "#/components/schemas/StageModelSelections"},

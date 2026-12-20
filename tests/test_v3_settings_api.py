@@ -50,7 +50,15 @@ def test_api_and_cli_round_trip(tmp_path: Path) -> None:
         options = client.get("/api/model-options").json()
         assert len(options["choices"]) == 22
         assert len(options["citation_providers"]) == 5
-        assert all(not cap["available"] and cap["reason"] for cap in options["citation_providers"])
+        availability = {cap["id"]: cap["available"] for cap in options["citation_providers"]}
+        assert availability == {
+            "crossref": True,
+            "openalex": True,
+            "pubmed_pmc": True,
+            "opencitations": True,
+            "semantic_scholar": False,
+        }
+        assert all(cap["reason"] for cap in options["citation_providers"])
         initial = client.get("/api/preferences").json()
         assert (
             initial["stageModels"]

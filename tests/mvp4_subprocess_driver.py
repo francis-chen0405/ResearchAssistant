@@ -1,10 +1,11 @@
-"""Run the current production CLI in a fresh process with offline provider fixtures."""
+"""Exercise the historical V2 CLI in a fresh process with offline providers."""
 
 from __future__ import annotations
 
 import os
 import sys
 import time
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
@@ -75,6 +76,8 @@ def main() -> int:
         )
 
     cli.build_v2_production_bundle = bundle
+
+    cli._run_live_command = partial(cli._execute_live_command, use_v3=False)
     environment = dict(os.environ)
     environment.setdefault("LUNA_BASE_URL", "https://api.openai.com/v1")
     environment.setdefault("LUNA_MODEL", "gpt-6-luna")

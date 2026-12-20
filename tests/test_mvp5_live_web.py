@@ -106,7 +106,7 @@ def test_missing_configuration_is_friendly_and_creates_no_database(tmp_path: Pat
 
     assert result.classification == "configuration_error"
     assert snapshot.exit_code == CLIExitCode.CONFIGURATION_ERROR
-    assert "MIMO_API_KEY" in snapshot.message
+    assert "OpenAI key" in snapshot.message
     assert not Path(request.db_path).exists()
 
 
@@ -508,7 +508,7 @@ def test_live_next_surface_preserves_the_simplified_product_contract() -> None:
     source = " ".join((page + "\n" + "\n".join(feature_sources)).split())
 
     assert "const trimmed = claim.trim();" in source
-    assert "disabled={!trimmed || busy}" in source
+    assert "disabled={!trimmed || busy || !!blockedReason}" in source
     assert all(
         removed not in source
         for removed in (

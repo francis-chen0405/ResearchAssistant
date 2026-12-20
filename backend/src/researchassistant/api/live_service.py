@@ -348,13 +348,23 @@ class LiveResearchController:
                 if "gap_analysis" in raw_selections:
                     raw_selections["research_director"] = raw_selections.pop("gap_analysis")
                 selections = V3StageModelSelections.model_validate(raw_selections)
-                V3InterfaceSettings(
+                preferences = V3InterfaceSettings(
                     stageModels=selections,
                     seedExpansionEnabled=request.research_controls.seed_expansion_enabled,
                     semanticRetrieval=request.semantic_retrieval,
                     citationProviders=request.citation_providers,
                     firecrawlMaxCostUsd=format(request.firecrawl_max_cost_usd, "f"),
                 )
+                if saved is None:
+                    from researchassistant.providers.v3_citations import METHODS
+                    from researchassistant.research.v3_settings import citation_permissions
+
+                    permissions, _ = citation_permissions(preferences, allow_storage=frozenset())
+                    if any(
+                        not METHODS[provider].available
+                        for provider in permissions.citation_providers
+                    ):
+                        raise IncompatibleRun("Citation provider is unavailable.")
                 run_environment = profile_environment(
                     self._environment, CONFIGURABLE_PROFILE_ID, stage_models=selections
                 )

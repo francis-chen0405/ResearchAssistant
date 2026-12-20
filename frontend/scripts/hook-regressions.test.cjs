@@ -1337,7 +1337,7 @@ test("V3 fresh starts send the Director route and explicit retrieval permissions
   assert.equal("semantic_retrieval" in body, false);
 });
 
-test("V3 start checks budget and retrieval before dispatch", async () => {
+test("V3 start checks budget and dispatches permitted citation and retrieval settings", async () => {
   const starts = [], notices = [];
   const h = hookHarness("features/research/use-research.ts", {
     start: async (...args) => { starts.push(args); return { started: true, run_id: "v3" }; },
@@ -1349,11 +1349,11 @@ test("V3 start checks budget and retrieval before dispatch", async () => {
   const configuration = { service: { wigolo_ready: true }, stage_checks: [] };
   await render().beginResearch(null, settings, { ...configuration,
     stage_checks: [{ status: "blocked", message: "Budget blocked" }] }, () => {});
-  await render().beginResearch(null, { ...settings, citationProviders: ["openalex"] }, configuration, () => {});
   assert.equal(starts.length, 0);
-  await render().beginResearch(null, { ...settings, semanticRetrieval: false }, configuration, () => {});
+  await render().beginResearch(null, { ...settings, semanticRetrieval: false, citationProviders: ["openalex"] }, configuration, () => {});
   assert.equal(starts.length, 1);
   assert.equal(starts[0][1].semanticRetrieval, false);
+  assert.deepEqual([...starts[0][1].citationProviders], ["openalex"]);
   assert.equal(starts[0][0].use_crossref, false);
   assert.equal(render().activeRun.id, "v3");
   assert.ok(notices.includes("Budget blocked"));
@@ -1509,14 +1509,25 @@ test("saved citation permissions never toggle text search or local semantic retr
   const render = () => elementNodes(harness.render("RetrievalOptions", {
     settings, modelOptions: catalog, onSettings: next => { settings = next; },
   }));
-  const inputs = render().filter(node => node.type === "input");
-  assert.equal(inputs.length, 6);
-  assert.equal(inputs[1 + fallbackCatalog.citation_providers.findIndex(provider => provider.id === "crossref")].props.disabled, true);
-  const openAlex = 1 + fallbackCatalog.citation_providers.findIndex(provider => provider.id === "openalex");
-  inputs[openAlex].props.onChange({ target: { checked: true } });
+  const checkbox = label => {
+    const wrapper = render().find(node => node.type === "label" && elementNodes(node).some(child =>
+      child.type === "span" && [child.props.children].flat().includes(label)));
+    assert.ok(wrapper, `Missing ${label} control`);
+    return elementNodes(wrapper).find(node => node.type === "input" && node.props.type === "checkbox");
+  };
+  const providerLabel = id => fallbackCatalog.citation_providers.find(provider => provider.id === id).label;
+  assert.equal(checkbox(providerLabel("crossref")).props.disabled, true);
+  checkbox(providerLabel("openalex")).props.onChange({ target: { checked: true } });
   assert.deepEqual([...settings.citationProviders], ["openalex"]);
   assert.ok(!settings.useOpenAlex && settings.useExa && settings.useSerper);
-  render().find(node => node.type === "input").props.onChange({ target: { checked: false } });
+  const cost = render().find(node => node.type === "input" && node.props.type === "text");
+  assert.equal(cost.props.value, "0");
+  cost.props.onChange({ target: { value: "0.05" } });
+  assert.equal(settings.firecrawlMaxCostUsd, "0.05");
+  assert.deepEqual([...settings.citationProviders], ["openalex"]);
+  assert.equal(settings.semanticRetrieval, true);
+  assert.ok(!settings.useOpenAlex && settings.useExa && settings.useSerper);
+  checkbox("Semantic retrieval").props.onChange({ target: { checked: false } });
   assert.equal(settings.semanticRetrieval, false);
   settings = { ...settings, seedExpansionEnabled: false };
   assert.equal(render().find(node => node.type === "fieldset").props.disabled, true);
