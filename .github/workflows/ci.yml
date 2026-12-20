@@ -17,9 +17,10 @@ jobs:
   tests:
     name: Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
-    # The 3,465-test coverage suite reached 98% before the 30-minute job limit;
-    # allow bounded headroom for the suite plus isolated-install verification.
-    timeout-minutes: 45
+    # The 4,128-test suite completed in 41 minutes on Python 3.12 in run
+    # 50592612174; runs 50593066820 and 50642626105 hit 45 minutes at 93–94%.
+    # Allow headroom for runner variation without changing coverage or tests.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

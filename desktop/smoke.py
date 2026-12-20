@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 import httpx
-from smoke_support import BackendMonitor, wait_for_health
+from smoke_support import BackendMonitor, read_service_status, wait_for_health
 
 
 def main() -> None:
@@ -90,7 +90,7 @@ def main() -> None:
                     raise RuntimeError("Acquisition lifecycle route is missing")
                 result.raise_for_status()
                 for _attempt in range(100):
-                    service = client.get("/api/configuration").json()["service"]
+                    service = read_service_status(client)
                     if service["wigolo_ready"]:
                         break
                     if service["state"] in ("exited", "launch_failed", "wrong_service"):
@@ -100,7 +100,7 @@ def main() -> None:
                     raise RuntimeError("Packaged acquisition health deadline exceeded")
                 assert service["owned_process"], "Smoke requires its own acquisition process"
                 client.post("/api/service/stop").raise_for_status()
-                assert not client.get("/api/configuration").json()["service"]["wigolo_ready"]
+                assert not read_service_status(client)["wigolo_ready"]
                 client.post(
                     "/api/credentials", json={"mimo_api_key": saved_secret}
                 ).raise_for_status()

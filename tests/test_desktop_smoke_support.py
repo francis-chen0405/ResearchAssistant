@@ -9,8 +9,11 @@ from contextlib import contextmanager
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
+from test_mlp3_api import FakeController, FakeServices
 
-from desktop.smoke_support import BackendMonitor, wait_for_health
+from desktop.smoke_support import BackendMonitor, read_service_status, wait_for_health
+from researchassistant.api.api import ApiRuntime, create_app
 
 
 @contextmanager
@@ -103,6 +106,31 @@ def test_health_fails_auth_without_retry() -> None:
         with pytest.raises(RuntimeError, match="rejected.*401"):
             wait_for_health(client)
     assert calls == 1
+
+
+def test_service_status_uses_current_diagnostic_route() -> None:
+    environment: dict[str, str] = {}
+    runtime = ApiRuntime(
+        controller=FakeController(environment), services=FakeServices(), environment=environment
+    )
+    client = TestClient(
+        create_app(runtime, load_keychain_on_start=False, allowed_hosts=("testserver",))
+    )
+    assert not read_service_status(client)["wigolo_ready"]
+    client.post("/api/service/start").raise_for_status()
+    status = read_service_status(client)
+    assert status["wigolo_ready"] and status["owned_process"]
+    client.post("/api/service/stop").raise_for_status()
+    assert not read_service_status(client)["wigolo_ready"]
+
+
+def test_service_status_reports_http_errors_before_decoding() -> None:
+    with httpx.Client(
+        base_url="http://fixture",
+        transport=httpx.MockTransport(lambda request: httpx.Response(404)),
+    ) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            read_service_status(client)
 
 
 def test_health_has_bounded_deadline() -> None:
