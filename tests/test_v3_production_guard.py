@@ -1,3 +1,4 @@
+from decimal import Decimal
 from pathlib import Path
 from typing import cast
 from uuid import uuid4
@@ -79,6 +80,27 @@ def test_api_rejects_unavailable_citation_before_starting_worker(tmp_path: Path)
         response = controller.start(request)
         assert not response.started and response.classification == "configuration_error"
         assert "unavailable" in response.message.lower()
+        assert not controller.has_active_runs()
+        assert not Path(request.db_path).exists()
+    finally:
+        assert controller.shutdown(timeout=5)
+
+
+def test_api_rejects_paid_fallback_without_a_saved_key(tmp_path: Path) -> None:
+    request = _request(tmp_path, uuid4()).model_copy(
+        update={"firecrawl_max_cost_usd": Decimal("0.01")}
+    )
+    controller = live_service.LiveResearchController(
+        environment={
+            "LUNA_API_KEY": "fixture",
+            "EXA_API_KEY": "fixture",
+            "OPENALEX_API_KEY": "fixture",
+        }
+    )
+    try:
+        response = controller.start(request)
+        assert not response.started and response.classification == "configuration_error"
+        assert "Firecrawl requires a saved API key" in response.message
         assert not controller.has_active_runs()
         assert not Path(request.db_path).exists()
     finally:
