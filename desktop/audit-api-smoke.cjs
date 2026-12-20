@@ -10,7 +10,15 @@ const ts = require("../frontend/node_modules/typescript");
 function client(fetch) {
   let now = 0;
   const exports = {};
+  const generatedExports = {};
+  const generatedSource = fs.readFileSync(path.join(__dirname, "../frontend/lib/generated/api-contracts.ts"), "utf8");
+  const generatedCode = ts.transpileModule(generatedSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  vm.runInNewContext(generatedCode, { exports: generatedExports });
   const context = { exports, process: { env: { NEXT_PUBLIC_RESEARCH_API_URL: "" } }, fetch,
+    require: (name) => {
+      if (name !== "./generated/api-contracts") throw new Error(`Unexpected import: ${name}`);
+      return generatedExports;
+    },
     AbortController,
     AbortSignal: { timeout: () => undefined },
     window: { setTimeout, clearTimeout },
