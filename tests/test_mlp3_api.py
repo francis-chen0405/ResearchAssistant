@@ -174,6 +174,10 @@ class FakeServices:
 
 
 def _client() -> tuple[TestClient, FakeController, list[ProviderCredentials]]:
+    import frontend.api as api_module
+    from researchassistant.api.application import create_app as assemble_app
+    from researchassistant.api.dependencies import ApiDependencies
+
     environment: dict[str, str] = {}
     controller = FakeController(environment)
     services = FakeServices()
@@ -188,11 +192,19 @@ def _client() -> tuple[TestClient, FakeController, list[ProviderCredentials]]:
         environment=environment,
         credential_saver=save,
     )
-    app = create_app(
+    # This suite covers the historical API; active V3 settings have separate tests.
+    app = assemble_app(
         runtime,
         load_keychain_on_start=False,
         allowed_hosts=("testserver",),
         allowed_origins=("http://127.0.0.1:3000",),
+        dependencies=ApiDependencies(
+            default_db_path=api_module.DEFAULT_LIVE_DB,
+            prepare_default_database=lambda: api_module.DEFAULT_LIVE_DB,
+            read_preferences=api_module._read_preferences,
+            update_preferences=api_module._update_preferences,
+            check_connection=api_module._check_connection,
+        ),
     )
     return TestClient(app), controller, saved
 

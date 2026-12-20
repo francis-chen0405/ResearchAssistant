@@ -122,6 +122,7 @@ def _install_bundle(
     release: Event | None = None,
     model: _V2Model | None = None,
 ) -> tuple[_V2Model, _Search, _Scraper]:
+    # These persisted-progress tests inject the historical V2 provider bundle.
     model = model if model is not None else _ConceptModel()
     search, scraper = _Search(), _Scraper()
     factory = fixture.factory.model_copy(
@@ -185,7 +186,7 @@ def test_active_polling_returns_saved_discovery_diagnostics(
 
     monkeypatch.setattr(search, "search", paused_search)
     monkeypatch.setattr(scraper, "scrape", paused_scrape)
-    controller = live.LiveResearchController(environment={})
+    controller = live.LiveResearchController(environment={"LUNA_API_KEY": "offline-model"})
     try:
         started = controller.start(run_fixture.request())
         assert started.started, started.message
@@ -532,7 +533,9 @@ def test_early_worker_failure_is_pollable_and_redacted(
         raise RuntimeError("offline-fixture failed before provider transport")
 
     monkeypatch.setattr(live, "build_v2_production_bundle", fail_bundle)
-    controller = live.LiveResearchController(environment={"EXA_API_KEY": "offline-fixture"})
+    controller = live.LiveResearchController(
+        environment={"EXA_API_KEY": "offline-fixture", "LUNA_API_KEY": "offline-model"}
+    )
     try:
         failed = _complete_attempt(controller, fixture.request())
         snapshot = controller.snapshot(fixture.path, fixture.run_id)
@@ -670,7 +673,7 @@ def test_completed_worker_cannot_replace_missing_persisted_run(
         }
     )
     _install_bundle(monkeypatch, fixture)
-    controller = live.LiveResearchController(environment={})
+    controller = live.LiveResearchController(environment={"LUNA_API_KEY": "offline-model"})
     if not evict:
         # Cover the completed-future window before its eviction callback runs.
         monkeypatch.setattr(controller, "_evict_completed_run", lambda key, future: None)
@@ -712,7 +715,7 @@ def test_completed_worker_rereads_manifest_committed_during_first_poll(
         }
     )
     _install_bundle(monkeypatch, fixture)
-    controller = live.LiveResearchController(environment={})
+    controller = live.LiveResearchController(environment={"LUNA_API_KEY": "offline-model"})
     try:
         assert _complete_attempt(controller, fixture.request()).classification == "released"
         original_read = controller._persisted_snapshot

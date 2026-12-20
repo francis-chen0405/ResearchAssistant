@@ -8,7 +8,7 @@ from test_v3_budget import owner, pair, work
 from test_v3_handoffs import NOW, sample
 
 from researchassistant.agents.v3_selection import select_v3_sources
-from researchassistant.providers.llm import LLMStage
+from researchassistant.providers.llm import LLMRequest, LLMStage
 from researchassistant.storage.v3_transactions import append
 
 
@@ -36,7 +36,7 @@ def test_frontier_selection_only_when_competing_and_replays(
         )
 
         class Selector(Adapter):
-            def generate(self, request):
+            def generate(self, request: LLMRequest) -> V2SourceSelectionModelOutput:
                 self.sends += 1
                 return V2SourceSelectionModelOutput(
                     recommendations=(

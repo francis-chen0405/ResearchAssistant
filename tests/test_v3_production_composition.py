@@ -262,6 +262,15 @@ def test_factory_to_offline_release(
                     active.future.result(timeout=60)
                 snapshot = controller.snapshot(path, rid)
                 assert snapshot.classification == "released", snapshot.message
+                assert (
+                    snapshot.research_controls.discovery_providers == controls.discovery_providers
+                )
+                assert snapshot.research_controls.metadata_depth == controls.metadata_depth
+                assert snapshot.research_controls.seed_expansion_enabled is expansion
+                assert (
+                    snapshot.research_controls.provider_request_limits
+                    == controls.provider_request_limits
+                )
                 result = read_checkpoint(path, rid)
                 before_retry = calls.copy()
                 retry = controller.start(request)

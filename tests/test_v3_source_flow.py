@@ -1,5 +1,6 @@
 """Offline source-flow boundary regression."""
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Never
 from uuid import uuid4
@@ -12,12 +13,14 @@ from test_v3_scout import FakeScout
 
 from researchassistant.contracts.research_discovery import ScoutBatch, ScoutDecision, ScoutItem
 from researchassistant.contracts.scraping import ScrapeRequest
-from researchassistant.contracts.v3_actions import Action
+from researchassistant.contracts.v3_actions import Action, Assignment
 from researchassistant.providers.config import ExaConfig
 from researchassistant.providers.exa import ExaSearchAdapter
-from researchassistant.providers.llm import LLMRequest
+from researchassistant.providers.llm import LLMProvider, LLMRequest
+from researchassistant.providers.v3_admission import RunBudget
 from researchassistant.providers.v3_budget import Work
 from researchassistant.research.v3_source_flow import SourceFlow
+from researchassistant.storage.v3_checkpoint import Checkpoint
 
 
 class SkipScout(FakeScout):
@@ -184,7 +187,11 @@ def test_page_capture_analysis_and_replay(
         batches: list[tuple[object, ...]] = []
         analyze = v3_source_flow.analyze
 
-        def record_batch(budget, assignments, provider):
+        def record_batch(
+            budget: RunBudget,
+            assignments: tuple[Assignment, ...],
+            provider: Callable[[], LLMProvider],
+        ) -> Checkpoint:
             batches.append(assignments)
             return analyze(budget, assignments, provider)
 

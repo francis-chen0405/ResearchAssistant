@@ -118,12 +118,13 @@ def test_concrete_director_grant(
     from researchassistant.contracts.scraping import ScrapeRequest
     from researchassistant.contracts.v3_actions import SourceRef
     from researchassistant.contracts.v3_common import fingerprint
-    from researchassistant.contracts.v3_director import DirectorDecision
-    from researchassistant.contracts.v3_transition import ActionDone
+    from researchassistant.contracts.v3_director import DirectorDecision, Opportunities
+    from researchassistant.contracts.v3_transition import ActionDone, SearchAction
     from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
     from researchassistant.providers.config import CaptureConfig
     from researchassistant.providers.llm import LLMRequest
     from researchassistant.research.v3_link_flow import consume_extension, extension_pending
+    from researchassistant.storage.v3_checkpoint import Checkpoint
 
     with session(tmp_path / "grant.db", uuid4()) as (coordinator, roles):
         opened = next_round(coordinator, 1)
@@ -206,14 +207,14 @@ def test_concrete_director_grant(
         page = Future()
         page.set_result(None)
 
-        def ready(search, _):
+        def ready(search: SearchAction, _: object) -> Future:
             coordinator.pages[search.action.action_id] = page
             return page
 
         monkeypatch.setattr(coordinator, "page", ready)
         previous = coordinator.director.opportunities
 
-        def frontier(cp):
+        def frontier(cp: Checkpoint) -> Opportunities:
             current = previous(cp)
             if any(
                 isinstance(e, ActionDone) and e.action_id == action.action_id for e in cp.rounds
