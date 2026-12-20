@@ -18,6 +18,7 @@ from researchassistant.api.live_progress import (
     snapshot_from_v2_progress,
     snapshot_from_v2_result,
 )
+from researchassistant.api.security import redact_text
 
 # Retain the historical symbol as an explicit compatibility seam for callers and tests.
 from researchassistant.common.pipeline_errors import (
@@ -100,6 +101,14 @@ from researchassistant.storage.store import (
 
 class CLIArgumentError(ValueError):
     """Invalid command-line input without argparse's process-level exit."""
+
+
+def _safe_run_error(value: object, environment: Mapping[str, str]) -> str:
+    """Keep provider diagnostics useful without exposing configured credentials."""
+    return redact_text(
+        value,
+        secrets=(value for key, value in environment.items() if key.endswith("_API_KEY")),
+    )
 
 
 _TEXT_PROVIDER_FIELDS = {
@@ -417,7 +426,7 @@ def _run_live_command(
                 use_v3=not (saved is not None and not isinstance(saved, V3Run)),
             )
     except (IncompatibleRun, DatabaseCompatibilityError, sqlite3.Error, OSError) as exc:
-        print(f"configuration error: {exc}", file=sys.stderr)
+        print(f"configuration error: {_safe_run_error(exc, environment)}", file=sys.stderr)
         return CLIExitCode.CONFIGURATION_ERROR
 
 
@@ -497,7 +506,7 @@ def _execute_live_command(
             ),
         )
     except (ValueError, InvalidOperation, PydanticValidationError) as exc:
-        print(f"invalid input: {exc}", file=sys.stderr)
+        print(f"invalid input: {_safe_run_error(exc, environment)}", file=sys.stderr)
         return CLIExitCode.INVALID_INPUT
 
     try:
@@ -536,7 +545,7 @@ def _execute_live_command(
         print(_configuration_validation_message(exc), file=sys.stderr)
         return CLIExitCode.CONFIGURATION_ERROR
     except (ProviderConfigurationError, ValueError) as exc:
-        print(f"configuration error: {exc}", file=sys.stderr)
+        print(f"configuration error: {_safe_run_error(exc, environment)}", file=sys.stderr)
         return CLIExitCode.CONFIGURATION_ERROR
 
     run_id = args.run_id or UUID(bytes=urandom(16), version=4)
@@ -613,23 +622,24 @@ def _execute_live_command(
                         cancellation_requested=lambda: v2_cancellation_requested(db_path, run_id),
                     )
     except ClaimMismatchError as exc:
-        print(f"invalid input: {exc}", file=sys.stderr)
+        print(f"invalid input: {_safe_run_error(exc, environment)}", file=sys.stderr)
         return CLIExitCode.INVALID_INPUT
     except (FingerprintMismatchError, IncompatibleRun) as exc:
-        print(f"configuration error: {exc}", file=sys.stderr)
+        print(f"configuration error: {_safe_run_error(exc, environment)}", file=sys.stderr)
         return CLIExitCode.CONFIGURATION_ERROR
     except PydanticValidationError as exc:
         print(_configuration_validation_message(exc), file=sys.stderr)
         return CLIExitCode.CONFIGURATION_ERROR
     except (ProviderConfigurationError, TypeError) as exc:
-        print(f"configuration error: {exc}", file=sys.stderr)
+        print(f"configuration error: {_safe_run_error(exc, environment)}", file=sys.stderr)
         return CLIExitCode.CONFIGURATION_ERROR
     except ValueError as exc:
-        print(f"invalid input: {exc}", file=sys.stderr)
+        print(f"invalid input: {_safe_run_error(exc, environment)}", file=sys.stderr)
         return CLIExitCode.INVALID_INPUT
     except Exception as exc:
         print(
-            f"run failed before a terminal result: {type(exc).__name__}: {exc}",
+            f"run failed before a terminal result: {type(exc).__name__}: "
+            f"{_safe_run_error(exc, environment)}",
             file=sys.stderr,
         )
         return CLIExitCode.FAILED

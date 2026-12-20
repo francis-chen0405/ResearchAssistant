@@ -125,3 +125,47 @@ def test_missing_configuration_keeps_useful_safe_diagnostic(
     assert result is CLIExitCode.CONFIGURATION_ERROR
     assert "OpenAI key" in output.err and "configuration error" in output.err
     assert not path.exists()
+
+
+@pytest.mark.parametrize(
+    ("error_type", "exit_code"),
+    [
+        (RuntimeError, CLIExitCode.FAILED),
+        (ProviderConfigurationError, CLIExitCode.CONFIGURATION_ERROR),
+    ],
+)
+def test_provider_error_redacts_configured_credentials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error_type: type[Exception],
+    exit_code: CLIExitCode,
+) -> None:
+    import researchassistant.runtime.cli as cli
+
+    secret = "offline-provider-secret"
+    args = _build_parser().parse_args(
+        [
+            "run",
+            "A public claim",
+            "--db-path",
+            str(tmp_path / "run.sqlite3"),
+            "--max-tokens",
+            "100000",
+        ]
+    )
+
+    def fail_bundle(config: V2ProductionFactoryConfig) -> None:
+        raise error_type(f"provider failure included {secret}")
+
+    monkeypatch.setattr(cli, "build_v2_production_bundle", fail_bundle)
+    result = _run_live_command(
+        args,
+        environment={"LUNA_API_KEY": secret, "EXA_API_KEY": "exa", "OPENALEX_API_KEY": "alex"},
+        legacy_runner=None,
+        identity_provider=lambda: "offline-probe",
+    )
+    output = capsys.readouterr()
+    assert result == exit_code
+    assert "provider failure" in output.err
+    assert secret not in output.out + output.err
