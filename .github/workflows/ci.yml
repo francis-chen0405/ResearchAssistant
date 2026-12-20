@@ -19,8 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     # The 4,128-test suite completed in 41 minutes on Python 3.12 in run
     # 50592612174; runs 50593066820 and 50642626105 hit 45 minutes at 93–94%.
-    # Allow headroom for runner variation without changing coverage or tests.
-    timeout-minutes: 60
+    # Allow 3.12 headroom without changing coverage or the 3.11 time limit.
+    timeout-minutes: ${{ matrix.python-version == '3.12' && 60 || 45 }}
     strategy:
       fail-fast: false
       matrix:
