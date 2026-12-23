@@ -11,6 +11,7 @@ type Props = {
   database: string;
   watching: boolean;
   final?: boolean;
+  paused?: boolean;
   releaseHash?: string | null;
 };
 const axes = ["Entailment", "Evidence quality", "Relevance", "Directness", "Quote usefulness"];
@@ -56,9 +57,29 @@ export function ResearchCounts({ snapshot }: { snapshot: RunSnapshot }) {
   );
 }
 
-function Work({ row, copying }: { row: Row; copying: (delta: number) => void }) {
+const sourceStatus: Record<string, string> = {
+  analyzed: "Analysis available",
+  screening_pending: "Waiting for an initial review",
+  capture_pending: "Waiting for source text",
+  extraction_pending: "Waiting for evidence extraction",
+  analysis_pending: "Waiting for analysis",
+};
+
+function readableRelationship(value: string) {
+  switch (value) {
+    case "supports": return "Supports the claim";
+    case "challenges": return "Challenges the claim";
+    case "qualifies": return "Adds a qualification";
+    default: return "Relationship unresolved";
+  }
+}
+
+function Work({ row, copying, live }: { row: Row; live: boolean; copying: (delta: number) => void }) {
   const [notice, setNotice] = useState("");
   const url = row.url && safeWebUrl(row.url);
+  const label = (value: string) => live ? value.replaceAll("_", " ") : value;
+  const direction = (value: string) => live && value === "support" ? "Supporting"
+    : live && value === "challenge" ? "Challenging" : label(value);
   const ranks = row.rankings ?? [];
   const title = row.title || url || "Saved source";
   async function copy(text: string) {
@@ -91,8 +112,8 @@ function Work({ row, copying }: { row: Row; copying: (delta: number) => void }) 
         {[
           row.publisher,
           row.date,
-          row.partial ? "Analysis unfinished" : row.status.replaceAll("_", " "),
-          row.reason,
+          row.partial ? "Analysis unfinished" : (live && sourceStatus[row.status]) || row.status.replaceAll("_", " "),
+          row.reason && label(row.reason),
         ]
           .filter(Boolean)
           .join(" · ")}
@@ -100,7 +121,7 @@ function Work({ row, copying }: { row: Row; copying: (delta: number) => void }) 
       {ranks.map((r) => (
         <p key={r.direction}>
           <strong>
-            {r.direction} #{r.position} · {r.score}/5
+            {direction(r.direction)} {live && r.position == null ? "Unranked" : `#${r.position ?? ""}`} · {r.score}/5
           </strong>{" "}
           {r.recommended && <small>★ Recommended</small>}
         </p>
@@ -110,8 +131,8 @@ function Work({ row, copying }: { row: Row; copying: (delta: number) => void }) 
       ))}
       {row.originals?.map((o) => (
         <p key={o.reporting_finding_id + o.original_finding_id}>
-          Reported by {o.reporting_finding_id} · Original {o.original_finding_id} ·{" "}
-          {[...o.discrepancies, ...o.incomplete].join(" · ")}
+          {live ? "Linked to an original finding" : `Reported by ${o.reporting_finding_id} · Original ${o.original_finding_id}`}
+          {[...o.discrepancies, ...o.incomplete].map((note) => " · " + label(note))}
         </p>
       ))}
       {row.section === "analyzed" && (
@@ -119,15 +140,15 @@ function Work({ row, copying }: { row: Row; copying: (delta: number) => void }) 
           <summary>Findings</summary>
           {ranks.map((r) => (
             <p key={r.direction}>
-              {r.direction} · {r.axes.map((v, i) => axes[i] + " " + v).join(" · ")}
+              {direction(r.direction)} · {r.axes.map((v, i) => axes[i] + " " + v).join(" · ")}
             </p>
           ))}
           {row.findings?.map((f) => (
             <section key={f.finding_id}>
               <strong>
-                {f.relationship} · {f.score}/5
+                {live ? readableRelationship(f.relationship) : f.relationship} · {f.score}/5
               </strong>{" "}
-              · {f.direction} search · {f.placement?.replaceAll("_", " ")}
+              · {direction(f.direction)} search{f.placement && <> · {live ? f.placement : f.placement.replaceAll("_", " ")}</>}
               <p>{f.proposition}</p>
               {f.limitations.map((l) => (
                 <p key={l}>{l}</p>
@@ -135,7 +156,7 @@ function Work({ row, copying }: { row: Row; copying: (delta: number) => void }) 
               {f.quotes.map((q) => (
                 <figure key={q.role}>
                   <figcaption>
-                    {q.role} · {q.location || "Source text"} · characters {q.start}–{q.end}
+                    {live ? `${q.role} quote` : q.role} · {q.location || "Source text"} · characters {q.start}–{q.end}
                   </figcaption>
                   <blockquote>{q.text}</blockquote>
                   <button type="button" onClick={() => void copy(q.text)}>
@@ -144,6 +165,13 @@ function Work({ row, copying }: { row: Row; copying: (delta: number) => void }) 
                 </figure>
               ))}
             </section>
+          ))}
+          {live && row.originals?.map((o) => (
+            <details key={o.reporting_finding_id + o.original_finding_id}>
+              <summary>Finding identifiers</summary>
+              <p>Reporting finding · {o.reporting_finding_id}</p>
+              <p>Original finding · {o.original_finding_id}</p>
+            </details>
           ))}
           <span role="status">{notice}</span>
         </details>
@@ -156,7 +184,7 @@ export function RankedSources(props: Props) {
   return <Inventory key={JSON.stringify([props.database, props.runId])} {...props} scope="live" />;
 }
 
-function Inventory({ runId, database, watching, scope, final, releaseHash }: Props & { scope: Scope }) {
+function Inventory({ runId, database, watching, paused, scope, final, releaseHash }: Props & { scope: Scope }) {
   const [page, setPage] = useState<Page>();
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
@@ -180,6 +208,7 @@ function Inventory({ runId, database, watching, scope, final, releaseHash }: Pro
     }
   }, [page]);
   useEffect(() => {
+    if (paused) return;
     const controller = new AbortController();
     const signal = controller.signal;
     let timer: ReturnType<typeof setTimeout>;
@@ -277,12 +306,13 @@ function Inventory({ runId, database, watching, scope, final, releaseHash }: Pro
       clearTimeout(timer);
       clearInterval(batch);
     };
-  }, [database, runId, watching, scope, attempt, final, releaseHash]);
+  }, [database, runId, watching, paused, scope, attempt, final, releaseHash]);
   const items = page?.items ?? [];
   const show = (row: Row, index: number) => (
     <Work
       key={row.audit_id || (scope === "live" ? row.work_id : row.work_id + index)}
       row={row}
+      live={!final && scope === "live"}
       copying={(delta) => {
         holds.current.copies += delta;
       }}
@@ -320,7 +350,7 @@ function Inventory({ runId, database, watching, scope, final, releaseHash }: Pro
             />
           )}
           <p role="status">
-            {page?.released ? "Released evidence" : "Live evidence · No released brief"}
+            {page?.released ? "Released evidence" : paused ? "Last confirmed sources" : "Live evidence · No released brief"}
           </p>
           {final && (
             <label>

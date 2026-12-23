@@ -4,9 +4,9 @@ import type { RunSnapshot } from "@/lib/api";
 import { Meter } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { CancelRun, ResearchRecovery, type ResearchRecoveryProps } from "./connection";
-import { RankedSources, ResearchCounts } from "./ranked-sources";
+import { RankedSources } from "./ranked-sources";
 import { LiveSourceShortlist } from "./live-sources";
-import { formatCost } from "../shared/presentation";
+import { formatCost, readableStage } from "../shared/presentation";
 import { activitySentence, formatElapsed, phaseOf, phases } from "./phases";
 import { ModelUsageDisclosure } from "../shared/model-usage";
 
@@ -28,32 +28,53 @@ export function ProgressView({
   snapshot: RunSnapshot;
   startedAt?: number | null;
 } & ResearchRecoveryProps) {
-  // Follow-up rounds may return to searching, so reflect the live stage directly.
-  const reported = phaseOf(snapshot.stage);
-  const current = reported;
+  const metrics = snapshot.v3_metrics;
+  const current = phaseOf(snapshot.stage);
   const round = snapshot.current_research_round ?? 1;
-  const elapsed = useElapsed(startedAt);
+  const connected = recovery.connection.state === "connected";
+  const live = snapshot.worker_active !== false && connected;
+  const ticking = useElapsed(live || !metrics ? startedAt : null);
+  const elapsed = metrics && !live && startedAt != null && recovery.lastConfirmedAt != null
+    ? formatElapsed(recovery.lastConfirmedAt - startedAt) : ticking;
   const spent = Number(snapshot.known_cost_subtotal_usd ?? 0);
   const cap = snapshot.cost_budget_limit_usd != null ? Number(snapshot.cost_budget_limit_usd) : null;
   const found = snapshot.supporting.candidates + snapshot.opposing.candidates;
   const read = snapshot.supporting.usable_snapshots + snapshot.opposing.usable_snapshots;
   const findings = snapshot.v2_diagnostics?.approved_evidence_records;
-  const live = snapshot.worker_active !== false && recovery.connection.state === "connected";
+  const stopping = recovery.cancellation.state === "requested";
+  const status = !connected ? "Last confirmed progress"
+    : !live ? "No active worker"
+    : stopping ? "Waiting for research to stop"
+    : snapshot.classification === "starting" ? "Starting research" : "Research running";
+  // This is the last task started, not a sequential completion frontier.
+  const latest = snapshot.stage === "acquisition" ? "Saving source text"
+    : activitySentence(snapshot.stage, 1);
+  const activity = !connected ? `Last activity · ${latest}`
+    : !live ? "Waiting for the research worker"
+    : stopping ? "Work already in progress may finish"
+    : snapshot.classification === "starting" ? "Preparing the first searches"
+    : `Latest activity · ${latest}`;
   return (
-    <motion.section className="page progress-page" data-live={live} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+    <motion.section className="page progress-page" data-live={live} data-v3={Boolean(metrics)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <ResearchRecovery {...recovery} />
       <header className="progress-hero card">
         <div className="progress-hero-main">
           <p className="eyebrow row">
             {live ? <span className="pulse" aria-hidden="true" /> : <Icon name="clock" size={14} />}
-            {live ? "Research running" : "Last confirmed progress"}
+            {metrics ? status : live ? "Research running" : "Last confirmed progress"}
+            {metrics && metrics.rounds > 0 && <span>· {`Round ${metrics.rounds} of 6`}</span>}
             {elapsed && <span className="subtle">· {elapsed} elapsed</span>}
           </p>
           <motion.h1 layoutId={`claim-${snapshot.run_id}`}>{snapshot.raw_claim}</motion.h1>
-          <p className="activity" key={snapshot.stage + String(round)}>{activitySentence(snapshot.stage, round)}</p>
+          <p className="activity" role="status">{metrics ? activity : activitySentence(snapshot.stage, round)}</p>
         </div>
         <div className="progress-hero-side">
-          {snapshot.v3_metrics ? <ResearchCounts snapshot={snapshot} /> : <div className="spend">
+          {metrics ? <div className="spend">
+            <span className="spend-label">Model spend <strong>{formatCost(snapshot.known_cost_subtotal_usd)}</strong></span>
+            <span>{cap == null ? "Cap unavailable" : `${formatCost(cap)} model cap`}</span>
+            {(!snapshot.cost_usage_complete || snapshot.known_cost_subtotal_usd == null) &&
+              <small>Usage incomplete · known costs only</small>}
+          </div> : <div className="spend">
             <span className="spend-label">
               <strong>{formatCost(spent)}</strong>
               {cap != null && <> of {formatCost(cap)}</>} spent
@@ -61,12 +82,12 @@ export function ProgressView({
             {cap != null && <Meter value={spent} max={cap} label={`Model spend ${formatCost(spent)} of ${formatCost(cap)} cap`} />}
             {!snapshot.cost_usage_complete && <small className="subtle">Some usage is not reported yet; the cap still holds.</small>}
           </div>}
-          <CancelRun cancellation={recovery.cancellation} onCancel={recovery.onCancel} canCancel={recovery.canCancel} />
+          <CancelRun cancellation={recovery.cancellation} onCancel={recovery.onCancel} canCancel={snapshot.worker_active !== false && recovery.canCancel !== false} />
         </div>
       </header>
 
-      <ol className="phases" aria-label="Research phases">
-        {(snapshot.v3_metrics ? phases.map((v,i)=>i===6?"Research Director":v) : phases).map((label, index) => (
+      {!metrics && <ol className="phases" aria-label="Research phases">
+        {phases.map((label, index) => (
           <li
             key={label}
             className={current !== null && index < current ? "done" : index === current ? "current" : ""}
@@ -78,19 +99,33 @@ export function ProgressView({
             <span>{index === current && round > 1 ? `${label} · round ${round}` : label}</span>
           </li>
         ))}
-      </ol>
+      </ol>}
 
       <dl className="counters">
-        <div><dt>Sources found</dt><dd>{snapshot.v3_metrics ? snapshot.v3_metrics.unique_works ?? "—" : found}</dd></div>
-        <div><dt>Sources read</dt><dd>{snapshot.v3_metrics?.captures ?? read}</dd></div>
-        <div><dt>Findings so far</dt><dd>{snapshot.v3_metrics?.admitted_findings ?? findings ?? "—"}</dd></div>
+        <div><dt>Sources found</dt><dd>{metrics ? metrics.unique_works ?? "—" : found}</dd></div>
+        <div><dt>{metrics ? "Sources analyzed" : "Sources read"}</dt><dd>{metrics ? metrics.analyzed_sources ?? "—" : read}</dd></div>
+        <div><dt>{metrics ? "Verified findings" : "Findings so far"}</dt><dd>{(metrics ? metrics.admitted_findings : findings) ?? "—"}</dd></div>
       </dl>
 
       <div className="usage-row">
-        <ModelUsageDisclosure snapshot={snapshot} />
+        {metrics ? <details className="progress-details">
+          <summary>Research details</summary>
+          <dl>
+            {[
+              ["Actions", metrics.actions], ["Searches", metrics.logical_searches],
+              ["Attempts", metrics.physical_attempts], ["Source captures", metrics.captures],
+              ["Pending evidence groups", metrics.pending_groups], ["References screened", metrics.screened_references],
+              ["Quotes", metrics.quotes], ["Confirmed studies", metrics.confirmed_studies],
+              ["Unresolved calls", metrics.budget.unresolved.length], ["Calls without usage data", metrics.budget.unmeasured.length],
+            ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? "Unavailable"}</dd></div>)}
+          </dl>
+          {metrics.stop && <p>{readableStage(metrics.stop.reason)} · {metrics.stop.detail}</p>}
+          <Balances budget={metrics.budget} />
+          <ModelUsageDisclosure snapshot={snapshot} />
+        </details> : <ModelUsageDisclosure snapshot={snapshot} />}
       </div>
 
-      {snapshot.v3_metrics ? <RankedSources runId={snapshot.run_id} database={snapshot.db_path} watching={live} /> : <LiveSourceShortlist
+      {metrics ? <RankedSources runId={snapshot.run_id} database={snapshot.db_path} watching={live} paused={!connected} /> : <LiveSourceShortlist
         key={JSON.stringify([snapshot.db_path, snapshot.run_id])}
         runId={snapshot.run_id}
         database={snapshot.db_path}
@@ -98,4 +133,36 @@ export function ProgressView({
       />}
     </motion.section>
   );
+}
+
+type Budget = NonNullable<RunSnapshot["v3_metrics"]>["budget"];
+
+function Balances({ budget }: { budget: Budget }) {
+  return (["model", "provider", "acquisition"] as const).map((group) => {
+    const rows = budget.balances.filter((row) => row.resource.startsWith(group + "/"));
+    if (!rows.length) return null;
+    return (
+      <section key={group}>
+        <h3>{group === "model" ? "Model usage" : group === "provider" ? "Search and citation providers" : "Source capture providers"}</h3>
+        {rows.map((row) => {
+          const [, ...parts] = row.resource.split("/");
+          const unit = parts.pop();
+          const name = parts.map(readableStage).join(" ");
+          return (
+            <div key={row.resource}>
+              <strong>{name} {unit === "usd" ? "Cost (USD)" : readableStage(unit ?? "")}</strong>
+              <dl>
+                <div><dt>Limit</dt><dd>{row.limit}</dd></div>
+                <div><dt>Known usage</dt><dd>{row.spent}</dd></div>
+                <div><dt>Projected</dt><dd>{row.forecast}</dd></div>
+                <div><dt>Held</dt><dd>{row.held}</dd></div>
+                <div><dt>Committed</dt><dd>{row.committed}</dd></div>
+                <div><dt>Remaining</dt><dd>{row.remaining}</dd></div>
+              </dl>
+            </div>
+          );
+        })}
+      </section>
+    );
+  });
 }
