@@ -12,6 +12,7 @@ from researchassistant.storage.v3_checkpoint import Checkpoint
 from researchassistant.storage.v3_metrics import V3Metrics, metrics, terminal_status
 from researchassistant.storage.v3_projection import validated
 from researchassistant.storage.v3_rows import V3Row, rows
+from researchassistant.storage.v3_transactions import ActiveSnapshot
 
 
 class StalePage(ValueError):
@@ -38,6 +39,7 @@ def page(
     database: str,
     status: str,
     *,
+    cached: ActiveSnapshot | None = None,
     known: str | None,
     cursor: str | None,
     limit: int,
@@ -46,9 +48,12 @@ def page(
 ) -> V3Page:
     if not 1 <= limit <= 25 or scope not in ("live", "all", "trail"):
         raise ValueError("Invalid source window")
-    view = validated(state)
-    inventory = rows(state, view)
-    revision = digest(f"{database}/{status}/{fingerprint(state)}")
+    if cached is not None and cached.state is not state:
+        raise StalePage("Source checkpoint changed.")
+    view = cached.projection if cached else validated(state)
+    inventory = cached.inventory if cached else rows(state, view)
+    state_hash = cached.state_hash if cached else fingerprint(state)
+    revision = digest(f"{database}/{status}/{state_hash}")
     status = terminal_status(state, RunStatus(status), view).value
     selected = tuple(
         row
@@ -80,7 +85,9 @@ def page(
         if status == "completed" and state.release and state.release.publication
         else None,
         released=bool(status == "completed" and state.release and state.release.publication),
-        metrics=None if unchanged else metrics(state, view, inventory),
+        metrics=None
+        if unchanged
+        else (cached.metrics if cached else metrics(state, view, inventory)),
         items=() if unchanged else selected[start:end],
         total=len(selected),
         all_total=len(inventory),

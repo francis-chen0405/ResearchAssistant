@@ -590,6 +590,12 @@ class LiveResearchController:
             return None
         persisted_status = None
         try:
+            from researchassistant.storage.v3_transactions import active_snapshot
+
+            active_read = active_snapshot(Path(resolved), run_id)
+            if active_read is not None:
+                manifest, saved, _ = active_read
+                return snapshot_from_v3_checkpoint(resolved, manifest, saved)
             with open_read_only_store(resolved) as store:
                 from researchassistant.storage.v3_transactions import optional_snapshot
 

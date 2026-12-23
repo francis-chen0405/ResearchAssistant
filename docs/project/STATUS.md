@@ -13,7 +13,13 @@ credential store; research data stays outside the application bundle.
 Fresh desktop, API and CLI research in this checkout uses V3. Existing V2
 runs keep their original execution policy. Writable initialization advances to
 schema 19 after verifying a recovery copy for older databases. History reads
-remain non-migrating.
+remain non-migrating. Active V3 work and same-process live polling reuse
+validation while the run owns the database. Startup still checks the whole
+database and indexes forecast history. The active worker reconstructs
+the journal once, then applies new events under its transaction lock. Readers
+share one committed checkpoint and its evidence projection until a change.
+Rollback discards tentative state. Restart and independent inspection still
+reconstruct the full journal.
 
 The shared V3 worker rotates first queries across providers and directions,
 screens results with Scout, captures mapped text, retrieves passages and
@@ -21,6 +27,10 @@ settles multiple findings with exact quotation checks. The Director can
 authorize follow-ups within six rounds. Expansion can follow references in
 captured text. Ranked findings are available during research. Publication
 checks cancellation and settlement before committing an immutable report.
+
+V3 progress shows the latest started activity, since tasks can overlap or repeat.
+Distinct works, analyzed sources and verified findings are separate from captures.
+Known model spend and its cap stay visible, with provider balances in Research details.
 
 Product runs journal bounded normalized search results for replay without
 retaining raw search responses. Unknown transport outcomes retain their

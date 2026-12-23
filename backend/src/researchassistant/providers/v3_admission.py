@@ -110,7 +110,7 @@ def _failure_state(
 class Estimates:
     """One history lookup per comparable family per decision."""
 
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    def __init__(self, conn: sqlite3.Connection | journal.Transaction) -> None:
         self.conn = conn
         self.cache: dict[ForecastIdentity, tuple[ForecastObservation, ...]] = {}
 
@@ -119,7 +119,11 @@ class Estimates:
         if not identity or not isinstance(w.bound, RequestBound):
             return Quote(work=w)
         if identity not in self.cache:
-            self.cache[identity] = v3_observations(self.conn, identity)
+            self.cache[identity] = (
+                self.conn.call(lambda db: v3_observations(db, identity, indexed=True))
+                if isinstance(self.conn, journal.Transaction)
+                else v3_observations(self.conn, identity)
+            )
         return Quote(work=w, forecast=forecast_stage(identity, w.bound, self.cache[identity]))
 
 
@@ -182,7 +186,7 @@ class RunBudget:
         )
 
     @contextmanager
-    def _transaction(self) -> Iterator[tuple[sqlite3.Connection, Replay]]:
+    def _transaction(self) -> Iterator[tuple[sqlite3.Connection | journal.Transaction, Replay]]:
         self.scheduler.check_cancelled()
         with self._lock, journal.budget_transaction(self.path, self.run) as (conn, replay):
             self.scheduler.check_cancelled()

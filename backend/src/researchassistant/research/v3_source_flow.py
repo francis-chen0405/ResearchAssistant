@@ -223,24 +223,26 @@ class SourceFlow:
     def _existing_source(self, target: Target, *, settle: bool = True) -> Assignment | None:
         """Resolve only journal-owned aliases across the entire run, independent of lane."""
         budget = self.owner.budget
-        with store.open_read_only_store(budget.path) as reader:
-            snapshot = journal.optional_snapshot(reader, budget.run.run_id)
-        if snapshot is None or snapshot.identity != budget.run:
-            raise ValueError("missing or replaced source journal")
-        replay = journal.replay_snapshot(snapshot)
-        work = replay.visits.resolve(target)
-        if work is None:
-            return None
-        matches = [
-            a
-            for a in replay.assigned.values()
-            if replay.visits.aliases["source:" + str(a.source.source_id)] == work
-        ]
+        active = journal.active_snapshot(budget.path, budget.run.run_id)
+        if active is not None:
+            state = active[1].state
+            if state.identity != budget.run:
+                raise ValueError("replaced source journal")
+            matches = active[1].matches(target)
+            completed = state.completed_sources
+        else:
+            with store.open_read_only_store(budget.path) as reader:
+                snapshot = journal.optional_snapshot(reader, budget.run.run_id)
+            if snapshot is None or snapshot.identity != budget.run:
+                raise ValueError("missing or replaced source journal")
+            saved = journal.ActiveSnapshot(journal.replay_snapshot(snapshot))
+            matches = saved.matches(target)
+            completed = saved.state.completed_sources
         if len(matches) > 1:
             raise ValueError("target aliases identify multiple assigned sources")
         if matches:
             assignment = matches[0]
-            if settle and assignment.source.source_id not in replay.checkpoint().completed_sources:
+            if settle and assignment.source.source_id not in completed:
                 analyze(self.owner.budget, (assignment,), self.model_factory)
             return assignment
         return None

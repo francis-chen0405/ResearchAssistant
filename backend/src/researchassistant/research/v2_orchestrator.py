@@ -776,20 +776,20 @@ def _v3_run_scope(
             raise IncompatibleRun("expected fresh V3 identity")
         if saved is None:
             init_db(str(path))
-            v3_transactions.begin_run(path, value, clock())
-        else:
-            checkpoint = v3_transactions.read_checkpoint(path, run_id)
-            if (
-                checkpoint.identity == value
-                and checkpoint.release
-                and checkpoint.release.publication
-            ):
-                v3_transactions.restore_terminal(path, value)
-            if checkpoint.identity != value or checkpoint.release is not None:
-                raise IncompatibleRun("changed or released V3 run")
-            if checkpoint.uncertain or checkpoint.budget.unresolved:
-                raise IncompatibleRun("unresolved V3 transport requires reconciliation")
-        yield value
+        with v3_transactions.active_run(path, value, create_at=clock() if saved is None else None):
+            if saved is not None:
+                checkpoint = v3_transactions.read_checkpoint(path, run_id)
+                if (
+                    checkpoint.identity == value
+                    and checkpoint.release
+                    and checkpoint.release.publication
+                ):
+                    v3_transactions.restore_terminal(path, value)
+                if checkpoint.identity != value or checkpoint.release is not None:
+                    raise IncompatibleRun("changed or released V3 run")
+                if checkpoint.uncertain or checkpoint.budget.unresolved:
+                    raise IncompatibleRun("unresolved V3 transport requires reconciliation")
+            yield value
 
 
 @contextmanager
@@ -966,7 +966,9 @@ def _run_v3_production(
         cancelled,
         database_lock_owned=_database_lock_owned,
     ) as budget:
-        _set_run_state(str(db_path), run_id, RunStatus.RUNNING, Stage.DISCOVERY, clock)
+        _set_run_state(
+            str(db_path), run_id, RunStatus.RUNNING, Stage.DISCOVERY, clock, active_v3=True
+        )
 
         def capacity(cp: Checkpoint) -> Capacity:
             return production_capacity(budget, cp, bundle.wigolo)
@@ -1028,14 +1030,18 @@ def _run_v3_production(
 
         except V2CancellationRequested:
             # Worker executors have drained before the manifest becomes terminal.
-            _set_run_state(str(db_path), run_id, RunStatus.CANCELLED, Stage.DISCOVERY, clock)
+            _set_run_state(
+                str(db_path), run_id, RunStatus.CANCELLED, Stage.DISCOVERY, clock, active_v3=True
+            )
             raise
         except Exception:
             # The executors have joined. Keep completed publication authoritative
             # even if a later inspection failed, and never clear unknown exposure.
             current = read_run(str(db_path), run_id)
             if current.status is RunStatus.RUNNING:
-                _set_run_state(str(db_path), run_id, RunStatus.FAILED, Stage.DISCOVERY, clock)
+                _set_run_state(
+                    str(db_path), run_id, RunStatus.FAILED, Stage.DISCOVERY, clock, active_v3=True
+                )
             raise
         if not cp.release:
             stop = next((event for event in cp.rounds if isinstance(event, Stopping)), None)
@@ -1047,7 +1053,7 @@ def _run_v3_production(
                     if stop.reason in {"unknown", "invalid", "failure"}
                     else RunStatus.BLOCKED
                 )
-                _set_run_state(str(db_path), run_id, status, Stage.DISCOVERY, clock)
+                _set_run_state(str(db_path), run_id, status, Stage.DISCOVERY, clock, active_v3=True)
         return cp
 
 
@@ -2277,10 +2283,13 @@ def _set_run_state(
     status: RunStatus,
     stage: Stage,
     clock: Callable[[], datetime],
+    *,
+    active_v3: bool = False,
 ) -> None:
     current = read_run(path, run_id)
     timestamp = _aware(clock())
-    update_run(
+    persist = v3_transactions.update_active_run if active_v3 else update_run
+    persist(
         path,
         current.model_copy(
             update={

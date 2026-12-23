@@ -7,7 +7,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
+from threading import Lock
+from time import monotonic
 from urllib.parse import quote
 from uuid import UUID
 
@@ -21,7 +24,7 @@ from researchassistant.contracts.research_policy import (
 from researchassistant.contracts.v3_common import IncompatibleRun, V3Model, digest, fingerprint
 from researchassistant.contracts.v3_run import RunIdentity, V3Run
 from researchassistant.storage import store
-from researchassistant.storage.sqlite_policy import connect_database
+from researchassistant.storage.sqlite_policy import DatabaseBusyError, connect_database
 from researchassistant.storage.store_schema import (
     V3_FINDINGS_SCHEMA_VERSION,
     validate_recorded_database,
@@ -35,6 +38,8 @@ from researchassistant.storage.v3_checkpoint import (
     Replay,
     event_key,
 )
+from researchassistant.storage.v3_worker import Transaction, lookup
+from researchassistant.storage.v3_worker import active_run as active_run
 
 _PROJECTIONS = ("v3_assignments", "v3_findings", "v3_quotes", "v3_completions", "v3_releases")
 
@@ -44,19 +49,42 @@ class Receipt(V3Model):
     inserted: bool
 
 
-@contextmanager
-def _write(path: Path) -> Iterator[sqlite3.Connection]:
-    """No create, bootstrap, network, retry or shared worker transaction."""
+def _connect_existing(path: Path) -> sqlite3.Connection:
     resolved = path.resolve()
     conn = connect_database(
-        f"file:{quote(resolved.as_posix(), safe='/')}?mode=rw", uri=True, database_path=resolved
+        f"file:{quote(resolved.as_posix(), safe='/')}?mode=rw",
+        uri=True,
+        database_path=resolved,
     )
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("BEGIN IMMEDIATE")
-        if validate_recorded_database(conn, allow_pending=False) != V3_FINDINGS_SCHEMA_VERSION:
-            raise IncompatibleRun("V3 requires writable schema initialization")
+        return conn
+    except BaseException:
+        conn.close()
+        raise
+
+
+@contextmanager
+def _write(path: Path) -> Iterator[sqlite3.Connection]:
+    """No create, bootstrap, network, retry or shared worker transaction."""
+    conn = _connect_existing(path)
+    try:
+        # An independent writer can win between the validation snapshot and
+        # BEGIN IMMEDIATE. Refresh only the preflight, never the operation.
+        deadline = monotonic() + conn.execute("PRAGMA busy_timeout").fetchone()[0] / 1000
+        while True:
+            conn.execute("BEGIN")
+            if validate_recorded_database(conn, allow_pending=False) != V3_FINDINGS_SCHEMA_VERSION:
+                raise IncompatibleRun("V3 requires writable schema initialization")
+            version = conn.execute("PRAGMA data_version").fetchone()[0]
+            conn.rollback()
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("PRAGMA data_version").fetchone()[0] == version:
+                break
+            conn.rollback()
+            if monotonic() >= deadline:
+                raise DatabaseBusyError("database repeatedly changed during V3 validation")
         yield conn
         conn.commit()
     except BaseException:
@@ -124,27 +152,36 @@ def saved_identity(path: Path, run_id: UUID, *, requesting_v3: bool) -> RunIdent
 
 def begin_run(path: Path, identity: V3Run, created_at: datetime) -> None:
     """Create the manifest and executable authority together, never adopt an existing run."""
+    with _write(path) as conn:
+        _insert_run(conn, identity, created_at)
+
+
+def _insert_run(conn: sqlite3.Connection, identity: V3Run, created_at: datetime) -> None:
     _require_aware_datetime(created_at, "created_at")
     value = V3Run.model_validate(identity)
     timestamp = _dt_to_iso(created_at)
-    with _write(path) as conn:
-        conn.execute(
-            """INSERT INTO runs
-            (run_id,status,raw_claim,current_stage,created_at,updated_at,completed_at)
-            VALUES (?,?,?,?,?,?,NULL)""",
-            (
-                str(value.run_id),
-                RunStatus.PLANNED.value,
-                value.raw_claim,
-                Stage.CLAIM_PLANNER.value,
-                timestamp,
-                timestamp,
-            ),
-        )
-        conn.execute(
-            "INSERT INTO v3_runs VALUES (?,?,?,?)",
-            (str(value.run_id), canonical_v2_artifact_json(value), fingerprint(value), timestamp),
-        )
+    conn.execute(
+        """INSERT INTO runs
+        (run_id,status,raw_claim,current_stage,created_at,updated_at,completed_at)
+        VALUES (?,?,?,?,?,?,NULL)""",
+        (
+            str(value.run_id),
+            RunStatus.PLANNED.value,
+            value.raw_claim,
+            Stage.CLAIM_PLANNER.value,
+            timestamp,
+            timestamp,
+        ),
+    )
+    conn.execute(
+        "INSERT INTO v3_runs VALUES (?,?,?,?)",
+        (
+            str(value.run_id),
+            canonical_v2_artifact_json(value),
+            fingerprint(value),
+            timestamp,
+        ),
+    )
 
 
 def _restore(
@@ -200,8 +237,86 @@ def replay_snapshot(snapshot: JournalSnapshot, *, damaged: set[str] | None = Non
     return replay
 
 
+def update_active_run(path: str, manifest: store.RunManifest) -> None:
+    from researchassistant.storage.run_state_store import update_run_row
+
+    worker = lookup(Path(path), manifest.run_id)
+    if worker is None:
+        raise IncompatibleRun("no active V3 worker for state transition")
+    with worker.write() as tx:
+        tx.call(lambda db: update_run_row(db, manifest))
+
+
+class ActiveSnapshot:
+    """One immutable revision shared by readers after the database gate is released."""
+
+    def __init__(self, replay: Replay) -> None:
+        from researchassistant.storage.v3_pursuits import Visits
+
+        self.state = replay.checkpoint()
+        self._visits = Visits()
+        self._visits.aliases = replay.visits.aliases.copy()
+        self._lock = Lock()
+        self._projection = None
+
+    def matches(self, target):
+        work = self._visits.resolve(target)
+        if work is None:
+            return []
+        return [
+            a
+            for a in self.state.assignments
+            if self._visits.aliases["source:" + str(a.source.source_id)] == work
+        ]
+
+    @property
+    def projection(self):
+        from researchassistant.storage.v3_projection import validated
+
+        with self._lock:
+            if self._projection is None:
+                self._projection = validated(self.state)
+            return self._projection
+
+    @cached_property
+    def inventory(self):
+        from researchassistant.storage.v3_rows import rows
+
+        return rows(self.state, self.projection)
+
+    @cached_property
+    def metrics(self):
+        from researchassistant.storage.v3_metrics import metrics
+
+        return metrics(self.state, self.projection, self.inventory)
+
+    @cached_property
+    def state_hash(self) -> str:
+        return fingerprint(self.state)
+
+
+def active_snapshot(
+    path: Path, run_id: UUID
+) -> tuple[store.RunManifest, ActiveSnapshot, str] | None:
+    worker = lookup(path, run_id)
+    if worker is None:
+        return None
+    device, inode = worker.files[0]
+
+    def capture(conn: sqlite3.Connection):
+        replay = worker.journal()
+        if worker.snapshot is None:
+            worker.snapshot = ActiveSnapshot(replay)
+        return store.read_run(conn, run_id), worker.snapshot, f"{worker.path}/{device}/{inode}"
+
+    return worker.read(capture)
+
+
 def read_checkpoint(path: Path, run_id: UUID) -> Checkpoint:
     """One noncreating, schema-validated snapshot, including all committed siblings."""
+    active = active_snapshot(path, run_id)
+    if active is not None:
+        return active[1].state
     with store.open_read_only_store(path) as reader:
         if reader.compatibility.schema_version != V3_FINDINGS_SCHEMA_VERSION:
             raise IncompatibleRun("historical database has no V3 journal")
@@ -211,31 +326,69 @@ def read_checkpoint(path: Path, run_id: UUID) -> Checkpoint:
 def append(path: Path, identity: V3Run, event: Event, created_at: datetime) -> Receipt:
     """Publish exactly once. A repeated intent receipt never permits another send."""
     _require_aware_datetime(created_at, "created_at")
-    with _write(path) as conn:
-        saved = _identity(conn, identity.run_id)
-        if fingerprint(saved) != fingerprint(identity):
-            raise IncompatibleRun("V3 identity has changed")
-        replay = _restore(conn, saved)
+    with _journal_transaction(path, identity) as (conn, replay):
         return publish(conn, replay, event, created_at)
 
 
 @contextmanager
-def budget_transaction(path: Path, identity: V3Run) -> Iterator[tuple[sqlite3.Connection, Replay]]:
-    """Serialize the balance check with the resulting hold or physical start."""
+def _journal_transaction(
+    path: Path, identity: V3Run
+) -> Iterator[tuple[sqlite3.Connection | Transaction, Replay]]:
+    worker = lookup(path, identity.run_id)
+    if worker is not None:
+        if worker.identity != identity:
+            raise IncompatibleRun("V3 identity has changed")
+        with worker.write() as tx:
+            # The gate remains locked through commit. A rollback drops all
+            # tentative state, including mutations made before a failed insert.
+            replay = tx.call(lambda conn: worker.journal())
+            yield tx, replay
+        return
     with _write(path) as conn:
         saved = _identity(conn, identity.run_id)
         if fingerprint(saved) != fingerprint(identity):
-            raise IncompatibleRun("V3 budget identity changed")
-        replay = _restore(conn, saved)
+            raise IncompatibleRun("V3 identity has changed")
+        yield conn, _restore(conn, saved)
+
+
+@contextmanager
+def budget_transaction(
+    path: Path, identity: V3Run
+) -> Iterator[tuple[sqlite3.Connection | Transaction, Replay]]:
+    """Serialize the balance check with the resulting hold or physical start."""
+    with _journal_transaction(path, identity) as (conn, replay):
         if replay.release:
             raise IncompatibleRun("released run")
         yield conn, replay
 
 
 def publish(
-    conn: sqlite3.Connection, replay: Replay, event: Event, created_at: datetime
+    conn: sqlite3.Connection | Transaction,
+    replay: Replay,
+    event: Event,
+    created_at: datetime,
 ) -> Receipt:
     """Append inside the caller's existing write transaction."""
+    if isinstance(conn, Transaction):
+        if str(conn.run_id) != replay.owner:
+            raise IncompatibleRun("foreign journal transaction")
+        return conn.call(lambda db: _publish(db, replay, event, created_at))
+    return _publish(conn, replay, event, created_at)
+
+
+def _publish(
+    conn: sqlite3.Connection, replay: Replay, event: Event, created_at: datetime
+) -> Receipt:
+    from researchassistant.providers.llm import V2CancellationRequested
+    from researchassistant.providers.v3_budget import BudgetHold, BudgetStart
+
+    if (
+        isinstance(event, (BudgetHold, BudgetStart))
+        and conn.execute(
+            "SELECT 1 FROM run_cancellations WHERE run_id=?", (replay.owner,)
+        ).fetchone()
+    ):
+        raise V2CancellationRequested("cancelled before V3 admission")
     _require_aware_datetime(created_at, "created_at")
     contract = EVENT_TYPES.get(type(event).__name__)
     if type(event) is not contract:

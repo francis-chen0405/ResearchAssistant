@@ -438,8 +438,41 @@ def _row_to_model_route_attempt(row: sqlite3.Row) -> ModelRouteAttempt:
 ModelAttemptBudgetError.__module__ = "researchassistant.storage.store"
 
 
+def index_v3_forecasts(conn: sqlite3.Connection) -> None:
+    """Build a private lookup in the validated snapshot, outside the main writer lock.
+
+    Keep only lookup keys and rowids. The TEMP trigger runs in the journal insert's
+    transaction, so rollback also removes the lookup. No persistent DDL or history
+    payload copies. A new connection always starts from the authoritative journal.
+    """
+    conn.execute(
+        """CREATE TEMP TABLE v3_forecast_starts(
+            journal_id INTEGER PRIMARY KEY, prompt, stage)"""
+    )
+    refresh_v3_forecasts(conn)
+    conn.execute("CREATE INDEX temp.v3_forecast_key ON v3_forecast_starts(prompt, stage)")
+    conn.execute(
+        """CREATE TEMP TRIGGER v3_index_start AFTER INSERT ON main.v3_journal
+           WHEN NEW.artifact_type='BudgetStart' BEGIN
+             INSERT INTO v3_forecast_starts VALUES (
+                NEW.rowid, json_extract(NEW.payload_json,'$.quote.work.prompt_sha256'),
+                json_extract(NEW.payload_json,'$.quote.work.stage'));
+           END"""
+    )
+
+
+def refresh_v3_forecasts(conn: sqlite3.Connection) -> None:
+    conn.execute("DELETE FROM temp.v3_forecast_starts")
+    conn.execute(
+        """INSERT INTO temp.v3_forecast_starts
+           SELECT rowid, json_extract(payload_json,'$.quote.work.prompt_sha256'),
+                  json_extract(payload_json,'$.quote.work.stage')
+           FROM main.v3_journal WHERE artifact_type='BudgetStart'"""
+    )
+
+
 def v3_observations(
-    conn: sqlite3.Connection, identity: ForecastIdentity
+    conn: sqlite3.Connection, identity: ForecastIdentity, *, indexed: bool = False
 ) -> tuple[ForecastObservation, ...]:
     """Use journal insertion order, never client timestamps or aggregate stage counts.
 
@@ -452,15 +485,24 @@ def v3_observations(
 
     records = []
     complete = 0
+    # Drive the join in index order, then verify each original start and finish.
+    source = (
+        "temp.v3_forecast_starts k CROSS JOIN main.v3_journal s ON s.rowid=k.journal_id"
+        if indexed
+        else "main.v3_journal s"
+    )
+    selection = (
+        "k.prompt=? AND k.stage=? ORDER BY k.journal_id DESC"
+        if indexed
+        else "json_extract(s.payload_json,'$.quote.work.prompt_sha256')=? "
+        "AND json_extract(s.payload_json,'$.quote.work.stage')=? ORDER BY s.rowid DESC"
+    )
     for row in conn.execute(
-        """SELECT s.run_id, s.payload_json, s.payload_sha256, f.payload_json,
+        f"""SELECT s.run_id, s.payload_json, s.payload_sha256, f.payload_json,
                   f.payload_sha256, s.artifact_key
-           FROM v3_journal s LEFT JOIN v3_journal f
+           FROM {source} LEFT JOIN main.v3_journal f
            ON f.run_id=s.run_id AND f.artifact_key='budget/finish/' || substr(s.artifact_key,14)
-           WHERE s.artifact_type='BudgetStart'
-           AND json_extract(s.payload_json,'$.quote.work.prompt_sha256')=?
-           AND json_extract(s.payload_json,'$.quote.work.stage')=?
-           ORDER BY s.rowid DESC""",
+           WHERE s.artifact_type='BudgetStart' AND {selection}""",
         (identity.prompt_family, identity.stage),
     ):
         if digest(row[1]) != row[2] or (row[3] and digest(row[3]) != row[4]):

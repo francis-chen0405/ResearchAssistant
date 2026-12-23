@@ -83,7 +83,11 @@ from researchassistant.storage.store import (
     read_run,
     read_v2_artifact,
 )
-from researchassistant.storage.v3_transactions import JournalSnapshot, replay_snapshot
+from researchassistant.storage.v3_transactions import (
+    ActiveSnapshot,
+    JournalSnapshot,
+    replay_snapshot,
+)
 
 
 class V2LiveUsageSummary(StrictModel):
@@ -1072,7 +1076,7 @@ def _v3_resume_settings(settings: V3Settings) -> V3ResumeSettings | None:
 
 
 def snapshot_from_v3_checkpoint(
-    db_path: str, manifest: RunManifest, saved: JournalSnapshot
+    db_path: str, manifest: RunManifest, saved: JournalSnapshot | ActiveSnapshot
 ) -> LiveRunSnapshot:
     """Project one validated checkpoint without executing or mutating research."""
     from researchassistant.providers.v3_budget import ServiceBound
@@ -1080,9 +1084,12 @@ def snapshot_from_v3_checkpoint(
     from researchassistant.storage.v3_projection import validated
 
     run_id = manifest.run_id
-    state = replay_snapshot(saved).checkpoint()
-    view = validated(state)
-    values = metrics(state, view)
+    if isinstance(saved, ActiveSnapshot):
+        state, view, values = saved.state, saved.projection, saved.metrics
+    else:
+        state = replay_snapshot(saved).checkpoint()
+        view = validated(state)
+        values = metrics(state, view)
     status = terminal_status(state, manifest.status, view)
     publication = state.release.publication if state.release else None
     money = state.budget.balance("model/usd")

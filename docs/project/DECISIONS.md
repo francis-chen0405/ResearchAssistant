@@ -777,3 +777,22 @@ The product has no version switch. Save bounded normalized pages for recovery
 without granting permission to retain raw provider responses. Unknown
 transport outcomes block redispatch. A durable cancellation request prevents
 the release transaction from completing the manifest.
+
+## Active V3 SQLite validation
+
+Register a worker only inside retained database ownership, keyed by process,
+resolved file and run. Validate a pinned snapshot before admission and after any
+migration. Compare database and lock device/inode pairs, the schema cookie and
+the same open connection’s data version in each transaction. SQLite excludes
+that connection’s own commits from its counter. Independent commits, including
+WAL writes, invalidate trust. Reject unexpected changes. A newly recorded
+cancellation requires full validation and forecast index rebuilding outside the
+writer lock before draining outstanding work. Block new holds and starts.
+End ownership after workers drain and close the connection on its own thread.
+
+These checks assume cooperating SQLite writers and the application’s retained
+lock protocol. They cannot prove continuity against raw in-place file edits,
+forged counters, transient path swaps between checks or a process ignoring
+the lock and replacing files during commit. An already dispatched call can
+finish after a cancellation. Cold startup and independent inspection still scan
+history. Full journal replay remains the authority for checkpoint integrity.

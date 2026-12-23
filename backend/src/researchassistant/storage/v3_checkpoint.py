@@ -265,7 +265,7 @@ class Checkpoint(V3Model):
 
 
 class Replay:
-    """Transient reconstruction. Never share this object across operations."""
+    """Mutable reconstruction owned exclusively by one worker gate or offline reader."""
 
     def __init__(self, identity: V3Run) -> None:
         self.identity = identity

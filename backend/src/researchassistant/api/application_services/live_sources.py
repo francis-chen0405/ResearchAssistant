@@ -618,31 +618,38 @@ def read_live_sources(
     scope: str = "live",
     work_id: str | None = None,
 ) -> LiveSourcesPage | v3_live.V3Page:
-    with open_read_only_store(db_path) as store:
-        with read_snapshot_connection(store.connection):
-            manifest = read_run(store.connection, run_id)
-            snapshot = optional_snapshot(store, run_id)
-            if snapshot is not None:
-                stat = store.path.stat()
-                database = f"{store.path}/{stat.st_dev}/{stat.st_ino}"
-            else:
-                if cursor or work_id or scope != "live" or (known and len(known) == 64):
-                    raise v3_live.StalePage("Source family changed.")
-                revision, values = _load(
-                    store.connection, run_id, known if offset is None else None
-                )
-                if values is None:
-                    return LiveSourcesPage(
-                        run_id=run_id, revision=revision, unchanged=True, items=(), total=0
+    from researchassistant.storage.v3_transactions import active_snapshot
+
+    active = active_snapshot(Path(db_path), run_id)
+    if active is not None:
+        manifest, snapshot, database = active
+    else:
+        with open_read_only_store(db_path) as store:
+            with read_snapshot_connection(store.connection):
+                manifest = read_run(store.connection, run_id)
+                snapshot = optional_snapshot(store, run_id)
+                if snapshot is not None:
+                    stat = store.path.stat()
+                    database = f"{store.path}/{stat.st_dev}/{stat.st_ino}"
+                else:
+                    if cursor or work_id or scope != "live" or (known and len(known) == 64):
+                        raise v3_live.StalePage("Source family changed.")
+                    revision, values = _load(
+                        store.connection, run_id, known if offset is None else None
                     )
-                admitted = _admissions(store.connection, values)
+                    if values is None:
+                        return LiveSourcesPage(
+                            run_id=run_id, revision=revision, unchanged=True, items=(), total=0
+                        )
+                    admitted = _admissions(store.connection, values)
     if snapshot is not None:
         if offset is not None:
             raise v3_live.StalePage("Use a revision-bound cursor for V3.")
         return v3_live.page(
-            replay_snapshot(snapshot).checkpoint(),
+            active[1].state if active else replay_snapshot(snapshot).checkpoint(),
             database,
             manifest.status.value,
+            cached=active[1] if active else None,
             known=known,
             cursor=cursor,
             limit=limit,
