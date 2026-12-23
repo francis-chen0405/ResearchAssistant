@@ -59,9 +59,7 @@ def _build_part(task: tuple[str, int, int]) -> tuple[str, str]:
         snapshot = v3_actions.MappedSnapshot.model_validate_json(snapshot_json)
         return original_passages(snapshot, subdivide=subdivide)
 
-    def cached_passages(
-        snapshot: object, *, subdivide: bool = False
-    ) -> tuple[object, ...]:
+    def cached_passages(snapshot: object, *, subdivide: bool = False) -> tuple[object, ...]:
         return passages_json(snapshot.model_dump_json(), subdivide)
 
     def transport(self: httpx.MockTransport, request: httpx.Request) -> httpx.Response:
@@ -70,9 +68,7 @@ def _build_part(task: tuple[str, int, int]) -> tuple[str, str]:
             # Structured observations extend the actual captured report.
             extra = "".join(
                 f"<p>Site {i % 19} observation {index}-{i}: cohort {i % 7} recorded "
-                + ", ".join(
-                    f"{i * 70 + j + index} cases in district {j}" for j in range(10)
-                )
+                + ", ".join(f"{i * 70 + j + index} cases in district {j}" for j in range(10))
                 + " during follow-up.</p>"
                 for i in range(400)
             )
@@ -115,9 +111,7 @@ def build_history(path: Path, target_bytes: int, seed: int = 42) -> dict[str, ob
     return extend_history(path, target_bytes, seed, 0)
 
 
-def extend_history(
-    path: Path, target_bytes: int, seed: int, start: int
-) -> dict[str, object]:
+def extend_history(path: Path, target_bytes: int, seed: int, start: int) -> dict[str, object]:
     """Grow only the private fixture created by build_history in this invocation."""
     owners = []
     with (
@@ -128,21 +122,13 @@ def extend_history(
         destination.execute("PRAGMA foreign_keys=ON")
         assert destination.execute("SELECT count(*) FROM runs").fetchone()[0] == start
         page_size = destination.execute("PRAGMA page_size").fetchone()[0]
-        while (
-            destination.execute("PRAGMA page_count").fetchone()[0] * page_size
-            < target_bytes
-        ):
+        while destination.execute("PRAGMA page_count").fetchone()[0] * page_size < target_bytes:
             index = start + len(owners)
-            tasks = [
-                (str(Path(directory) / f"{index + i}.db"), seed, index + i)
-                for i in range(4)
-            ]
+            tasks = [(str(Path(directory) / f"{index + i}.db"), seed, index + i) for i in range(4)]
             for filename, rid in pool.map(_build_part, tasks):
                 destination.execute("ATTACH DATABASE ? AS part", (filename,))
                 for table in _TABLES:
-                    destination.execute(
-                        f"INSERT INTO main.{table} SELECT * FROM part.{table}"
-                    )
+                    destination.execute(f"INSERT INTO main.{table} SELECT * FROM part.{table}")
                 destination.commit()
                 destination.execute("DETACH DATABASE part")
                 Path(filename).unlink()

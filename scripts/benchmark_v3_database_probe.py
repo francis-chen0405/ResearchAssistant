@@ -103,14 +103,9 @@ def measure_cell(
                 "status": lambda: controller.snapshot(path, identity.run_id),
                 "source_changed": lambda: source_page(None),
                 "source_unchanged": lambda: source_page(first.revision),
-                "concurrent_reads": lambda: poll_concurrently(
-                    path, identity, workers, visible
-                ),
+                "concurrent_reads": lambda: poll_concurrently(path, identity, workers, visible),
             }
-            results = {
-                name: sample(operation, samples)
-                for name, operation in operations.items()
-            }
+            results = {name: sample(operation, samples) for name, operation in operations.items()}
             with DatabaseProbe() as probe:
                 start = time.perf_counter_ns()
                 try:
@@ -153,9 +148,7 @@ def measure_cell(
                 "results": {"first_process_read": first_read, **results},
                 "logical": {
                     "revision": state.live.revision,
-                    "findings": sum(
-                        len(item.finding_ids) for item in state.extractions
-                    ),
+                    "findings": sum(len(item.finding_ids) for item in state.extractions),
                     "completed_sources": len(state.completed_sources),
                 },
                 "database_bytes": path.stat().st_size,
@@ -169,9 +162,7 @@ def child_measure(
     pipe: Any, path: Path, identity: V3Run, workers: int, visible: bool, samples: int
 ) -> None:
     try:
-        pipe.send(
-            {"measurement": measure_cell(path, identity, workers, visible, samples)}
-        )
+        pipe.send({"measurement": measure_cell(path, identity, workers, visible, samples)})
     except Exception as exc:
         pipe.send({"error": f"{type(exc).__name__}: {exc}"})
     finally:
@@ -205,9 +196,7 @@ def run_cell(
 
 
 def build_identity() -> dict[str, Any]:
-    revision = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
-    ).strip()
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     diff = subprocess.check_output(
         ["git", "diff", "--binary", "HEAD"], cwd=ROOT, stderr=subprocess.DEVNULL
     )
@@ -219,9 +208,7 @@ def build_identity() -> dict[str, Any]:
         if raw:
             path = ROOT / os.fsdecode(raw)
             if path.is_file():
-                untracked_hash.update(
-                    raw + b"\0" + hashlib.sha256(path.read_bytes()).digest()
-                )
+                untracked_hash.update(raw + b"\0" + hashlib.sha256(path.read_bytes()).digest())
     return {
         "revision": revision,
         "tracked_diff_sha256": hashlib.sha256(diff).hexdigest(),
@@ -248,9 +235,7 @@ def main() -> None:
     parser.add_argument("--compare", nargs=2, metavar=("BASELINE", "CANDIDATE"))
     args = parser.parse_args()
     if args.compare:
-        baseline, candidate = (
-            json.loads(Path(name).read_text()) for name in args.compare
-        )
+        baseline, candidate = (json.loads(Path(name).read_text()) for name in args.compare)
         if baseline["parameters"] != candidate["parameters"]:
             parser.error("comparison requires identical workload parameters")
         ratios = {}
@@ -271,9 +256,7 @@ def main() -> None:
                 ops = cell["measurement"]["results"]
                 for name, op in ops.items():
                     if op.get("error") or op.get("errors"):
-                        issues.setdefault(arm, {})[name] = (
-                            op.get("error") or op["errors"]
-                        )
+                        issues.setdefault(arm, {})[name] = op.get("error") or op["errors"]
             if issues:
                 failures[key] = issues
                 ratios[key] = {}
@@ -335,9 +318,7 @@ def main() -> None:
         workers = (1, 3) if args.matrix == "quick" else (1, 3, 6, 10)
         cells = {(size, 10, 1, False) for size in sizes}
         cells.update((0, depth, 1, False) for depth in depths)
-        cells.update(
-            (0, 10, worker, visible) for worker in workers for visible in (False, True)
-        )
+        cells.update((0, 10, worker, visible) for worker in workers for visible in (False, True))
         cells.add((sizes[-1], depths[-1], workers[-1], True))
     else:
         cells = {(args.history_mb, args.depth, args.workers, args.poll)}
@@ -372,9 +353,7 @@ def main() -> None:
             if logical is not None:
                 logical = {
                     **logical,
-                    "accounting": cell["measurement"]["results"]["budget_cycle"][
-                        "accounting"
-                    ],
+                    "accounting": cell["measurement"]["results"]["budget_cycle"]["accounting"],
                 }
             if logical is not None:
                 key = (depth, workers)
@@ -414,9 +393,8 @@ def main() -> None:
         ],
     }
     if args.production_smoke:
-        from v3_benchmark_production import production_sample
-
         from v3_benchmark_history import offline_worker
+        from v3_benchmark_production import production_sample
 
         with offline_worker():
             output["production_smoke"] = production_sample()
