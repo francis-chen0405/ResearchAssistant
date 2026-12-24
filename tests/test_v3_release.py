@@ -114,13 +114,6 @@ def test_parity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(ValueError, match="publication differs"):
             v3_transactions.append(path, o.budget.run, forged, NOW)
         assert read_checkpoint(path, rid).release is None
-        request_run_cancellation(path, rid, requested_at=NOW)
-        with pytest.raises(ValueError, match="cancellation requested"):
-            o.release()
-        assert read_checkpoint(path, rid).release is None
-        # Isolate the subsequent successful-publication case in this fixture.
-        with sqlite3.connect(path) as conn:
-            conn.execute("DELETE FROM run_cancellations WHERE run_id=?", (str(rid),))
         complete = v3_transactions._complete
 
         def interrupt(conn: sqlite3.Connection, owner: str, timestamp: str) -> None:
@@ -210,6 +203,19 @@ def test_parity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ValueError):
         export_released_brief(path, str(rid), dest, BriefExportFormat.MARKDOWN, generated_at=NOW)
     assert not dest.exists()
+
+
+@pytest.mark.slow
+def test_settled_release_rejects_durable_cancellation(tmp_path: Path) -> None:
+    path, rid = tmp_path / "cancel-settled.db", uuid4()
+    with session(path, rid) as (o, _):
+        for n in range(1, 7):
+            admit(o, next_round(o, n))
+        assert o.reconcile().reason == "six_rounds"
+        request_run_cancellation(path, rid, requested_at=NOW)
+        with pytest.raises(ValueError, match="cancellation requested"):
+            o.release()
+        assert read_checkpoint(path, rid).release is None
 
 
 def test_cancelled_no_publication(tmp_path: Path) -> None:

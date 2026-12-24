@@ -2,6 +2,7 @@
 
 import sqlite3
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -182,8 +183,12 @@ def test_item_policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_atomic_rollback_and_damaged_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from researchassistant.contracts.v3_evidence import Settlement
     from researchassistant.providers.v3_budget import BudgetFinish
+    from researchassistant.storage import v3_transactions
+    from researchassistant.storage.v3_checkpoint import Event, Replay
     from researchassistant.storage.v3_projection import read_evidence
+    from researchassistant.storage.v3_transactions import Receipt
 
     path = tmp_path / "atomic.db"
     rid = uuid4()
@@ -191,47 +196,57 @@ def test_atomic_rollback_and_damaged_index(tmp_path: Path, monkeypatch: pytest.M
         model = Analyst([FindingsResponse(candidates=proposals(a)[:3])])
         e = extract(b, a, model)
         (task,) = prepare_groups(b, a, e)
-        with closing(sqlite3.connect(path)) as conn:
-            conn.execute("""CREATE TRIGGER break_insert BEFORE INSERT ON v3_quotes
-                BEGIN SELECT RAISE(ABORT, 'test crash'); END""")
         saved = []
         original = b.reconcile
+        publish = v3_transactions._publish
+
+        def break_insert(
+            conn: sqlite3.Connection, replay: Replay, event: Event, created_at: datetime
+        ) -> Receipt:
+            if (
+                isinstance(event, BudgetFinish)
+                and event.outcome
+                and isinstance(event.outcome.result, Settlement)
+            ):
+                # The trigger is created inside the failing transaction and rolls back with it.
+                conn.execute("""CREATE TEMP TRIGGER break_insert BEFORE INSERT ON main.v3_quotes
+                    BEGIN SELECT RAISE(ABORT, 'test crash'); END""")
+            return publish(conn, replay, event, created_at)
 
         def intercept(f: BudgetFinish) -> None:
             saved.append(f)
             original(f)
 
         monkeypatch.setattr(b, "reconcile", intercept)
-        with pytest.raises(RuntimeError, match="unknown"):
-            run_group(b, task, model)
+        with monkeypatch.context() as patch:
+            patch.setattr(v3_transactions, "_publish", break_insert)
+            with pytest.raises(RuntimeError, match="unknown"):
+                run_group(b, task, model)
         assert len(saved) == 1
         with closing(sqlite3.connect(path)) as conn:
             assert conn.execute("SELECT count(*) FROM v3_findings").fetchone() == (0,)
-            conn.execute("DROP TRIGGER break_insert")
         original(saved[0])
         original(saved[0])
         assert run_group(b, task, model) == saved[0].outcome.result
         assert len(model.requests) == 2
         assert len(read_evidence(path, rid, releasing=True).evidence) == 3
-        with closing(sqlite3.connect(path)) as conn:
-            assert conn.execute("SELECT count(DISTINCT ledger_id) FROM v3_findings").fetchone() == (
-                3,
-            )
-            trigger = conn.execute(
-                "SELECT sql FROM sqlite_master WHERE name='v3_quotes_immutable_update'"
-            ).fetchone()[0]
-            conn.execute("DROP TRIGGER v3_quotes_immutable_update")
-            conn.execute(
-                "UPDATE v3_quotes SET start_char=start_char+1 WHERE finding_id=?",
-                (e.finding_ids[0],),
-            )
-            conn.execute(trigger)
-            conn.commit()
-        inspected = read_evidence(path, rid)
-        assert tuple(v.item.finding_id for v in inspected.evidence) == e.finding_ids[1:]
-        assert inspected.withheld[0].reason == "projection_mismatch"
-        with pytest.raises(ValueError, match="inconsistent"):
-            read_evidence(path, rid, releasing=True)
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("SELECT count(DISTINCT ledger_id) FROM v3_findings").fetchone() == (3,)
+        trigger = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name='v3_quotes_immutable_update'"
+        ).fetchone()[0]
+        conn.execute("DROP TRIGGER v3_quotes_immutable_update")
+        conn.execute(
+            "UPDATE v3_quotes SET start_char=start_char+1 WHERE finding_id=?",
+            (e.finding_ids[0],),
+        )
+        conn.execute(trigger)
+        conn.commit()
+    inspected = read_evidence(path, rid)
+    assert tuple(v.item.finding_id for v in inspected.evidence) == e.finding_ids[1:]
+    assert inspected.withheld[0].reason == "projection_mismatch"
+    with pytest.raises(ValueError, match="inconsistent"):
+        read_evidence(path, rid, releasing=True)
 
 
 def test_quantities_and_occurrences(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from desktop_build_support import simulate_frozen_licenses, stage_pinned_license
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -60,6 +61,7 @@ def test_frozen_build_preserves_optional_interpreter_tls_policy(
         policy.write_bytes(b"runtime-owned certificate policy\n")
     monkeypatch.setattr(sysconfig, "get_path", lambda _name: str(stdlib))
     desktop = tmp_path / "desktop"
+    stage_pinned_license(build.DESKTOP, desktop)
     monkeypatch.setattr(build, "DESKTOP", desktop)
     monkeypatch.setattr(build, "RESOURCES", desktop / "resources")
     monkeypatch.setattr(build, "stage_python_source", lambda: tmp_path / "source")
@@ -69,6 +71,8 @@ def test_frozen_build_preserves_optional_interpreter_tls_policy(
 
     def run(args: list[str], *, cwd: Path = tmp_path, env: dict[str, str] | None = None) -> None:
         calls.append((args, cwd, env))
+        if "PyInstaller" in args:
+            simulate_frozen_licenses(args, desktop)
 
     monkeypatch.setattr(build, "run", run)
     build.main()

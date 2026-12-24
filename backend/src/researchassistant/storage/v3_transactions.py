@@ -11,6 +11,7 @@ from functools import cached_property
 from pathlib import Path
 from threading import Lock
 from time import monotonic
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 from uuid import UUID
 
@@ -21,7 +22,12 @@ from researchassistant.contracts.research_policy import (
     V2PipelineIdentity,
     canonical_v2_artifact_json,
 )
-from researchassistant.contracts.v3_common import IncompatibleRun, V3Model, digest, fingerprint
+from researchassistant.contracts.v3_common import (
+    IncompatibleRun,
+    V3Model,
+    digest,
+    fingerprint,
+)
 from researchassistant.contracts.v3_run import RunIdentity, V3Run
 from researchassistant.storage import store
 from researchassistant.storage.sqlite_policy import DatabaseBusyError, connect_database
@@ -41,7 +47,20 @@ from researchassistant.storage.v3_checkpoint import (
 from researchassistant.storage.v3_worker import Transaction, lookup
 from researchassistant.storage.v3_worker import active_run as active_run
 
-_PROJECTIONS = ("v3_assignments", "v3_findings", "v3_quotes", "v3_completions", "v3_releases")
+if TYPE_CHECKING:
+    from researchassistant.contracts.v3_actions import Assignment
+    from researchassistant.contracts.v3_pursuit import Target
+    from researchassistant.storage.v3_metrics import V3Metrics
+    from researchassistant.storage.v3_projection import Projection
+    from researchassistant.storage.v3_rows import V3Row
+
+_PROJECTIONS = (
+    "v3_assignments",
+    "v3_findings",
+    "v3_quotes",
+    "v3_completions",
+    "v3_releases",
+)
 
 
 class Receipt(V3Model):
@@ -259,7 +278,7 @@ class ActiveSnapshot:
         self._lock = Lock()
         self._projection = None
 
-    def matches(self, target):
+    def matches(self, target: Target) -> list[Assignment]:
         work = self._visits.resolve(target)
         if work is None:
             return []
@@ -270,7 +289,7 @@ class ActiveSnapshot:
         ]
 
     @property
-    def projection(self):
+    def projection(self) -> Projection:
         from researchassistant.storage.v3_projection import validated
 
         with self._lock:
@@ -279,13 +298,13 @@ class ActiveSnapshot:
             return self._projection
 
     @cached_property
-    def inventory(self):
+    def inventory(self) -> tuple[V3Row, ...]:
         from researchassistant.storage.v3_rows import rows
 
         return rows(self.state, self.projection)
 
     @cached_property
-    def metrics(self):
+    def metrics(self) -> V3Metrics:
         from researchassistant.storage.v3_metrics import metrics
 
         return metrics(self.state, self.projection, self.inventory)
@@ -303,11 +322,17 @@ def active_snapshot(
         return None
     device, inode = worker.files[0]
 
-    def capture(conn: sqlite3.Connection):
+    def capture(
+        conn: sqlite3.Connection,
+    ) -> tuple[store.RunManifest, ActiveSnapshot, str]:
         replay = worker.journal()
         if worker.snapshot is None:
             worker.snapshot = ActiveSnapshot(replay)
-        return store.read_run(conn, run_id), worker.snapshot, f"{worker.path}/{device}/{inode}"
+        return (
+            store.read_run(conn, run_id),
+            worker.snapshot,
+            f"{worker.path}/{device}/{inode}",
+        )
 
     return worker.read(capture)
 
