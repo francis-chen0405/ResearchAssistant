@@ -64,7 +64,9 @@ class Capacity(V3Model):
 
 
 class Unavailable(RuntimeError):
-    pass
+    def __init__(self, reason: str, resource: str | None = None) -> None:
+        super().__init__(reason)
+        self.resource = resource
 
 
 def providers(cp: Checkpoint) -> tuple[DiscoveryProvider, ...]:
@@ -232,7 +234,8 @@ def path_hold(
     )
     if not decision.hold:
         raise Unavailable(
-            "capacity" if decision.rejected[-1].reason == "scout_capacity" else "budget"
+            "capacity" if decision.rejected[-1].reason == "scout_capacity" else "budget",
+            decision.rejected[-1].resource,
         )
     return decision.hold
 
@@ -296,6 +299,7 @@ def adaptive(
         h.plan_id == plan_id for h in cp.budget.holds
     ):
         # A provisional page protects the cheapest eligible path until the model chooses lanes.
+        blocked = Unavailable("budget")
         for p in sorted(record.brief.providers, key=lambda p: request_cost(p, 1)):
             price = request_cost(p, 1)
             bound = ServiceBound(
@@ -312,10 +316,10 @@ def adaptive(
             try:
                 path_hold(b, plan_id, capacity, pages, search, True)
                 break
-            except Unavailable:
-                continue
+            except Unavailable as exc:
+                blocked = exc
         else:
-            raise Unavailable("budget")
+            raise blocked
 
     def current() -> None:
         latest = d.checkpoint()

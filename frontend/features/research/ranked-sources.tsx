@@ -36,7 +36,9 @@ export function ResearchCounts({ snapshot }: { snapshot: RunSnapshot }) {
       </p>
       {data.stop && (
         <p>
-          Stopped · {data.stop.reason.replaceAll("_", " ")} · {data.stop.detail}
+          Stopped · {data.stop.reason === "strategy" ? "Director concluded research" : `${data.stop.reason.replaceAll("_", " ")} · ${data.stop.detail}`}
+          {data.stop.reason === "budget" && data.timeline?.review_token_shortfall &&
+            ` · ${data.timeline.review_token_shortfall.toLocaleString()} tokens short at Director briefing`}
         </p>
       )}
       <details>

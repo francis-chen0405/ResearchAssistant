@@ -43,7 +43,7 @@ from researchassistant.providers.llm import (
     V2CancellationRequested,
     load_prompt_file,
 )
-from researchassistant.providers.v3_admission import RunBudget
+from researchassistant.providers.v3_admission import AdmissionDenied, RunBudget
 from researchassistant.storage import v3_transactions as journal
 from researchassistant.storage.v3_checkpoint import Checkpoint
 from researchassistant.storage.v3_transitions import remaining_gaps as open_gaps
@@ -185,6 +185,7 @@ class Director:
         self.provider = provider
         self.opportunities = opportunities
         self.timer = timer
+        self.blocked_resource: str | None = None
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="director")
         self.running: Future[ReviewResult] | None = None
         self.pending = False
@@ -283,6 +284,13 @@ class Director:
             work = self.budget.model_work(
                 request, owner=review_id, round_number=current.round_number
             )
+            if current.pending and any(
+                amount > cp.budget.balance(key).remaining
+                for key, amount in work.resources().items()
+            ):
+                # Retry on the next scheduler wake, without journaling an
+                # unsuccessful review or occupying a model slot.
+                return None
             intent = ReviewIntent(
                 review_id=review_id,
                 sequence=len(intents) + 1,
@@ -309,6 +317,7 @@ class Director:
         )
 
     def _review(self, intent: ReviewIntent, start: float) -> ReviewResult:
+        self.blocked_resource = None
         data = intent.briefing
         rid = intent.review_id
 
@@ -381,6 +390,8 @@ class Director:
             reason = "stale"
         except StrategyFailure as exc:
             reason = exc.reason
+            if isinstance(exc.__cause__, AdmissionDenied):
+                self.blocked_resource = exc.__cause__.reason.resource
         except ValueError:
             reason = "invalid"
         result = ReviewResult(

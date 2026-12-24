@@ -377,6 +377,18 @@ def prepare_scout(
                 60 - len(sent) - linked_round_count,
             ),
         )
+        # Preserve the ranked page for inspection, but do not pay to screen
+        # a new lane that cannot accept another source. Replay uses prior.batches.
+        target_limit = getattr(policy, "sources_per_direction_per_round", None)
+        if (
+            target_limit is not None
+            and sum(
+                a.round_number == action.round_number and a.direction == action.direction
+                for a in state.assignments
+            )
+            >= target_limit
+        ):
+            available = 0
         protected = next(
             (
                 q.work
@@ -412,10 +424,12 @@ def prepare_scout(
             available,
             True,
         )
-        # Preserve the page frontier. A protected first slot bounds each batch,
-        # not the number of candidates that can be screened over time.
-        batch_size = protected.size if protected is not None else 6
-        batches = tuple(order[i : i + batch_size] for i in range(0, len(order), batch_size))
+        # Only index zero converts the protected slot. Subsequent requests
+        # receive independent admission against their actual serialized size.
+        first = protected.size if protected else 6
+        batches = ((order[:first],) if order else ()) + tuple(
+            order[i : i + 6] for i in range(first, len(order), 6)
+        )
     by_id = {i.item_id: i for i in clean}
     for vote in votes:
         if not vote.selected_sha256:

@@ -37,7 +37,8 @@ class SkipScout(FakeScout):
         )
 
 
-def test_skipped_page_completes_without_capture(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("size", "calls"), [(1, 1), (8, 3)])
+def test_skipped_page_completes_without_capture(tmp_path: Path, size: int, calls: int) -> None:
     with session(tmp_path / "flow.db", uuid4()) as (owner, _):
         opened = next_round(owner, 1)
         search = opened.searches[0]
@@ -47,7 +48,10 @@ def test_skipped_page_completes_without_capture(tmp_path: Path) -> None:
                     200,
                     json={
                         "costDollars": {"total": 0.007},
-                        "results": [{"url": "https://example.org/report", "title": "Study"}],
+                        "results": [
+                            {"url": f"https://example.org/report-{i}", "title": f"Study {i}"}
+                            for i in range(size)
+                        ],
                     },
                 )
             ),
@@ -61,16 +65,16 @@ def test_skipped_page_completes_without_capture(tmp_path: Path) -> None:
             raise AssertionError("skip must not capture")
 
         flow = SourceFlow(owner, scout, no_capture, None, no_capture)
-        assert flow.process_page(search, page, capacity=1).outcome == "empty"
-        assert scout.sends == 1
+        assert flow.process_page(search, page, capacity=size).outcome == "empty"
+        assert scout.sends == calls
 
 
 @pytest.mark.parametrize(
     "count,denied,failed",
-    [(1, False, False), (2, False, False), (2, True, False), (2, False, True)],
+    [(1, False, 0), (2, False, 0), (2, True, 0), (2, False, 1), (2, False, 2)],
 )
 def test_page_capture_analysis_and_replay(
-    tmp_path: Path, count: int, denied: bool, failed: bool, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, count: int, denied: bool, failed: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from test_v3_budget import Adapter
     from test_v3_coordinator import capacity
@@ -148,8 +152,8 @@ def test_page_capture_analysis_and_replay(
 
         def fetch(req: httpx.Request) -> httpx.Response:
             captures.append(req)
-            if failed and len(captures) == 2:
-                return httpx.Response(404)
+            if len(captures) == failed:
+                return httpx.Response(403 if failed == 1 else 404)
             return httpx.Response(
                 200,
                 headers={"content-type": "text/html"},
@@ -219,7 +223,7 @@ def test_page_capture_analysis_and_replay(
                 reserve(work, work_id)
 
             monkeypatch.setattr(flow, "_reserve_capture", limited)
-        expected = count - int(denied) - int(failed)
+        expected = count - int(denied) - int(bool(failed))
         first = flow.process_page(search, page, capacity=count)
         assert first.outcome == "settled" and len(first.source_ids) == expected
         assert len(set(first.source_ids)) == expected
@@ -230,19 +234,19 @@ def test_page_capture_analysis_and_replay(
         target = Target(url=assignment.source.work_id.removeprefix("url:"))
         assert flow._existing_source(target) == assignment
         assert flow.process_page(search, page, capacity=count) == first
-        assert len(captures) == expected + int(failed) and scout.sends == 1
+        assert len(captures) == expected + int(bool(failed)) and scout.sends == 1
         assert model.sends == 2 * expected
         assert owner.director.checkpoint().settlements
         from researchassistant.providers.v3_budget import BudgetRebind, BudgetRelease
 
         with owner.budget._transaction() as (_, replay):
             rebinds = [e for e in replay.events.values() if isinstance(e, BudgetRebind)]
-            assert len(rebinds) == 1
-            transferred = rebinds[0]
-            assert transferred.source.source_id == first.source_ids[0]
-            assert all(key in replay.budget.closed for key in transferred.keys)
-            assert all(key not in replay.budget.holds for key in transferred.keys)
-            if failed:
+            assert len(rebinds) == int(failed != 1)
+            for transferred in rebinds:
+                assert transferred.source.source_id == first.source_ids[0]
+                assert all(key in replay.budget.closed for key in transferred.keys)
+                assert all(key not in replay.budget.holds for key in transferred.keys)
+            if failed == 2:
                 assert any(
                     isinstance(e, BudgetRelease) and e.reason == "capture_failed"
                     for e in replay.events.values()

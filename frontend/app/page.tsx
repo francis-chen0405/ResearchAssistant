@@ -218,7 +218,7 @@ export default function Home() {
                 />
               }
             />
-          ) : snapshot ? (
+          ) : snapshot && !(activeRun && snapshot.classification === "starting" && snapshot.stage === "startup" && !snapshot.v3_metrics) ? (
             terminalStates.has(snapshot.classification) ? (
               <ResultView
                 key={`result-${snapshot.db_path}-${snapshot.run_id}-${snapshot.classification}`}

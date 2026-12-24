@@ -53,3 +53,35 @@ def test_partial_evidence_and_budget(tmp_path: Path, monkeypatch: pytest.MonkeyP
         for actual, saved in zip(result.budget.balances, state.budget.balances, strict=True):
             for field in type(actual).model_fields:
                 assert getattr(actual, field) == getattr(saved, field)
+
+
+def test_timeline_rounds_resume_and_settlement(tmp_path: Path) -> None:
+    from uuid import uuid4
+
+    from test_v3_coordinator import next_round, session
+
+    from researchassistant.contracts.v3_transition import ActionDone
+    from researchassistant.storage.v3_timeline import timeline
+
+    path, rid = tmp_path / "rounds.db", uuid4()
+    with session(path, rid) as (owner, _):
+        assert not timeline(owner.director.checkpoint(), evidence=False).rounds
+        first = next_round(owner, 1)
+        before = timeline(owner.director.checkpoint(), evidence=False)
+        assert before.rounds[0].activities[0].stage == "planner"
+        assert not before.rounds[0].settled
+    with session(path, rid) as (owner, _):
+        assert timeline(owner.director.checkpoint(), evidence=False) == before
+        second = next_round(owner, 2)
+        current = timeline(owner.director.checkpoint(), evidence=False)
+        assert current.rounds[0].decision == "targeted"
+        assert current.rounds[1].activities[0].stage == "search_agent"
+        assert "strategy" not in current.model_dump_json()
+        for opened in (second, first):
+            owner.complete(
+                ActionDone(action_id=opened.searches[0].action.action_id, outcome="empty")
+            )
+        cp = owner.director.checkpoint()
+        assert all(r.settled for r in timeline(cp, evidence=False).rounds)
+        assert not timeline(cp, evidence=False).finalizing
+        assert timeline(cp, evidence=True).finalizing

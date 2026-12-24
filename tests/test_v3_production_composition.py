@@ -25,6 +25,7 @@ from researchassistant.platform_support.desktop_settings import V3InterfaceSetti
 from researchassistant.providers.clients import ProviderClients
 from researchassistant.providers.config import CaptureConfig
 from researchassistant.providers.model_choices import V3StageModelSelections
+from researchassistant.providers.v2_budget import V2RunCeilings
 from researchassistant.providers.v2_factory import (
     V2ProductionFactoryConfig,
     V2ProductionProviderBundle,
@@ -192,6 +193,7 @@ def test_factory_to_offline_release(
     prefs = V3InterfaceSettings(seedExpansionEnabled=expansion)
     factory = V2ProductionFactoryConfig.from_environment(
         {"LUNA_API_KEY": "fixture", "EXA_API_KEY": "fixture", "OPENALEX_API_KEY": "fixture"},
+        ceilings=V2RunCeilings(max_total_cost_usd=Decimal("20" if linked else "0.20")),
         repository_revision="fixture",
         discovery_providers=controls.discovery_providers,
         research_controls=controls,

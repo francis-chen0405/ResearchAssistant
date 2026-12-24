@@ -1,5 +1,6 @@
 import { motion } from "motion/react";
 import { useState, type FormEvent } from "react";
+import { ResearchTimeline } from "./timeline";
 import { Button } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { type Settings, budgetOptions } from "../preferences/settings";
@@ -204,6 +205,7 @@ export function StartingView({
           <CancelRun cancellation={recovery.cancellation} onCancel={recovery.onCancel} canCancel={recovery.canCancel} />
         </div>
       </header>
+      <ResearchTimeline />
     </motion.section>
   );
 }

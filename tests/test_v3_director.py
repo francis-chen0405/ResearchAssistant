@@ -229,3 +229,44 @@ def test_director_restart_boundaries(
         assert d.update().result().authorization
         assert adapter.sends == 1
         d.close()
+
+
+def test_director_waits_for_scout_reservations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from decimal import Decimal
+
+    with owner(tmp_path / "pending.db") as b:
+        adapter = Slow(b, gap(b))
+        adapter.resume.set()
+        current = Opportunities(
+            round_number=1, promising=0, started=True, productive=True, pending=("action/page",)
+        )
+        d = Director(b, adapter, lambda _: current)
+        cp = d.checkpoint()
+        balances = tuple(
+            row.model_copy(
+                update=dict(
+                    limit=Decimal(1000000),
+                    spent=Decimal(7661),
+                    held=Decimal(978294),
+                    remaining=Decimal(14045),
+                )
+            )
+            if row.resource == "model/tokens"
+            else row
+            for row in cp.budget.balances
+        )
+        reserved = cp.model_copy(
+            update={"budget": cp.budget.model_copy(update={"balances": balances})}
+        )
+        try:
+            with monkeypatch.context() as m:
+                m.setattr(d, "checkpoint", lambda: reserved)
+                assert d.update() is None
+            assert not d.checkpoint().reviews and not adapter.sends
+            current = current.model_copy(update={"pending": (), "transition": True})
+            assert d.update().result(5).authorization
+            assert adapter.sends == 1
+        finally:
+            d.close()

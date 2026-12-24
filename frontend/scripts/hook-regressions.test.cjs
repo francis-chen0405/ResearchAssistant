@@ -1701,3 +1701,54 @@ test("V3 ranked reads hold the latest complete revision and discard stale pages 
   assert.equal(clock.pending,0);
   assert.equal(flush,null);
 });
+
+test("V3 startup and reconnection never borrow V2 phases or stale activity", () => {
+  const h = hookHarness("features/research/progress.tsx", {});
+  const snapshot = { stage: "startup", classification: "starting", raw_claim: "Claim",
+    supporting: {}, opposing: {}, worker_active: true };
+  const render = (state, cancel, run) => elementNodes(h.render("ProgressView", {
+    snapshot: run, connection: { state }, cancellation: { state: cancel },
+  }));
+  const startup = render("connected", "idle", snapshot);
+  const timeline = nodes => nodes.find(n => n.type?.name === "ResearchTimeline");
+  assert.ok(timeline(startup));
+  assert.doesNotMatch(JSON.stringify(startup), /Research phases|Finding gaps|Scraping sources/);
+  const run = { ...snapshot, classification: "running", v3_metrics: {
+    rounds: 1, budget: { unresolved: [], unmeasured: [] }, timeline: { rounds: [] },
+  } };
+  assert.equal(timeline(render("paused", "idle", run)).props.live, false);
+  assert.equal(timeline(render("connected", "requested", run)).props.live, false);
+  assert.equal(timeline(render("connected", "idle", { ...run, worker_active: false })).props.live, false);
+  assert.equal(timeline(render("connected", "idle", run)).props.live, true);
+});
+
+test("V3 timeline reflects concurrent receipts, repeated work, skips and finalization", () => {
+  const h = hookHarness("features/research/timeline.tsx", {});
+  const action = (stage, completed, active = 0) => ({ stage, completed, active, failed: 0 });
+  const first = { number: 1, settled: true, decision: "targeted", activities: [action("planner", 1)] };
+  const second = { number: 2, settled: false, semantic: true,
+    activities: [action("citation", 0, 1), action("scout", 3, 2), action("extractor", 1)] };
+  const metrics = { quotes: 2, timeline: { rounds: [first, second] } };
+  const render = live => elementNodes(h.render("ResearchTimeline", { live, metrics }));
+  const rows = nodes => nodes.filter(n => n.type === "li");
+  const active = nodes => rows(nodes).filter(n => n.props.className === "current");
+  const nodes = render(true);
+  assert.equal(active(nodes).length, 2);
+  assert.equal(rows(nodes).filter(n => n.props.className === "done").length, 2);
+  assert.ok(nodes.some(n => n.type === "details" && !n.props.open));
+  assert.match(JSON.stringify(nodes), /Skipped/);
+  assert.match(JSON.stringify(nodes), /Requested a targeted search/);
+  assert.match(JSON.stringify(nodes), /Semantic retrieval used/);
+  assert.match(h.exports.currentActivity(metrics), /Following citations/);
+  assert.equal(active(render(false)).length, 0);
+  second.activities = [action("scout", 5), action("extractor", 1)];
+  second.decision = "stop";
+  second.settled = true;
+  metrics.timeline.finalizing = true;
+  metrics.stop = { reason: "strategy", detail: "PRIVATE" };
+  assert.match(JSON.stringify(active(render(true))), /Finalizing results/);
+  assert.match(JSON.stringify(render(true)), /Conclude after pending work/);
+  assert.doesNotMatch(JSON.stringify(render(true)), /PRIVATE/);
+  metrics.stop = { reason: "budget", detail: "Director blocked by model/tokens" };
+  assert.match(JSON.stringify(render(true)), /model tokens/);
+});

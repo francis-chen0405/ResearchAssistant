@@ -255,6 +255,10 @@ def opportunities(checkpoint: Checkpoint, *, affordable: bool) -> Opportunities:
 
 
 def downstream_path_available(budget: RunBudget, cp: Checkpoint, minimum: Capacity) -> bool:
+    return downstream_blocker(budget, cp, minimum) is None
+
+
+def downstream_blocker(budget: RunBudget, cp: Checkpoint, minimum: Capacity) -> str | None:
     """Non-authorizing minimum-path check against the serialized live ledger.
 
     Strategy requests are checked using their concrete serializers by their
@@ -264,7 +268,8 @@ def downstream_path_available(budget: RunBudget, cp: Checkpoint, minimum: Capaci
     from researchassistant.providers.query_prices import request_cost
 
     if not minimum.available or cp.identity != budget.run:
-        return False
+        return "capacity"
+    blocker = "search providers"
     n = minimum.scout.round_number
     with budget._transaction() as (conn, replay):
         estimates = Estimates(conn)
@@ -285,9 +290,11 @@ def downstream_path_available(budget: RunBudget, cp: Checkpoint, minimum: Capaci
             steps = (*pages, minimum.scout, minimum.capture, minimum.extraction, minimum.analysis)
             for work in steps:
                 replay.budget.validate(work)
-            if replay.budget.check(tuple(estimates.quote(work) for work in steps)) is None:
-                return True
-    return False
+            shortfall = replay.budget.check(tuple(estimates.quote(work) for work in steps))
+            if shortfall is None:
+                return None
+            blocker = shortfall.resource
+    return blocker
 
 
 def bounded_model_template(work: Work, *, max_serialized_input_bytes: int) -> Work:

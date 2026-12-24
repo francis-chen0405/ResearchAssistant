@@ -61,6 +61,7 @@ class Opportunities(V3Model):
     transition: bool = False
     ambiguous: bool = False
     affordable: bool = True
+    blocked_resource: str | None = Field(default=None, exclude=True)
     closed: tuple[Digest, ...] = ()
     leads: tuple[Text, ...] = ()
     pending: tuple[Text, ...] = ()

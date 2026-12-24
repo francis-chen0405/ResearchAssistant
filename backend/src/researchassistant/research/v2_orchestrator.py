@@ -915,7 +915,7 @@ def _run_v3_production(
     from researchassistant.providers.v3_firecrawl import V3FirecrawlAdapter
     from researchassistant.research.v3_capacity import (
         capture_work,
-        downstream_path_available,
+        downstream_blocker,
         opportunities,
         production_capacity,
     )
@@ -977,10 +977,12 @@ def _run_v3_production(
             current = opportunities(cp, affordable=False)
             # Owned pending work must be allowed to drain. Any new plan still
             # passes the complete serialized admission check by its owner.
-            affordable = bool(current.pending)
-            if not affordable and current.round_number < 6:
-                affordable = downstream_path_available(budget, cp, capacity(cp))
-            return current.model_copy(update={"affordable": affordable})
+            blocker = None
+            if current.productive and not current.pending and current.round_number < 6:
+                blocker = downstream_blocker(budget, cp, capacity(cp))
+            return current.model_copy(
+                update={"affordable": blocker is None, "blocked_resource": blocker}
+            )
 
         try:
             with _v3_round_scope(

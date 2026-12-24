@@ -26,7 +26,7 @@ from researchassistant.research.v2_orchestrator import _v3_budget_scope
 from researchassistant.storage.v3_transactions import append, read_checkpoint
 
 
-@pytest.mark.parametrize("failure", [None, "timeout", "connection"])
+@pytest.mark.parametrize("failure", [None, "timeout", "connection", "forbidden", "key"])
 def test_firecrawl_is_separately_admitted_once_and_replayed(
     tmp_path: Path, failure: str | None
 ) -> None:
@@ -49,12 +49,16 @@ def test_firecrawl_is_separately_admitted_once_and_replayed(
     calls = []
 
     def source(_: httpx.Request) -> httpx.Response:
+        if failure == "forbidden":
+            return httpx.Response(403)
         return httpx.Response(
             200, headers={"content-type": "text/html"}, text="<html><script>void 0</script></html>"
         )
 
     def firecrawl(request: httpx.Request) -> httpx.Response:
         calls.append(request)
+        if failure == "key":
+            return httpx.Response(401)
         if failure == "timeout":
             raise httpx.ReadTimeout("response lost", request=request)
         if failure == "connection":
@@ -115,6 +119,15 @@ def test_firecrawl_is_separately_admitted_once_and_replayed(
             ),
         )
         assert budget.choose((Plan(priority="capture", steps=(work,)),), plan_id=uuid4()).hold
+        if failure in {"forbidden", "key"}:
+            result = capture_source(budget, work, primary, request, fallback=fallback)
+            assert result.state == "failed"
+            assert result.result_json == (
+                "inaccessible" if failure == "forbidden" else "authentication_failure"
+            )
+            assert capture_source(budget, work, primary, request, fallback=fallback) == result
+            assert len(calls) == int(failure == "key")
+            return
         if failure:
             with pytest.raises(AdmissionDenied) as blocked:
                 capture_source(budget, work, primary, request, fallback=fallback)

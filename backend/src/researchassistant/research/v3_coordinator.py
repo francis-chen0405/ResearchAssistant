@@ -112,12 +112,22 @@ class RoundCoordinator:
         except ValueError:
             self.stop("invalid", "Planning input or response failed validation")
         except StrategyFailure as exc:
-            self.stop(exc.reason, "Planning attempt did not produce an executable decision")
+            self.stop(
+                exc.reason,
+                f"Planning blocked by {exc.__cause__.reason.resource}"
+                if isinstance(exc.__cause__, AdmissionDenied)
+                else "Planning attempt did not produce an executable decision",
+            )
         except Unavailable as exc:
             if str(exc) == "stale":
                 self.stop("no_path", "Search authorization expired before dispatch")
             else:
-                self.stop(str(exc), "No eligible follow-up path")
+                self.stop(
+                    str(exc),
+                    f"Planning blocked by {exc.resource}"
+                    if exc.resource
+                    else "No eligible follow-up path",
+                )
         return None
 
     def advance(self, capacity: Capacity) -> Future[OpenRound | None] | Future[ReviewResult] | None:
@@ -160,18 +170,26 @@ class RoundCoordinator:
             if current.round_number != count:
                 raise ValueError("opportunity round differs from current frontier")
             if not current.affordable:
-                self.stop("budget", "No affordable path")
+                self.stop(
+                    "budget",
+                    f"Follow-up blocked by {current.blocked_resource}"
+                    if current.blocked_resource
+                    else "No affordable path",
+                )
                 return None
             if not current.productive:
                 if not current.pending and not cp.budget.unresolved:
                     outcomes = {e.outcome for e in cp.rounds if isinstance(e, ActionDone)}
+                    inaccessible = "access" in outcomes and outcomes <= {"empty", "access"}
                     self.stop(
                         "access"
-                        if outcomes == {"access"}
+                        if inaccessible
                         else "failure"
                         if outcomes == {"failure"}
                         else "no_path",
-                        "No productive action remains",
+                        "No readable approved source remains. Try another search provider."
+                        if inaccessible
+                        else "No productive action remains",
                     )
                 return None
             review = self.director.update()
@@ -185,7 +203,17 @@ class RoundCoordinator:
                     None,
                 )
                 if last and last.rejected and last.rejected != "stale":
-                    self.stop(last.rejected, "Director review unsuccessful")
+                    if last.rejected == "budget" and current.pending:
+                        # Admission can race another reservation after preflight.
+                        # The settled frontier triggers a fresh transition review.
+                        return None
+                    resource = self.director.blocked_resource
+                    self.stop(
+                        last.rejected,
+                        f"Director blocked by {resource}"
+                        if last.rejected == "budget" and resource
+                        else "Director review unsuccessful",
+                    )
                 return None
             if auth.decision.intent == "stop":
                 self.stop("strategy", auth.decision.stop_reason)

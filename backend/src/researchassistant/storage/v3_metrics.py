@@ -6,10 +6,15 @@ from uuid import UUID
 from researchassistant.contracts.model_contracts import RunStatus
 from researchassistant.contracts.v3_actions import Gap
 from researchassistant.contracts.v3_common import V3Model
-from researchassistant.contracts.v3_transition import FinalSettlement, OpenRound, Stopping
+from researchassistant.contracts.v3_transition import (
+    FinalSettlement,
+    OpenRound,
+    Stopping,
+)
 from researchassistant.storage.v3_checkpoint import Checkpoint
 from researchassistant.storage.v3_projection import Projection
 from researchassistant.storage.v3_rows import V3Row, rows, screening
+from researchassistant.storage.v3_timeline import V3Timeline, timeline
 
 
 class V3Balance(V3Model):
@@ -47,6 +52,7 @@ class V3Metrics(V3Model):
     unresolved_gap_ids: tuple[str, ...] | None
     stop: Stopping | None
     budget: V3BudgetProgress
+    timeline: V3Timeline | None = None
 
 
 def terminal_status(state: Checkpoint, saved: RunStatus, view: Projection) -> RunStatus:
@@ -81,6 +87,7 @@ def metrics(
         inventory = rows(state, view)
     failed = {f.physical_id for f in state.budget.finishes if f.state == "pre_dispatch_failure"}
     return V3Metrics(
+        timeline=timeline(state, evidence=bool(view.evidence)),
         rounds=sum(isinstance(e, OpenRound) for e in state.rounds),
         actions=len(state.history.actions),
         logical_searches=sum(a.kind == "search" for a in state.history.actions),

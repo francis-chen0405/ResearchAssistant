@@ -1,6 +1,7 @@
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import type { RunSnapshot } from "@/lib/api";
+import { currentActivity, ResearchTimeline } from "./timeline";
 import { Meter } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { CancelRun, ResearchRecovery, type ResearchRecoveryProps } from "./connection";
@@ -29,6 +30,10 @@ export function ProgressView({
   startedAt?: number | null;
 } & ResearchRecoveryProps) {
   const metrics = snapshot.v3_metrics;
+  const v3 = Boolean(metrics || snapshot.diagnostic_component === "v3-production" ||
+    (!snapshot.v2_diagnostics && (snapshot.stage === "startup" ||
+      (snapshot.classification === "starting" && startedAt !== null))));
+  const activeRound = metrics?.timeline?.rounds.at(-1)?.number ?? metrics?.rounds;
   const current = phaseOf(snapshot.stage);
   const round = snapshot.current_research_round ?? 1;
   const connected = recovery.connection.state === "connected";
@@ -52,24 +57,26 @@ export function ProgressView({
   const activity = !connected ? `Last activity · ${latest}`
     : !live ? "Waiting for the research worker"
     : stopping ? "Work already in progress may finish"
-    : snapshot.classification === "starting" ? "Preparing the first searches"
-    : `Latest activity · ${latest}`;
+    : snapshot.classification === "starting" ? "Waiting for the first activity"
+    : (metrics && currentActivity(metrics)) ?? `Latest activity · ${latest}`;
   return (
-    <motion.section className="page progress-page" data-live={live} data-v3={Boolean(metrics)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+    <motion.section className="page progress-page" data-live={live} data-v3={v3} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <ResearchRecovery {...recovery} />
       <header className="progress-hero card">
         <div className="progress-hero-main">
           <p className="eyebrow row">
             {live ? <span className="pulse" aria-hidden="true" /> : <Icon name="clock" size={14} />}
-            {metrics ? status : live ? "Research running" : "Last confirmed progress"}
-            {metrics && metrics.rounds > 0 && <span>· {`Round ${metrics.rounds} of 6`}</span>}
+            {v3 ? status : live ? "Research running" : "Last confirmed progress"}
+            {metrics?.timeline?.finalizing ? <span>· Finalization</span>
+              : activeRound != null && activeRound > 0 &&
+                <span>· {`Round ${activeRound} of 6`}</span>}
             {elapsed && <span className="subtle">· {elapsed} elapsed</span>}
           </p>
           <motion.h1 layoutId={`claim-${snapshot.run_id}`}>{snapshot.raw_claim}</motion.h1>
-          <p className="activity" role="status">{metrics ? activity : activitySentence(snapshot.stage, round)}</p>
+          <p className="activity" role="status">{v3 ? activity : activitySentence(snapshot.stage, round)}</p>
         </div>
         <div className="progress-hero-side">
-          {metrics ? <div className="spend">
+          {v3 ? <div className="spend">
             <span className="spend-label">Model spend <strong>{formatCost(snapshot.known_cost_subtotal_usd)}</strong></span>
             <span>{cap == null ? "Cap unavailable" : `${formatCost(cap)} model cap`}</span>
             {(!snapshot.cost_usage_complete || snapshot.known_cost_subtotal_usd == null) &&
@@ -86,7 +93,7 @@ export function ProgressView({
         </div>
       </header>
 
-      {!metrics && <ol className="phases" aria-label="Research phases">
+      {v3 ? <ResearchTimeline metrics={metrics} live={live && !stopping} /> : <ol className="phases" aria-label="Research phases">
         {phases.map((label, index) => (
           <li
             key={label}
@@ -101,6 +108,7 @@ export function ProgressView({
         ))}
       </ol>}
 
+      {(!v3 || metrics) && <>
       <dl className="counters">
         <div><dt>Sources found</dt><dd>{metrics ? metrics.unique_works ?? "—" : found}</dd></div>
         <div><dt>{metrics ? "Sources analyzed" : "Sources read"}</dt><dd>{metrics ? metrics.analyzed_sources ?? "—" : read}</dd></div>
@@ -119,7 +127,7 @@ export function ProgressView({
               ["Unresolved calls", metrics.budget.unresolved.length], ["Calls without usage data", metrics.budget.unmeasured.length],
             ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? "Unavailable"}</dd></div>)}
           </dl>
-          {metrics.stop && <p>{readableStage(metrics.stop.reason)} · {metrics.stop.detail}</p>}
+          {metrics.stop && <p>{metrics.stop.reason === "strategy" ? "Director concluded research" : `${readableStage(metrics.stop.reason)} · ${metrics.stop.detail}`}</p>}
           <Balances budget={metrics.budget} />
           <ModelUsageDisclosure snapshot={snapshot} />
         </details> : <ModelUsageDisclosure snapshot={snapshot} />}
@@ -131,6 +139,7 @@ export function ProgressView({
         database={snapshot.db_path}
         watching={live}
       />}
+      </>}
     </motion.section>
   );
 }
