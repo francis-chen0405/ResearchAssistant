@@ -69,6 +69,39 @@ def test_skipped_page_completes_without_capture(tmp_path: Path, size: int, calls
         assert scout.sends == calls
 
 
+def test_invalid_scout_page_settles_without_capture_and_replays(tmp_path: Path) -> None:
+    class InvalidScout(FakeScout):
+        def generate(self, request: LLMRequest) -> ScoutBatch:
+            return super().generate(request).model_copy(update={"run_id": uuid4()})
+
+    with session(tmp_path / "invalid.db", uuid4()) as (owner, _):
+        search = next_round(owner, 1).searches[0]
+        client = httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200,
+                    json={
+                        "costDollars": {"total": 0.007},
+                        "results": [{"url": "https://example.org/report", "title": "Study"}],
+                    },
+                )
+            ),
+            base_url="https://api.exa.ai",
+        )
+        page = owner.page(
+            search, ExaSearchAdapter(ExaConfig(api_key=SecretStr("fake")), client=client)
+        ).result()
+        scout = InvalidScout(owner.budget)
+
+        def no_capture(*args: object) -> Never:
+            raise AssertionError("invalid Scout output must not authorize capture")
+
+        flow = SourceFlow(owner, scout, no_capture, None, no_capture)
+        assert flow.process_page(search, page, capacity=1).outcome == "failure"
+        assert flow.process_page(search, page, capacity=1).outcome == "failure"
+        assert scout.sends == 2
+
+
 @pytest.mark.parametrize(
     "count,denied,failed",
     [(1, False, 0), (2, False, 0), (2, True, 0), (2, False, 1), (2, False, 2)],

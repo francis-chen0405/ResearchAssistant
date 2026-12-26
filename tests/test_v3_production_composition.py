@@ -136,6 +136,10 @@ def test_factory_to_offline_release(
                 justification=None,
                 extension=None,
             )
+            if expansion and stop and calls[kind] == 1:
+                # The page is still in flight. A measured schema failure must
+                # not cancel it or publish an invalid decision.
+                del answer["priorities"]
         else:
             raise AssertionError(kind)
         return httpx.Response(
@@ -347,6 +351,12 @@ def test_factory_to_offline_release(
         assert result == read_checkpoint(path, rid)
         assert not result.budget.holds and not result.budget.unresolved
         expected = 1 + int(linked)
+        if expansion and stop:
+            assert calls["DirectorDecision"] == 2
+            invalid = [f for f in result.budget.finishes if f.state == "invalid_output"]
+            assert len(invalid) == 1 and invalid[0].result_json is None
+            assert invalid[0].validation_code == "schema_validation_failure"
+            assert invalid[0].validation_field == "priorities"
         assert calls["page"] == calls["/report"] == 1
         assert calls["openalex"] == int(multi)
         if multi:

@@ -9,6 +9,7 @@ from v3_database_probe import DatabaseProbe
 
 from researchassistant.storage.store import init_db
 from researchassistant.storage.v3_transactions import read_checkpoint
+from scripts import benchmark_v3_database_probe as benchmark
 from scripts.v3_benchmark_history import build_history
 
 
@@ -33,3 +34,31 @@ def test_active_workload_on_initialized_history_database(tmp_path: Path) -> None
     assert probe.counts["quick_checks"] == 1
     assert probe.counts["events_replayed"] == 10
     assert accounting == {"spent": "0.0005"}
+
+
+@pytest.mark.parametrize(
+    "cell,failed",
+    [
+        ({"error": "timeout"}, True),
+        ({"measurement": {"results": {"checkpoint": {"errors": ["failure"]}}}}, True),
+        ({"measurement": {"results": {"budget_cycle": {"error": "failure"}}}}, True),
+        ({"measurement": {"results": {"checkpoint": {"errors": []}}}}, False),
+    ],
+)
+def test_benchmark_exit_status(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], cell: dict, failed: bool
+) -> None:
+    import json
+    import sys
+
+    monkeypatch.setattr(sys, "argv", ["benchmark"])
+    monkeypatch.setattr(benchmark, "build_identity", lambda: {})
+    monkeypatch.setattr(benchmark, "make_active", lambda *_: None)
+    monkeypatch.setattr(benchmark, "run_cell", lambda *_: cell)
+    if failed:
+        with pytest.raises(SystemExit) as exc:
+            benchmark.main()
+        assert exc.value.code == 1
+    else:
+        benchmark.main()
+    assert json.loads(capsys.readouterr().out)["results"][0].items() >= cell.items()

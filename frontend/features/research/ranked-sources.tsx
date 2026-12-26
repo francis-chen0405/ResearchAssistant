@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { researchApi, type RunSnapshot } from "@/lib/api";
 import type { ApiSchemas } from "@/lib/generated/api-contracts";
 import { safeWebUrl } from "../results/source-leads";
+import { understandableV3Stop } from "../shared/presentation";
 
 type Page = ApiSchemas["V3Page"];
 type Row = ApiSchemas["V3Row"];
@@ -16,7 +17,7 @@ type Props = {
 };
 const axes = ["Entailment", "Evidence quality", "Relevance", "Directness", "Quote usefulness"];
 
-export function ResearchCounts({ snapshot }: { snapshot: RunSnapshot }) {
+export function ResearchCounts({ snapshot, showStop = true }: { snapshot: RunSnapshot; showStop?: boolean }) {
   const data = snapshot.v3_metrics;
   if (!data) return null;
   const budget = data.budget;
@@ -27,16 +28,16 @@ export function ResearchCounts({ snapshot }: { snapshot: RunSnapshot }) {
         {data.logical_searches} searches · {data.physical_attempts} attempts
       </p>
       <p>
-        {data.analyzed_sources} analyzed sources · {data.admitted_findings} findings · {data.quotes}{" "}
+        {data.analyzed_sources} analyzed sources · {data.admitted_findings} admitted findings · {data.quotes}{" "}
         quotes · Confirmed studies {data.confirmed_studies ?? "unavailable"}
       </p>
       <p>
         {data.pending_groups} pending groups · {data.captures} captures · Screened references{" "}
         {data.screened_references ?? "unavailable"}
       </p>
-      {data.stop && (
+      {showStop && data.stop && (
         <p>
-          Stopped · {data.stop.reason === "strategy" ? "Director concluded research" : `${data.stop.reason.replaceAll("_", " ")} · ${data.stop.detail}`}
+          {understandableV3Stop(data.stop)}
           {data.stop.reason === "budget" && data.timeline?.review_token_shortfall &&
             ` · ${data.timeline.review_token_shortfall.toLocaleString()} tokens short at Director briefing`}
         </p>

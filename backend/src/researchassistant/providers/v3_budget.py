@@ -256,6 +256,16 @@ class BudgetStart(BudgetEvent):
 class BudgetFinish(BudgetEvent):
     physical_id: UUID
     state: Literal["completed", "invalid_output", "pre_dispatch_failure", "unknown", "failed"]
+    # Omit absent diagnostics so historic receipt hashes remain stable.
+    validation_code: (
+        Literal[
+            "malformed_json", "schema_validation_failure", "truncated_output", "semantic_validation"
+        ]
+        | None
+    ) = Field(default=None, exclude_if=lambda value: value is None)
+    validation_field: str | None = Field(
+        default=None, pattern=r"^[a-zA-Z_][a-zA-Z_0-9]{0,63}$", exclude_if=lambda v: v is None
+    )
     usage: ModelUsageMetadata | None = None
     service_cost_usd: ExactUSD | None = None
     outcome: Outcome | None = None
@@ -754,6 +764,10 @@ class BudgetLedger:
             raise ValueError("unknown or settled reservation")
         start = self.starts[pid]
         w = start.quote.work
+        if event.validation_field and not event.validation_code:
+            raise ValueError("validation field requires a diagnostic code")
+        if event.validation_code and event.state != "invalid_output":
+            raise ValueError("validation diagnostics require an invalid response")
         if event.unusable_results and w.stage != "page":
             raise ValueError("only pages have unusable search results")
         if event.state == "unknown":
@@ -797,6 +811,9 @@ class BudgetLedger:
         receipts = []
         for q in plan.quotes:
             started = self.by_work.get(q.work.key)
+            if q.work.stage == "search_agent" and q.work.number == 1:
+                # A measured retry supersedes the first receipt for this plan.
+                started = self.by_work.get(q.work.key.removesuffix("/1") + "/2", started)
             if started:
                 finish = self.finishes.get(started.physical_id)
                 if not finish or finish.state == "unknown":

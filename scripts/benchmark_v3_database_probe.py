@@ -221,6 +221,17 @@ def build_identity() -> dict[str, Any]:
     }
 
 
+def cell_issues(cell: dict[str, Any]) -> dict[str, Any]:
+    """Report the same cell and operation failures for runs and comparisons."""
+    if cell.get("error") or not cell.get("measurement"):
+        return {"cell": cell.get("error") or "missing measurement"}
+    return {
+        name: op.get("error") or op["errors"]
+        for name, op in cell["measurement"]["results"].items()
+        if op.get("error") or op.get("errors")
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--samples", type=int, default=3)
@@ -250,13 +261,8 @@ def main() -> None:
                 parser.error("cell parameters differ")
             issues = {}
             for arm, cell in (("baseline", left), ("candidate", right)):
-                if cell.get("error") or not cell.get("measurement"):
-                    issues[arm] = {"cell": cell.get("error") or "missing measurement"}
-                    continue
-                ops = cell["measurement"]["results"]
-                for name, op in ops.items():
-                    if op.get("error") or op.get("errors"):
-                        issues.setdefault(arm, {})[name] = op.get("error") or op["errors"]
+                if problem := cell_issues(cell):
+                    issues[arm] = problem
             if issues:
                 failures[key] = issues
                 ratios[key] = {}
@@ -293,7 +299,7 @@ def main() -> None:
             singles["production_smoke"] = {
                 k: candidate["production_smoke"][k] / v
                 for k, v in baseline["production_smoke"].items()
-                if k.endswith("_ms") and v and candidate["production_smoke"][k]
+                if k.endswith("_ms") and v and candidate["production_smoke"].get(k)
             }
         print(
             json.dumps(
@@ -399,6 +405,8 @@ def main() -> None:
         with offline_worker():
             output["production_smoke"] = production_sample()
     print(json.dumps(output, indent=2, sort_keys=True))
+    if any(cell_issues(cell) for cell in results):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

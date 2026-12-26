@@ -1752,3 +1752,42 @@ test("V3 timeline reflects concurrent receipts, repeated work, skips and finaliz
   metrics.stop = { reason: "budget", detail: "Director blocked by model/tokens" };
   assert.match(JSON.stringify(render(true)), /model tokens/);
 });
+
+test("V3 terminal messages explain stops without exposing diagnostic details", () => {
+  const { understandableRunMessage } = hookHarness("features/shared/presentation.ts", {}).exports;
+  const message = (reason, detail, classification = "blocked") => understandableRunMessage({
+    classification, message: "private exception", v3_metrics: { stop: { reason, detail } },
+  });
+  assert.match(understandableRunMessage({
+    classification: "blocked", v3_metrics: { stop: { reason: "budget", detail: "Director review unsuccessful" },
+      timeline: { review_token_shortfall: 14294 } },
+  }), /more available tokens.*reserved/);
+  assert.match(message("invalid", "Director review unsuccessful"), /Research Director.*valid review/);
+  assert.match(message("invalid", "Planning input or response failed validation"), /planner.*valid research plan/);
+  assert.match(message("budget", "Director blocked by model/tokens"), /model token limit/);
+  assert.match(message("budget", "Follow-up blocked by provider/exa/calls"), /Exa provider call limit/);
+  assert.match(message("budget", "Planning blocked by source/secret-id/tokens"), /source-specific token limit/);
+  assert.match(message("budget", "Director blocked by private/unknown"), /remaining budget/);
+  for (const reason of ["access", "unknown", "failure", "capacity", "strategy", "no_path", "six_rounds", "diminished_returns"]) {
+    assert.doesNotMatch(message(reason, "private diagnostic", "failed"), /private|research trail/i);
+  }
+  assert.match(message("access", "private diagnostic"), /no readable approved source/);
+  assert.match(message("unknown", "private diagnostic"), /outcome.*could not be confirmed/);
+});
+
+test("V3 result status and counts use structured stops without private details", () => {
+  const { runStatus } = hookHarness("features/results/result.tsx", {}).exports;
+  const snapshot = { classification: "blocked", message: "Research is blocked.",
+    v3_metrics: { stop: { reason: "budget", detail: "Director blocked by model/tokens" },
+      rounds: 1, actions: 1, logical_searches: 1, physical_attempts: 1,
+      analyzed_sources: 3, admitted_findings: 2, quotes: 2, pending_groups: 0,
+      captures: 3, budget: { balances: [], unresolved: [], unmeasured: [] } } };
+  assert.match(runStatus(snapshot).label, /budget reached/);
+  assert.equal(runStatus({ ...snapshot, message: "private budget error",
+    v3_metrics: { ...snapshot.v3_metrics, stop: { reason: "access", detail: "private error" } } }).label, "Stopped early");
+  const h = hookHarness("features/research/ranked-sources.tsx", {});
+  snapshot.v3_metrics.stop.detail = "private diagnostic";
+  const rendered = JSON.stringify(h.render("ResearchCounts", { snapshot }));
+  assert.match(rendered, /analyzed sources.*admitted findings/);
+  assert.doesNotMatch(rendered, /private diagnostic/);
+});

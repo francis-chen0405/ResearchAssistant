@@ -203,15 +203,17 @@ class RoundCoordinator:
                     None,
                 )
                 if last and last.rejected and last.rejected != "stale":
-                    if last.rejected == "budget" and current.pending:
-                        # Admission can race another reservation after preflight.
-                        # The settled frontier triggers a fresh transition review.
+                    if last.rejected in {"budget", "invalid"} and current.pending:
+                        # Independent pages can still produce evidence or free
+                        # reservations. Revisit strategy at the settled frontier.
                         return None
                     resource = self.director.blocked_resource
                     self.stop(
                         last.rejected,
                         f"Director blocked by {resource}"
                         if last.rejected == "budget" and resource
+                        else "Director response failed validation"
+                        if last.rejected == "invalid"
                         else "Director review unsuccessful",
                     )
                 return None

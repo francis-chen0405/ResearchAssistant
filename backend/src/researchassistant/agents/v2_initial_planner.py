@@ -404,22 +404,29 @@ def run_v2_initial_planner(
                 save_stage_outcome(path, attempt, outcome)
         assert outcome is not None
         if outcome.failure is None:
+            # The journal preserves the typed response even when its queries
+            # cannot execute. Recheck on replay before using the remaining attempt.
+            try:
+                response = outcome.candidate
+                if not isinstance(response, output_type):
+                    raise ValueError("saved initial Planner outcome has the wrong output type")
+                output = _assemble_initial_plan(
+                    planner_input=planner_input,
+                    response=response,
+                    prompt_version=prompt.version,
+                    planned_at=planned_at,
+                    query_modes=query_modes or {},
+                    discovery_policy=discovery_policy,
+                )
+            except _InvalidPlannerQueries:
+                if attempt_number == max_attempts:
+                    raise
+                continue
             break
         if not _planner_can_retry(outcome, attempt_number, max_attempts):
             if outcome.invocation is not None:
                 raise LLMProviderExecutionError(outcome.failure, outcome.invocation)
             raise RuntimeError(outcome.failure)
-    response = outcome.candidate
-    if not isinstance(response, output_type):
-        raise ValueError("saved initial Planner outcome has the wrong output type")
-    output = _assemble_initial_plan(
-        planner_input=planner_input,
-        response=response,
-        prompt_version=prompt.version,
-        planned_at=planned_at,
-        query_modes=query_modes or {},
-        discovery_policy=discovery_policy,
-    )
     insert_v2_initial_planner_output(path, output)
     insert_v2_artifact(path, _INITIAL_PLAN_KEY, output, output.planned_at)
     return V2InitialPlannerRunResult(
@@ -440,6 +447,10 @@ def _planner_can_retry(
         and failure is not None
         and (failure.retryable or failure.code is InvocationFailureCode.SCHEMA_VALIDATION_FAILED)
     )
+
+
+class _InvalidPlannerQueries(ValueError):
+    """A typed response cannot supply one distinct query per requested lane."""
 
 
 def _assemble_initial_plan(
@@ -469,7 +480,9 @@ def _assemble_initial_plan(
         )
         if isinstance(response, V2InitialPlannerConceptsOutput):
             if len(response.queries) != len(planner_input.search_lanes):
-                raise ValueError("conceptual Planner must return one item for each supplied lane")
+                raise _InvalidPlannerQueries(
+                    "conceptual Planner must return one item for each supplied lane"
+                )
             concepts = response.queries[index]
             identity = f"round-1/{lane.direction.value}/{lane.provider.value}/{lane.strategy}"
             conceptual = V2ConceptualQuery(
@@ -546,7 +559,7 @@ def _assemble_initial_plan(
                     " ".join(compiled.query_text.split()).casefold(),
                 )
                 if key in used_query_text:
-                    raise ValueError(
+                    raise _InvalidPlannerQueries(
                         "planner concepts cannot produce a unique executable query for "
                         f"{lane.provider.value}/{lane.direction.value}/{lane.strategy}"
                     )

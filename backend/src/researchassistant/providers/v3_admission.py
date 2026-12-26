@@ -13,7 +13,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from researchassistant.common.money import ExactUSD
 from researchassistant.common.retrieval import LocalSearch
@@ -69,8 +69,9 @@ class ServiceResult(V3Model):
 
 
 class ReplayFailure(RuntimeError):
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, *, measured_invalid: bool = False) -> None:
         self.reason = reason
+        self.measured_invalid = measured_invalid
         super().__init__(reason)
 
 
@@ -105,6 +106,17 @@ def _failure_state(
     ):
         return "invalid_output"
     return "unknown"
+
+
+def _validation_field(exc: BaseException | None, request: LLMRequest) -> str | None:
+    """Return only a field declared by the local contract, never a model-supplied key."""
+    if isinstance(exc, ValidationError):
+        fields = request.requested_output_type.model_fields
+        for error in exc.errors(include_input=False, include_context=False, include_url=False):
+            loc = error["loc"]
+            if loc and loc[0] in fields and error["type"] != "extra_forbidden":
+                return loc[0]
+    return None
 
 
 class Estimates:
@@ -368,7 +380,11 @@ class RunBudget:
             if finish is None or finish.state == "unknown":
                 raise ReplayFailure("unknown")
             if finish.state != "completed" or finish.result_json is None:
-                raise ReplayFailure("invalid" if finish.state == "invalid_output" else "failure")
+                invalid = finish.state == "invalid_output"
+                raise ReplayFailure(
+                    "invalid" if invalid else "failure",
+                    measured_invalid=invalid and start.physical_id not in replay.budget.unmeasured,
+                )
             return request.requested_output_type.model_validate_json(finish.result_json)
 
     def dispatch_model(
@@ -425,6 +441,12 @@ class RunBudget:
                             run=self.run.ref,
                             physical_id=start.physical_id,
                             state=state,
+                            validation_code=exc.code.value
+                            if state == "invalid_output" and isinstance(exc, MimoProviderError)
+                            else None,
+                            validation_field=_validation_field(exc.__cause__, request)
+                            if state == "invalid_output"
+                            else None,
                             usage=usage,
                             outcome=Outcome(attempt=attempt, state=state) if attempt else None,
                         )
@@ -435,12 +457,14 @@ class RunBudget:
                 if validate_output:
                     try:
                         validate_output(output)
-                    except ValueError:
+                    except ValueError as exc:
                         self.reconcile(
                             BudgetFinish(
                                 run=self.run.ref,
                                 physical_id=start.physical_id,
                                 state="invalid_output",
+                                validation_code="semantic_validation",
+                                validation_field=_validation_field(exc, request),
                                 usage=_completed_usage(provider, request, output),
                             )
                         )

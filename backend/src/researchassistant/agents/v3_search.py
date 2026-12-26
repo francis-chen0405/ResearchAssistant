@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from uuid import UUID, uuid5
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from researchassistant.agents.post_analysis_round import protect_v3_followup
 from researchassistant.agents.v2_initial_planner import (
@@ -23,14 +23,22 @@ from researchassistant.contracts.discovery_v2 import (
     discovery_id,
 )
 from researchassistant.contracts.model_contracts import DiscoveryProvider, SearchIntent
-from researchassistant.contracts.query_compiler import compile_query, conceptual_signature
+from researchassistant.contracts.query_compiler import (
+    compile_query,
+    conceptual_signature,
+)
 from researchassistant.contracts.query_planning import V2InitialPlannerConceptsOutput
 from researchassistant.contracts.research_directions import ResearchDirection
 from researchassistant.contracts.research_planning import (
     V2InitialPlannerInput,
+    V2InitialPlannerOutput,
     V2InitialPlannerPolicy,
 )
-from researchassistant.contracts.search import SearchRequest, V3SearchRequest, metadata_page_size
+from researchassistant.contracts.search import (
+    SearchRequest,
+    V3SearchRequest,
+    metadata_page_size,
+)
 from researchassistant.contracts.v3_actions import Action, Gap, Proposal
 from researchassistant.contracts.v3_common import V3Model, digest, fingerprint
 from researchassistant.contracts.v3_director import Authorization
@@ -41,10 +49,20 @@ from researchassistant.contracts.v3_transition import (
     SearchBrief,
     SearchIntentRecord,
 )
-from researchassistant.providers.llm import GenerationSettings, LLMProvider, LLMRequest, LLMStage
+from researchassistant.providers.llm import (
+    GenerationSettings,
+    LLMProvider,
+    LLMRequest,
+    LLMStage,
+)
 from researchassistant.providers.query_prices import request_cost
 from researchassistant.providers.v3_admission import RunBudget
-from researchassistant.providers.v3_budget import BudgetHold, BudgetRelease, ServiceBound, Work
+from researchassistant.providers.v3_budget import (
+    BudgetHold,
+    BudgetRelease,
+    ServiceBound,
+    Work,
+)
 from researchassistant.research.v3_pages import page_work
 from researchassistant.storage import v3_transactions as journal
 from researchassistant.storage.v3_checkpoint import Checkpoint
@@ -136,24 +154,34 @@ def initial(
         model_alias=b.routing.preflight().for_stage(stage).logical_alias,
         generation=GenerationSettings(temperature=None),
     )
-    response = V2InitialPlannerConceptsOutput.model_validate(
-        strategy_attempt(
-            b,
-            request,
-            provider,
-            owner=run.run_id,
-            round_number=1,
-            pre_dispatch=b.scheduler.check_cancelled,
+    plan: V2InitialPlannerOutput | None = None
+
+    def validate(output: BaseModel) -> BaseModel:
+        nonlocal plan
+        response = V2InitialPlannerConceptsOutput.model_validate(output)
+        # Check lane alignment and executable query uniqueness before settling
+        # the model call, so a measured invalid answer can be retried once.
+        plan = _assemble_initial_plan(
+            planner_input=data,
+            response=response,
+            prompt_version=prompt.version,
+            planned_at=b.clock(),
+            query_modes={p: mode(b, p) for p in enabled},
+            discovery_policy=policy(cp),
         )
+        return response
+
+    strategy_attempt(
+        b,
+        request,
+        provider,
+        owner=run.run_id,
+        round_number=1,
+        pre_dispatch=b.scheduler.check_cancelled,
+        validate_output=validate,
     )
-    plan = _assemble_initial_plan(
-        planner_input=data,
-        response=response,
-        prompt_version=prompt.version,
-        planned_at=b.clock(),
-        query_modes={p: mode(b, p) for p in enabled},
-        discovery_policy=policy(cp),
-    )
+    if plan is None:
+        raise RuntimeError("Planner validation did not produce a plan")
     for focus in plan.claim_coverage_focus:
         if focus.searchable:
             for direction in directions.enabled_directions:
@@ -194,7 +222,12 @@ def page_request(s: SearchAction) -> SearchRequest:
         run_id=c.run_id,
         provider=p,
         intent=SearchIntent.ACADEMIC_STUDY
-        if p in {DiscoveryProvider.OPENALEX, DiscoveryProvider.ARXIV, DiscoveryProvider.PUBMED}
+        if p
+        in {
+            DiscoveryProvider.OPENALEX,
+            DiscoveryProvider.ARXIV,
+            DiscoveryProvider.PUBMED,
+        }
         else SearchIntent.BROAD_WEB,
         semantic=c.mode == "semantic",
         query_text=c.query_text,
@@ -241,7 +274,11 @@ def path_hold(
 
 
 def adaptive(
-    d: Director, provider: LLMProvider, auth: Authorization, cp: Checkpoint, capacity: Capacity
+    d: Director,
+    provider: LLMProvider,
+    auth: Authorization,
+    cp: Checkpoint,
+    capacity: Capacity,
 ) -> tuple[V2CompiledQueryAction, ...]:
     b = d.budget
     n = auth.origin_round + 1
@@ -326,13 +363,35 @@ def adaptive(
         if d.current(latest) != auth or two_misses(latest.rounds):
             raise Unavailable("stale")
 
+    def validate(output: BaseModel) -> BaseModel:
+        answer = SearchAnswer.model_validate(output)
+        allowed = {p.gap_id for p in record.brief.priorities}
+        if any(
+            item.gap_id not in allowed or item.provider not in record.brief.providers
+            for item in answer.queries
+        ):
+            raise ValueError("foreign search lane")
+        return answer
+
     output = SearchAnswer.model_validate(
-        strategy_attempt(b, request, provider, owner=owner, round_number=n, pre_dispatch=current)
+        strategy_attempt(
+            b,
+            request,
+            provider,
+            owner=owner,
+            round_number=n,
+            pre_dispatch=current,
+            validate_output=validate,
+        )
     )
     cp = d.checkpoint()
     hold = next((h for h in cp.budget.holds if h.plan_id == plan_id), None)
     if hold:
-        pid = next(s.physical_id for s in cp.budget.starts if s.quote.work.key == search.key)
+        pid = next(
+            s.physical_id
+            for s in reversed(cp.budget.starts)
+            if s.quote.work.owner == owner and s.quote.work.stage == "search_agent"
+        )
         finish = next(f for f in cp.budget.finishes if f.physical_id == pid)
         b.release(
             BudgetRelease(
@@ -347,11 +406,6 @@ def adaptive(
     gaps = {g.gap_id: g for g in cp.history.gaps}
     compiled = []
     for i, item in enumerate(output.queries):
-        if (
-            item.gap_id not in {p.gap_id for p in record.brief.priorities}
-            or item.provider not in record.brief.providers
-        ):
-            raise ValueError("foreign search lane")
         key = f"search/{n}/{i}"
         c = item.concepts
         q = V3ConceptualQuery(
@@ -428,7 +482,8 @@ def transition(
     pages = []
     limits = b.run.settings.round_limits
     remaining = min(
-        limits.raw_per_round, limits.raw_per_run - sum(s.limit for o in opened for s in o.searches)
+        limits.raw_per_round,
+        limits.raw_per_run - sum(s.limit for o in opened for s in o.searches),
     )
     for c in plans:
         q = c.conceptual_query
@@ -482,7 +537,12 @@ def transition(
     if not searches:
         raise Unavailable("no_path")
     hold = path_hold(
-        b, plan_id, capacity, tuple(pages), None, bool(auth and auth.decision.intent == "targeted")
+        b,
+        plan_id,
+        capacity,
+        tuple(pages),
+        None,
+        bool(auth and auth.decision.intent == "targeted"),
     )
     accepted = {q.work.owner for q in hold.quotes if q.work.stage == "page"}
     if auth and d.current(d.checkpoint()) != auth:

@@ -104,7 +104,13 @@ def metrics(
             {a.source.snapshot_id for a in state.assignments}
             | {f.capture.snapshot.snapshot_id for f in state.budget.finishes if f.capture}
         ),
-        analyzed_sources=len({row.source.work_id for row in view.evidence}),
+        analyzed_sources=len(
+            {
+                settlement.group.source.work_id
+                for settlement in state.settlements
+                if any(item.assessment is not None for item in settlement.items)
+            }
+        ),
         admitted_findings=len(view.evidence),
         quotes=sum(len(row.candidate.quotes) for row in view.evidence),
         confirmed_studies=len(studies) if studies and None not in studies else None,

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 from test_v3_handoffs import run
 
 from researchassistant.storage.v3_checkpoint import Replay
@@ -53,6 +54,48 @@ def test_partial_evidence_and_budget(tmp_path: Path, monkeypatch: pytest.MonkeyP
         for actual, saved in zip(result.budget.balances, state.budget.balances, strict=True):
             for field in type(actual).model_fields:
                 assert getattr(actual, field) == getattr(saved, field)
+
+
+@pytest.mark.parametrize("assessed", [False, True])
+def test_analyzed_sources_include_valid_withheld_assessments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, assessed: bool
+) -> None:
+    import json
+    from uuid import uuid4
+
+    from test_v3_findings import proposals, report
+    from test_v3_grouped import Analyst
+
+    from researchassistant.agents.v3_analysis import prepare_groups
+    from researchassistant.agents.v3_extraction import extract
+    from researchassistant.agents.v3_group_workers import run_group
+    from researchassistant.contracts.v3_analysis import AnalysisResponse
+    from researchassistant.contracts.v3_findings import FindingsResponse
+    from researchassistant.providers.llm import LLMRequest, LLMStage
+    from researchassistant.storage.v3_transactions import read_checkpoint
+
+    class WithheldAnalyst(Analyst):
+        def generate(self, request: LLMRequest) -> BaseModel:
+            output = super().generate(request)
+            if request.stage == LLMStage.EXTRACTOR:
+                return output
+            if not assessed:
+                return AnalysisResponse(assessments=[])
+            values = [json.loads(raw) for raw in output.assessments]
+            for value in values:
+                value["axes"]["evidence_quality"] = 1
+            return AnalysisResponse(assessments=values)
+
+    path, rid = tmp_path / "withheld.db", uuid4()
+    with report(path, monkeypatch, rid) as (owner, assignment):
+        model = WithheldAnalyst([FindingsResponse(candidates=proposals(assignment)[:3])])
+        extraction = extract(owner, assignment, model)
+        (group,) = prepare_groups(owner, assignment, extraction)
+        run_group(owner, group, model)
+        state = read_checkpoint(path, rid)
+        result = metrics(state, validated(state))
+        assert result.admitted_findings == 0
+        assert result.analyzed_sources == int(assessed)
 
 
 def test_timeline_rounds_resume_and_settlement(tmp_path: Path) -> None:

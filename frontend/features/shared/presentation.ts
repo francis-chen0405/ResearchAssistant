@@ -192,11 +192,72 @@ export function understandableAttemptMessage(attempt: NonNullable<RunSnapshot["a
   return plannerFailureMessage(attempt.message) ?? "The latest attempt did not finish. See the research trail for details.";
 }
 
+function v3BudgetResource(detail: string): string | null {
+  const resource = detail.match(/^(?:Planning|Follow-up|Director) blocked by ([\w/-]+)$/)?.[1];
+  if (!resource) return null;
+  const model = {
+    "model/calls": "model call limit",
+    "model/tokens": "model token limit",
+    "model/usd": "model spending limit",
+  } as Record<string, string>;
+  if (Object.hasOwn(model, resource)) return model[resource];
+  const service = resource.match(/^(provider|acquisition)\/(serpsearch|brave|exa|openalex|arxiv|pubmed|serper|firecrawl|wigolo|crossref|semantic_scholar|open_citations)\/(calls|usd)$/);
+  if (service) {
+    return `${readableProvider(service[2])} ${service[1] === "acquisition" ? "acquisition" : "provider"} ${service[3] === "calls" ? "call limit" : "spending limit"}`;
+  }
+  if (/^source\/[\w-]+\/calls$/.test(resource)) return "source-specific call limit";
+  if (/^source\/[\w-]+\/tokens$/.test(resource)) return "source-specific token limit";
+  if (/^scout\/\d+$/.test(resource)) return "Scout capacity limit";
+  return null;
+}
+
+export function understandableV3Stop(stop: NonNullable<NonNullable<RunSnapshot["v3_metrics"]>["stop"]>): string {
+  switch (stop.reason) {
+    case "invalid":
+      return stop.detail.startsWith("Director")
+        ? "The Research Director could not produce a valid review, so research stopped. Start a new run to try again."
+        : "The planner could not produce a valid research plan. Start a new run to try again.";
+    case "budget": {
+      const resource = v3BudgetResource(stop.detail);
+      return resource
+        ? `Research stopped because the remaining allowance under the ${resource} could not cover further work. Check the run limits before starting a new run.`
+        : "Research stopped because the remaining budget could not cover further work. Check the run limits before starting a new run.";
+    }
+    case "capacity":
+      return "Research stopped because there was no remaining capacity to screen more sources.";
+    case "access":
+      return "Research stopped because no readable approved source remained. Try another search provider or start a new run.";
+    case "unknown":
+      return "Research stopped because the outcome of a request could not be confirmed. Saved progress remains available.";
+    case "failure":
+      return "Research stopped after a processing failure. Saved progress remains available.";
+    case "cancelled":
+      return "This research run was cancelled. Its saved evidence and progress remain available for inspection.";
+    case "diminished_returns":
+      return "Research stopped after two rounds added no improvement.";
+    case "six_rounds":
+      return "Research reached the six-round search limit.";
+    case "strategy":
+      return "The Research Director concluded the search. Saved evidence remains available.";
+    case "no_path":
+      return "Research stopped because no productive next step remained. Saved evidence remains available.";
+  }
+}
+
 export function understandableRunMessage(snapshot: RunSnapshot): string {
   if (snapshot.classification === "released") return "The saved research result is available.";
   if (snapshot.classification === "interrupted")
     return "No active worker in this app. Saved progress and reservations are unchanged; resume with the original settings or start a new run.";
   if (snapshot.attempt_diagnostic) return understandableAttemptMessage(snapshot.attempt_diagnostic);
+  if ((snapshot.classification === "failed" || snapshot.classification === "blocked") && snapshot.v3_metrics) {
+    const shortfall = snapshot.v3_metrics.timeline?.review_token_shortfall;
+    if (snapshot.v3_metrics.stop?.reason === "budget" && shortfall) {
+      return `The Research Director needed ${shortfall.toLocaleString()} more available tokens at briefing time. Tokens reserved for pending work count toward the run limit.`;
+    }
+    return snapshot.v3_metrics.stop
+      ? understandableV3Stop(snapshot.v3_metrics.stop)
+      : "Research stopped before completion. Saved progress remains available.";
+  }
   if (snapshot.classification === "invalid_input") return "The research settings could not be used. Check them and try again.";
   if (snapshot.classification === "configuration_error")
     return "A provider could not be reached or configured. Check Provider setup, then try again.";

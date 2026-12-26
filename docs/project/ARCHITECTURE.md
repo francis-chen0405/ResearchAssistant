@@ -94,7 +94,7 @@ prompt policies and immutable released hashes retain their meaning.
 | Area | Owner |
 | --- | --- |
 | Provider-aware discovery, ranking, and durable retrieval | `researchassistant.contracts.discovery_v2`, `researchassistant.contracts.metadata_ranking`, `researchassistant.research.discovery_policy`, `discovery_capabilities`, `metadata_ranking`, `researchassistant.storage.discovery_store`, and `query_retrieval_store` |
-| Fresh research orchestration | `researchassistant.research.v2_orchestrator`, `researchassistant.agents.v2_*` |
+| Fresh research orchestration | `researchassistant.research.v2_orchestrator.run_v3_production_pipeline`, `researchassistant.research.v3_coordinator`, `researchassistant.agents.v3_*` |
 | Model catalogs and provider routing | `researchassistant.providers.model_profiles`, `researchassistant.providers.v2_routing`, `researchassistant.providers.v2_budget` |
 | Historical research access | Neutral contract, storage and evidence readers; native provider execution and both orchestrator aliases are retired |
 | Source snapshots, quotations, and trust boundary | `researchassistant.evidence.evidence_core` |
@@ -122,7 +122,7 @@ Installed `models`, `store`, `cli`, `agents.*`, `providers.*` and
 `frontend.*` alias their canonical module objects. The CLI script facade is
 `backend/src/cli.py` after installation. Historical researcher and Analyst facades preserve
 neutral evidence objects; historical retrieval remains available. Ordinary CLI/API
-construction selects v2. The small typed `legacy_runner` injection boundary remains for externally supplied runners and lifecycle tests; no native historical executor is bundled.
+construction selects V3 for new runs and preserves the saved family on resume. The small typed `legacy_runner` injection boundary remains for externally supplied runners and lifecycle tests; no native historical executor is bundled.
 The controller's older `runner` name remains a compatibility alias.
 
 Historical read/inspection/export consumers use `storage.provider_history` and
@@ -267,7 +267,11 @@ The approved [ALPR equity repair](../../.agent/plans/alpr-equity-run-fixes-2026-
 
 The approved [private-surveillance repair](../../.agent/plans/private-surveillance-run-fixes-2026-10-02.md) versions fresh Analyst/admission behavior so evidence relationship is independent of search direction, while enabled-lane provenance remains mandatory. A deterministic post-analysis assessment supplements the pre-analysis search decision; it does not prove the claim or automatically extend research budgets. Historical policies and artifacts retain their original meanings.
 
-Fresh website and CLI requests follow this pipeline:
+New V3 runs use the page-based flow described above. The Director may review evidence while searches and source processing continue. A measured invalid Planner, Director or Search Agent response can receive one separately funded retry. An invalid Director decision cannot authorize a new search. Independent pages can finish before the next review.
+
+### Historical V2 pipeline
+
+Saved V2 runs follow this pipeline.
 
 ```text
 claim and enabled directions + frozen run configuration

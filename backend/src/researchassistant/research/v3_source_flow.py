@@ -12,7 +12,7 @@ from uuid import UUID, uuid5
 
 from researchassistant.agents.v3_analysis import analyst_template
 from researchassistant.agents.v3_capture import capture_source
-from researchassistant.agents.v3_discovery import scout_batch
+from researchassistant.agents.v3_discovery import scout_batch_for_source
 from researchassistant.agents.v3_group_workers import analyze
 from researchassistant.agents.v3_link_scout import capture_link, prepare_link_scout
 from researchassistant.agents.v3_passages import prepare_source
@@ -44,7 +44,7 @@ from researchassistant.storage import v3_transactions as journal
 @dataclass(frozen=True)
 class PageFlowResult:
     source_ids: tuple[UUID, ...]
-    outcome: Literal["settled", "access", "empty", "budget"]
+    outcome: Literal["settled", "access", "empty", "budget", "failure"]
 
 
 class SourceFlow:
@@ -73,13 +73,17 @@ class SourceFlow:
         work = self.owner.prepare_scout(search, page, capacity=capacity)
         approved = {}
         scout_blocked = False
+        scout_failed = False
         for index, request in enumerate(work.requests):
             try:
-                response = scout_batch(budget, work, index, self.scout)
+                response = scout_batch_for_source(budget, work, index, self.scout)
             except AdmissionDenied as exc:
                 self._raise_if_unsettled(exc)
                 scout_blocked = True
                 break
+            if response is None:
+                scout_failed = True
+                continue
             candidates = {item.item_id: item for item in request.input_artifact.candidates}
             for item in response.items:
                 if item.decision == ScoutDecision.RETRIEVE:
@@ -209,6 +213,8 @@ class SourceFlow:
             if completed
             else "budget"
             if budget_blocked
+            else "failure"
+            if scout_failed
             else "access"
             if had_failure
             else "empty"
@@ -386,10 +392,13 @@ class SourceFlow:
             return (existing.source.source_id,) if done.outcome == "settled" and existing else ()
         work = prepare_link_scout(budget, pursuit)
         try:
-            response = scout_batch(budget, work, 0, self.scout)
+            response = scout_batch_for_source(budget, work, 0, self.scout)
         except AdmissionDenied as exc:
             self._raise_if_unsettled(exc)
             self.owner.complete(ActionDone(action_id=action.action_id, outcome="budget"))
+            return ()
+        if response is None:
+            self.owner.complete(ActionDone(action_id=action.action_id, outcome="failure"))
             return ()
         if not action or not pursuit.target.location:
             raise ValueError("linked action has no location")

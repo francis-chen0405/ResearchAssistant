@@ -347,6 +347,17 @@ class Director:
 
         auth = None
         reason: Failure | None = None
+
+        def validate(output: BaseModel) -> BaseModel:
+            decision = DirectorDecision.model_validate(output)
+            if any(p.gap_id not in data.gap_ids for p in decision.priorities) or (
+                decision.override_id and decision.override_id not in data.eligible_ids
+            ):
+                raise ValueError("unsupplied objective or override")
+            if decision.extension and not decision.override_id:
+                raise ValueError("extension requires an eligible action")
+            return decision
+
         try:
             decision = DirectorDecision.model_validate(
                 strategy_attempt(
@@ -356,15 +367,12 @@ class Director:
                     owner=rid,
                     round_number=data.round_number,
                     pre_dispatch=check,
+                    validate_output=validate,
                 )
             )
             self.budget.scheduler.check_cancelled()
             cp = self.checkpoint()
             current = self.opportunities(cp)
-            if any(p.gap_id not in data.gap_ids for p in decision.priorities) or (
-                decision.override_id and decision.override_id not in data.eligible_ids
-            ):
-                raise ValueError("unsupplied objective")
             if decision.override_id and decision.override_id not in {
                 r.action.action_id for r in rank_actions(current.options)
             }:

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
+from evaluations.output_publication import publish_outputs, validate_output_paths
 from evaluations.source_discovery_transport import SeedFixtureWork, _FixtureScraper
 from researchassistant.agents.v2_acquisition import run_v2_acquisition_probe
 from researchassistant.contracts.acquisition_ranking import (
@@ -288,9 +289,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
+    destination = args.output_dir / "offline_results.json"
+    validate_output_paths((destination,))
     report = evaluate()
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    (args.output_dir / "offline_results.json").write_text(json.dumps(report, indent=2) + "\n")
+    publish_outputs(((destination, (json.dumps(report, indent=2) + "\n").encode("utf-8")),))
     print(f"PASS: {len(report['cases'])} authored held-out visibility cases; paid calls: 0")
 
 

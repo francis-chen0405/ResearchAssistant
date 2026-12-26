@@ -46,10 +46,10 @@ export function ResearchTimeline({ metrics, live = false }: { metrics?: Metrics 
   const rounds = timeline?.rounds ?? [];
   const latest = rounds.at(-1);
   const stop = metrics?.stop;
-  const resource = stop?.reason === "budget" && stop.detail.match(/blocked by ([\w/-]+)$/)?.[1];
-  const resourceLabel = resource && ({
-    "model/tokens": "model tokens", "model/calls": "model calls", "model/usd": "model spending",
-  }[resource] ?? resource.replaceAll("/", " "));
+  const resource = stop?.reason === "budget" ? stop.detail.match(/blocked by ([\w/-]+)$/)?.[1] : undefined;
+  const resourceLabel = resource ? (new Map([
+    ["model/tokens", "model tokens"], ["model/calls", "model calls"], ["model/usd", "model spending"],
+  ]).get(resource) ?? resource.replaceAll("/", " ")) : undefined;
 
   function activities(round: Round | undefined, history: boolean) {
     return <ol className="phases timeline-grid" aria-label="Research activities">

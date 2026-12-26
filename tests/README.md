@@ -175,7 +175,7 @@ Source shutdown
 also exercises an active interrupted resume without refunding its unknown attempt.
 `frontend/scripts/hook-regressions.test.cjs` compiles the actual hooks for retry and
 active-run reconnection, preference hydration/retry, import ownership, pending key
-actions and current-selection configuration refresh (17 checks). `desktop/acquisition/network-policy.test.cjs` checks pinned
+actions, current-selection configuration refresh, and V3 terminal messages. `desktop/acquisition/network-policy.test.cjs` checks pinned
 upstream integration. `network-proxy.test.cjs` checks HTTP/CONNECT/upgrade rejection,
 pinned peers and owned shutdown. `network-policy-smoke.cjs` uses real Chromium with
 generated public worker content and an owned private HTTP/WebSocket sentinel.

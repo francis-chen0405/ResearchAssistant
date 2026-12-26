@@ -10,13 +10,13 @@ import pytest
 from test_v3_production_composition import test_factory_to_offline_release
 
 from researchassistant.api.live_service import LiveResearchController
-from researchassistant.contracts.v3_evidence import Extraction
+from researchassistant.contracts.v3_evidence import Admission, Settlement
 from researchassistant.providers.v3_admission import RunBudget
 from researchassistant.providers.v3_budget import BudgetFinish
 
 
 def production_sample() -> dict[str, Any]:
-    """Measure from controller start through worker completion and persisted extraction."""
+    """Measure from controller start through worker completion and persisted admission."""
     original_start = LiveResearchController.start
     original_run = LiveResearchController._run
     original_reconcile = RunBudget.reconcile
@@ -44,8 +44,8 @@ def production_sample() -> dict[str, Any]:
         if (
             first_finding is None
             and finish.outcome
-            and isinstance(finish.outcome.result, Extraction)
-            and finish.outcome.result.finding_ids
+            and isinstance(finish.outcome.result, Settlement)
+            and any(isinstance(item, Admission) for item in finish.outcome.result.items)
         ):
             first_finding = perf_counter_ns()
 
@@ -62,8 +62,8 @@ def production_sample() -> dict[str, Any]:
     assert start is not None and end is not None
     return {
         "end_to_end_ms": (end - start) / 1_000_000,
-        "first_persisted_finding_ms": (first_finding - start) / 1_000_000
+        "first_admitted_finding_ms": (first_finding - start) / 1_000_000
         if first_finding is not None
         else None,
-        "scope": "Controller start through worker completion, with persisted extraction timing",
+        "scope": "Controller start through worker completion, with persisted admission timing",
     }

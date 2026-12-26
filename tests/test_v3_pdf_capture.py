@@ -206,6 +206,49 @@ def test_contents_prescan_is_charged_and_can_change_selection() -> None:
     assert selected.section == "Exact Claim results"
 
 
+@pytest.mark.parametrize("cache_clipped", [False, True])
+def test_pdf_cache_and_separator_limits(
+    monkeypatch: pytest.MonkeyPatch, cache_clipped: bool
+) -> None:
+    from researchassistant.providers import v3_pdf
+
+    texts = (
+        ("alpha beta gamma", "delta epsilon zeta")
+        if cache_clipped
+        else ("abcdefgh", "oversizedword", "ok")
+    )
+
+    class Page:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+        def extract_text(self) -> str:
+            return self.text
+
+    class Reader:
+        is_encrypted = False
+        root_object = {"/Pages": {"/Count": len(texts)}}
+        pages = [Page(t) for t in texts]
+
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+    monkeypatch.setattr(v3_pdf.pypdf, "PdfReader", Reader)
+    monkeypatch.setattr(v3_pdf, "_outlines", lambda _: ({}, 0, False))
+    monkeypatch.setattr(v3_pdf, "add_tables", lambda _p, _t, mapping: mapping)
+    monkeypatch.setattr(v3_pdf, "_CACHE_BYTES", 32 if cache_clipped else 100)
+    monkeypatch.setattr(v3_pdf, "MAX_TEXT_BYTES", 100 if cache_clipped else 12)
+    doc = v3_pdf.extract(b"fixture", CapturePolicy.for_claim("Exact Claim"))
+    if cache_clipped:
+        (omission,) = doc.mapping.omissions
+        assert (omission.first_page, omission.reason) == (2, "byte_limit")
+        assert omission.end == len(texts[1]) > omission.start
+    else:
+        assert doc.text == "abcdefgh\n\nok"
+        assert [block.page for block in doc.mapping.blocks] == [1, 3]
+        assert doc.mapping.omissions[0].first_page == 2
+
+
 @pytest.mark.slow
 def test_single_oversize_page_and_a_sparse_neighbor() -> None:
     stream = BytesIO()

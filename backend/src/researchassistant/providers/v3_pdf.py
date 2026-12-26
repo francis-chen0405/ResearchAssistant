@@ -26,6 +26,7 @@ _HEADINGS = (
     r"methods?|methodology|limitations?|caveats?",
     r"references|appendix|appendices",
 )
+_CACHE_BYTES = 16 * 1024 * 1024
 
 
 def _rank(label: str, policy: CapturePolicy) -> int:
@@ -118,7 +119,7 @@ def extract(payload: bytes, policy: CapturePolicy) -> CapturedDocument:
     cache: dict[int, str] = {}
     skipped: dict[int, str] = {}
     calls: list[int] = []
-    available = 16 * 1024 * 1024
+    available = _CACHE_BYTES
     clipped: dict[int, int] = {}
 
     def read(page: int) -> None:
@@ -194,24 +195,29 @@ def extract(payload: bytes, policy: CapturePolicy) -> CapturedDocument:
         value = cache[page]
         end = 0
         reason = "word_limit"
-        space -= 2 if retained else 0
+        page_space = space - (2 if retained else 0)
         for match in re.finditer(r"\S+", value):
             if not remaining:
                 break
             size = len(value[end : match.end()].encode())
-            if size > space:
+            if size > page_space:
                 reason = "byte_limit"
                 break
             remaining -= 1
-            space -= size
+            page_space -= size
             end = match.end()
         if end:
+            space = page_space
             retained[page] = value[:end]
             if end < len(value) or page in clipped:
                 if end == len(value):
                     reason = "byte_limit"
                 partial[page] = Omission(
-                    first_page=page, last_page=page, reason=reason, start=end, end=len(value)
+                    first_page=page,
+                    last_page=page,
+                    reason=reason,
+                    start=end,
+                    end=clipped.get(page, len(value)),
                 )
         else:
             skipped[page] = reason

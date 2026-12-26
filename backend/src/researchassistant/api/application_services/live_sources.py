@@ -667,8 +667,8 @@ def read_live_sources(
         for group in _group_leads(values, captures)
     ]
     items = (
-        _shortlist(works)
+        _shortlist(works)[:limit]
         if offset is None
-        else tuple(work.card for work in works[offset : offset + 25])
+        else tuple(work.card for work in works[offset : offset + limit])
     )
     return LiveSourcesPage(run_id=run_id, revision=revision, items=items, total=len(works))

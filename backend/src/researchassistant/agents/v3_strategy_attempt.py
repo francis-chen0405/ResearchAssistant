@@ -6,8 +6,16 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
-from researchassistant.providers.llm import LLMProvider, LLMRequest, V2CancellationRequested
-from researchassistant.providers.v3_admission import AdmissionDenied, ReplayFailure, RunBudget
+from researchassistant.providers.llm import (
+    LLMProvider,
+    LLMRequest,
+    V2CancellationRequested,
+)
+from researchassistant.providers.v3_admission import (
+    AdmissionDenied,
+    ReplayFailure,
+    RunBudget,
+)
 
 
 class StrategyFailure(RuntimeError):
@@ -24,41 +32,59 @@ def strategy_attempt(
     owner: UUID,
     round_number: int,
     pre_dispatch: Callable[[], None],
+    validate_output: Callable[[BaseModel], BaseModel] | None = None,
 ) -> BaseModel:
-    try:
-        saved = budget.replay_model(request, owner=owner, round_number=round_number)
-    except ReplayFailure as exc:
-        raise StrategyFailure(exc.reason) from exc
-    if saved is not None:
-        return saved
-    checking = False
+    def validate(output: BaseModel) -> BaseModel:
+        value = request.requested_output_type.model_validate(output.model_dump())
+        return validate_output(value) if validate_output else value
 
-    def check() -> None:
-        nonlocal checking
-        checking = True
-        pre_dispatch()
+    # Use the journal's measurement decision on both fresh and resumed calls.
+    # Each attempt requires separate admission with an identical request hash.
+    for number in (1, 2):
+        try:
+            saved = budget.replay_model(
+                request, owner=owner, round_number=round_number, number=number
+            )
+        except ReplayFailure as exc:
+            if number == 1 and exc.measured_invalid:
+                continue
+            raise StrategyFailure(exc.reason) from exc
+        if saved is not None:
+            try:
+                return validate(saved)
+            except ValueError as exc:
+                raise StrategyFailure("invalid") from exc
+
         checking = False
 
-    try:
-        return budget.dispatch_model(
-            request,
-            owner=owner,
-            round_number=round_number,
-            provider=provider,
-            pre_dispatch=check,
-            validate_output=lambda output: request.requested_output_type.model_validate(
-                output.model_dump()
-            ),
-        )
-    except V2CancellationRequested:
-        raise
-    except Exception as exc:
-        if checking:
-            raise
-        if isinstance(exc, AdmissionDenied):
-            raise StrategyFailure("budget") from exc
+        def check() -> None:
+            nonlocal checking
+            checking = True
+            pre_dispatch()
+            checking = False
+
         try:
-            budget.replay_model(request, owner=owner, round_number=round_number)
-        except ReplayFailure as saved_error:
-            raise StrategyFailure(saved_error.reason) from exc
-        raise StrategyFailure("failure") from exc
+            return budget.dispatch_model(
+                request,
+                owner=owner,
+                round_number=round_number,
+                number=number,
+                provider=provider,
+                pre_dispatch=check,
+                validate_output=validate,
+            )
+        except V2CancellationRequested:
+            raise
+        except Exception as exc:
+            if checking:
+                raise
+            if isinstance(exc, AdmissionDenied):
+                raise StrategyFailure("budget") from exc
+            try:
+                budget.replay_model(request, owner=owner, round_number=round_number, number=number)
+            except ReplayFailure as saved_error:
+                if number == 1 and saved_error.measured_invalid:
+                    continue
+                raise StrategyFailure(saved_error.reason) from exc
+            raise StrategyFailure("failure") from exc
+    raise StrategyFailure("invalid")
