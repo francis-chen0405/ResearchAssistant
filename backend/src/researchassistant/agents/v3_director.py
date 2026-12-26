@@ -10,8 +10,14 @@ from uuid import UUID, uuid5
 
 from pydantic import BaseModel
 
-from researchassistant.agents.v3_director_view import assessed_sources, build_director_view
-from researchassistant.agents.v3_strategy_attempt import StrategyFailure, strategy_attempt
+from researchassistant.agents.v3_director_view import (
+    assessed_sources,
+    build_director_view,
+)
+from researchassistant.agents.v3_strategy_attempt import (
+    StrategyFailure,
+    strategy_attempt,
+)
 from researchassistant.common.resources import prompt_resource
 from researchassistant.contracts.v3_common import V3Model, digest, fingerprint
 from researchassistant.contracts.v3_director import (
@@ -37,7 +43,7 @@ from researchassistant.providers.llm import (
     V2CancellationRequested,
     load_prompt_file,
 )
-from researchassistant.providers.v3_admission import RunBudget
+from researchassistant.providers.v3_admission import AdmissionDenied, RunBudget
 from researchassistant.storage import v3_transactions as journal
 from researchassistant.storage.v3_checkpoint import Checkpoint
 from researchassistant.storage.v3_transitions import remaining_gaps as open_gaps
@@ -154,6 +160,13 @@ def rejection(
         decision.extension == "trace" and not permissions.original_source_tracing_enabled
     ):
         return "stale"
+    if decision.extension and not any(
+        p.lead.key == decision.override_id
+        and ("trace" if p.relation == "original" else "citation") == decision.extension
+        and p.status in {"depth", "quota"}
+        for p in cp.pursuits
+    ):
+        return "stale"
     return None
 
 
@@ -172,6 +185,7 @@ class Director:
         self.provider = provider
         self.opportunities = opportunities
         self.timer = timer
+        self.blocked_resource: str | None = None
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="director")
         self.running: Future[ReviewResult] | None = None
         self.pending = False
@@ -189,7 +203,8 @@ class Director:
 
     def current(self, cp: Checkpoint) -> Authorization | None:
         last = next(
-            (r for r in reversed(cp.reviews) if isinstance(r, ReviewResult | ReviewIntent)), None
+            (r for r in reversed(cp.reviews) if isinstance(r, ReviewResult | ReviewIntent)),
+            None,
         )
         if not isinstance(last, ReviewResult) or not last.authorization:
             return None
@@ -228,7 +243,13 @@ class Director:
             sources = assessed_sources(cp)
             material = material_key(cp)
             reason = trigger(
-                self.budget.clock(), current, sources, material, previous, invoked, auth is not None
+                self.budget.clock(),
+                current,
+                sources,
+                material,
+                previous,
+                invoked,
+                auth is not None,
             )
             if not reason:
                 return None
@@ -263,6 +284,13 @@ class Director:
             work = self.budget.model_work(
                 request, owner=review_id, round_number=current.round_number
             )
+            if current.pending and any(
+                amount > cp.budget.balance(key).remaining
+                for key, amount in work.resources().items()
+            ):
+                # Retry on the next scheduler wake, without journaling an
+                # unsuccessful review or occupying a model slot.
+                return None
             intent = ReviewIntent(
                 review_id=review_id,
                 sequence=len(intents) + 1,
@@ -280,10 +308,16 @@ class Director:
 
     def request(self, owner: UUID, data: Briefing) -> LLMRequest:
         return strategy_request(
-            self.budget, owner, data, DirectorDecision, LLMStage.GAP_ANALYSIS, "v3_director_v1.md"
+            self.budget,
+            owner,
+            data,
+            DirectorDecision,
+            LLMStage.GAP_ANALYSIS,
+            "v3_director_v1.md",
         )
 
     def _review(self, intent: ReviewIntent, start: float) -> ReviewResult:
+        self.blocked_resource = None
         data = intent.briefing
         rid = intent.review_id
 
@@ -313,6 +347,17 @@ class Director:
 
         auth = None
         reason: Failure | None = None
+
+        def validate(output: BaseModel) -> BaseModel:
+            decision = DirectorDecision.model_validate(output)
+            if any(p.gap_id not in data.gap_ids for p in decision.priorities) or (
+                decision.override_id and decision.override_id not in data.eligible_ids
+            ):
+                raise ValueError("unsupplied objective or override")
+            if decision.extension and not decision.override_id:
+                raise ValueError("extension requires an eligible action")
+            return decision
+
         try:
             decision = DirectorDecision.model_validate(
                 strategy_attempt(
@@ -322,15 +367,12 @@ class Director:
                     owner=rid,
                     round_number=data.round_number,
                     pre_dispatch=check,
+                    validate_output=validate,
                 )
             )
             self.budget.scheduler.check_cancelled()
             cp = self.checkpoint()
             current = self.opportunities(cp)
-            if any(p.gap_id not in data.gap_ids for p in decision.priorities) or (
-                decision.override_id and decision.override_id not in data.eligible_ids
-            ):
-                raise ValueError("unsupplied objective")
             if decision.override_id and decision.override_id not in {
                 r.action.action_id for r in rank_actions(current.options)
             }:
@@ -356,6 +398,8 @@ class Director:
             reason = "stale"
         except StrategyFailure as exc:
             reason = exc.reason
+            if isinstance(exc.__cause__, AdmissionDenied):
+                self.blocked_resource = exc.__cause__.reason.resource
         except ValueError:
             reason = "invalid"
         result = ReviewResult(

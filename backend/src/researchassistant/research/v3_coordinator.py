@@ -52,6 +52,11 @@ from researchassistant.providers.v3_admission import (
     ServiceResult,
 )
 from researchassistant.providers.v3_budget import BudgetRelease, Work
+from researchassistant.research.v3_link_flow import (
+    LinkedSources,
+    consume_extension,
+    extension_pending,
+)
 from researchassistant.research.v3_lookups import expand
 from researchassistant.research.v3_pages import PageAdapter, PageResult, execute_page
 from researchassistant.research.v3_pursuits import freeze, investigate
@@ -81,6 +86,7 @@ class RoundCoordinator:
         self.workers = ThreadPoolExecutor(max_workers=7, thread_name_prefix="discovery")
         self.pages: dict[UUID, Future[PageResult]] = {}
         self.planning: Future[OpenRound | None] | None = None
+        self.deferred_budget = False
 
     def close(self) -> None:
         self.workers.shutdown(wait=True)
@@ -107,12 +113,36 @@ class RoundCoordinator:
         except ValueError:
             self.stop("invalid", "Planning input or response failed validation")
         except StrategyFailure as exc:
-            self.stop(exc.reason, "Planning attempt did not produce an executable decision")
+            if (
+                exc.reason == "budget"
+                and isinstance(exc.__cause__, AdmissionDenied)
+                and self.director.opportunities(self.director.checkpoint()).pending
+            ):
+                self.deferred_budget = True
+                return None
+            self.stop(
+                exc.reason,
+                f"Planning blocked by {exc.__cause__.reason.resource}"
+                if isinstance(exc.__cause__, AdmissionDenied)
+                else "Planning attempt did not produce an executable decision",
+            )
         except Unavailable as exc:
+            if (
+                str(exc) == "budget"
+                and self.director.opportunities(self.director.checkpoint()).pending
+            ):
+                # Pending work may release held reservations. Retry after it drains.
+                self.deferred_budget = True
+                return None
             if str(exc) == "stale":
                 self.stop("no_path", "Search authorization expired before dispatch")
             else:
-                self.stop(str(exc), "No eligible follow-up path")
+                self.stop(
+                    str(exc),
+                    f"Planning blocked by {exc.resource}"
+                    if exc.resource
+                    else "No eligible follow-up path",
+                )
         return None
 
     def advance(self, capacity: Capacity) -> Future[OpenRound | None] | Future[ReviewResult] | None:
@@ -152,21 +182,33 @@ class RoundCoordinator:
             return None
         if count:
             current = self.director.opportunities(cp)
+            if self.deferred_budget:
+                if current.pending:
+                    return None
+                self.deferred_budget = False
             if current.round_number != count:
                 raise ValueError("opportunity round differs from current frontier")
             if not current.affordable:
-                self.stop("budget", "No affordable path")
+                self.stop(
+                    "budget",
+                    f"Follow-up blocked by {current.blocked_resource}"
+                    if current.blocked_resource
+                    else "No affordable path",
+                )
                 return None
             if not current.productive:
                 if not current.pending and not cp.budget.unresolved:
                     outcomes = {e.outcome for e in cp.rounds if isinstance(e, ActionDone)}
+                    inaccessible = "access" in outcomes and outcomes <= {"empty", "access"}
                     self.stop(
                         "access"
-                        if outcomes == {"access"}
+                        if inaccessible
                         else "failure"
                         if outcomes == {"failure"}
                         else "no_path",
-                        "No productive action remains",
+                        "No readable approved source remains. Try another search provider."
+                        if inaccessible
+                        else "No productive action remains",
                     )
                 return None
             review = self.director.update()
@@ -180,19 +222,28 @@ class RoundCoordinator:
                     None,
                 )
                 if last and last.rejected and last.rejected != "stale":
-                    self.stop(last.rejected, "Director review unsuccessful")
+                    if last.rejected in {"budget", "invalid"} and current.pending:
+                        # Independent pages can still produce evidence or free
+                        # reservations. Revisit strategy at the settled frontier.
+                        return None
+                    resource = self.director.blocked_resource
+                    self.stop(
+                        last.rejected,
+                        f"Director blocked by {resource}"
+                        if last.rejected == "budget" and resource
+                        else "Director response failed validation"
+                        if last.rejected == "invalid"
+                        else "Director review unsuccessful",
+                    )
                 return None
             if auth.decision.intent == "stop":
                 self.stop("strategy", auth.decision.stop_reason)
                 return None
+            if auth.decision.extension and auth.decision.override_id:
+                # The linked-source owner consumes this before any new search.
+                return None
             if auth.decision.intent == "continue":
-                if not (
-                    current.pending
-                    or current.leads
-                    or current.promising
-                    or auth.priority
-                    or auth.decision.extension
-                ):
+                if not (current.pending or current.promising):
                     self.stop("no_path", "No independent action remains")
                 return None
         self.planning = self.workers.submit(self._plan, capacity, count == 0)
@@ -232,6 +283,8 @@ class RoundCoordinator:
         capacity: Callable[[Checkpoint], Capacity],
         adapters: Mapping[DiscoveryProvider, PageAdapter],
         process_page: Callable[[SearchAction, PageResult], ActionDone],
+        *,
+        linked_sources: LinkedSources | None = None,
     ) -> FinalSettlement | None:
         """Drive one journal-owned frontier, including after an exact restart.
 
@@ -242,6 +295,7 @@ class RoundCoordinator:
         A saved ActionDone is the restart boundary, not an in-memory future.
         """
         active: tuple[SearchAction, Future[ActionDone]] | None = None
+        extension: Future[tuple[UUID, ...]] | None = None
         handed: set[UUID] = set()
         scheduler = self.budget.scheduler
         enabled = {
@@ -281,6 +335,23 @@ class RoundCoordinator:
                             adapter = adapters[search.compiled.conceptual_query.provider]
                             self.page(search, adapter)
                     if active and active[1].done():
+                        # Keep the owning search open until a concurrent review
+                        # and any explicitly granted linked work have drained.
+                        if self.director.running and not self.director.running.done():
+                            scheduler.wait_for_change()
+                            continue
+                        if extension:
+                            if not extension.done():
+                                scheduler.wait_for_change()
+                                continue
+                            extension.result()
+                            extension = None
+                        if extension_pending(self):
+                            if linked_sources is None:
+                                raise ValueError("Director extension has no linked source owner")
+                            extension = worker.submit(consume_extension, self, linked_sources)
+                            extension.add_done_callback(lambda _: scheduler.notify())
+                            continue
                         search, result = active
                         receipt = result.result()
                         if receipt.action_id != search.action.action_id:
@@ -352,7 +423,7 @@ class RoundCoordinator:
                         # A non-search authorization needs to be consumed by its
                         # existing expansion owner, not silently ignored here.
                         auth = self.director.current(latest)
-                        if auth and (auth.priority or auth.decision.extension):
+                        if auth and auth.decision.extension and auth.decision.override_id:
                             raise ValueError("unconsumed Director action")
                         if not stopping:
                             self.stop("no_path", "No executable action remains")
@@ -476,7 +547,8 @@ class RoundCoordinator:
     def register_link(self, lead: Lead) -> Pursuit:
         cp = self.director.checkpoint()
         auth = self.director.current(cp)
-        if not auth or auth.decision.override_id != lead.key or not auth.decision.extension:
+        kind = "trace" if lead.relation == "original" else "citation"
+        if not auth or auth.decision.override_id != lead.key or auth.decision.extension != kind:
             raise ValueError("explicit Director target required")
         return freeze(self.budget, lead, review=auth.review_id)
 

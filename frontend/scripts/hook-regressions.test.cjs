@@ -56,6 +56,7 @@ function hookHarness(relative, api, options = {}) {
       Date: options.clock ? class extends Date { static now() { return options.clock.now; } } : Date,
       require(name) {
         if (name === "react") return react;
+        if (name === "motion/react") return { motion: new Proxy({}, { get: (_target, tag) => tag }) };
         if (name.endsWith(".module.css")) return { default: {} };
         if (name === "react/jsx-runtime") return { jsx: (type, props) => ({ type, props }),
           jsxs: (type, props) => ({ type, props }), Fragment: "Fragment" };
@@ -775,6 +776,77 @@ test("progress phases map emitted stages and follow-up rounds show their current
   assert.doesNotMatch(activitySentence("an_unknown_future_stage", 1), /unknown_future/);
 });
 
+test("V3 progress reports independent counts and current round without ordered phases", () => {
+  const h = hookHarness("features/research/progress.tsx", {});
+  const base = { run_id: "run", db_path: "db", raw_claim: "Claim", classification: "running", stage: "discovery",
+    current_research_round: 2, worker_active: true, known_cost_subtotal_usd: "0.12",
+    cost_budget_limit_usd: "1.00", cost_usage_complete: false,
+    supporting: { candidates: 100, usable_snapshots: 99 }, opposing: { candidates: 200, usable_snapshots: 98 },
+    v3_metrics: { unique_works: 7, analyzed_sources: 3, admitted_findings: 2, captures: 5,
+      rounds: 2, actions: 8, logical_searches: 4, physical_attempts: 4, quotes: 1,
+      confirmed_studies: null, pending_groups: 0, screened_references: null,
+      budget: { balances: [], unresolved: [], unmeasured: [] } } };
+  const recovery = { connection: { state: "connected" }, cancellation: { state: "idle" },
+    onCancel() {}, onReconnect() {}, onHistory() {} };
+  const render = (snapshot, connection = recovery.connection) => elementNodes(h.render("ProgressView", {
+    ...recovery, connection, snapshot,
+  }));
+  const nodes = render(base);
+  const text = JSON.stringify(nodes);
+  assert.match(text, /Research running/);
+  assert.match(text, /Round 2/);
+  assert.doesNotMatch(text, /Research phases/);
+  assert.match(text, /Latest activity · Searching for sources/);
+  assert.match(text, /Usage incomplete/);
+  assert.match(text, /\$0.12/);
+  assert.match(text, /\$1.00 model cap/);
+  assert.ok(nodes.some(node => node.type === "details" && !node.props.open));
+  assert.equal(nodes.filter(node => node.type === "dt" && node.props.children === "Sources analyzed").length, 1);
+  const starting = JSON.stringify(render({ ...base, classification: "starting", current_research_round: 1,
+    known_cost_subtotal_usd: null, v3_metrics: { ...base.v3_metrics, rounds: 0 } }));
+  assert.match(starting, /Starting research/);
+  assert.doesNotMatch(starting, /Round 1|\$0.00/);
+  const parallel = JSON.stringify(render({ ...base, stage: "analyst" }));
+  assert.match(parallel, /Latest activity · Analyzing source evidence/);
+  assert.doesNotMatch(parallel, /"done"/);
+  const stopping = JSON.stringify(h.render("ProgressView", { ...recovery, snapshot: base,
+    cancellation: { state: "requested" } }));
+  assert.match(stopping, /Waiting for research to stop/);
+  for (const [label, value] of [["Sources found", 7], ["Sources analyzed", 3], ["Verified findings", 2]]) {
+    const entry = nodes.find(node => node.type === "div" && elementNodes(node.props.children).some(child => child.type === "dt" && child.props.children === label));
+    assert.ok(entry, label);
+    assert.ok(elementNodes(entry).some(node => node.type === "dd" && node.props.children === value), label);
+  }
+  const paused = JSON.stringify(render(base, { state: "paused" }));
+  assert.match(paused, /Last confirmed progress/);
+  const zero = render({ ...base, v3_metrics: { ...base.v3_metrics, unique_works: 0, analyzed_sources: 0, admitted_findings: 0 } });
+  for (const label of ["Sources found", "Sources analyzed", "Verified findings"]) {
+    const entry = zero.find(node => node.type === "div" && elementNodes(node.props.children).some(child => child.type === "dt" && child.props.children === label));
+    assert.ok(elementNodes(entry).some(node => node.type === "dd" && node.props.children === 0), label);
+  }
+  const missing = render({ ...base, v3_metrics: { ...base.v3_metrics, unique_works: null, analyzed_sources: null, admitted_findings: null } });
+  for (const label of ["Sources found", "Sources analyzed", "Verified findings"]) {
+    const entry = missing.find(node => node.type === "div" && elementNodes(node.props.children).some(child => child.type === "dt" && child.props.children === label));
+    assert.ok(elementNodes(entry).some(node => node.type === "dd" && node.props.children === "—"), label);
+  }
+});
+
+test("V2 progress retains its phase list and legacy counters", () => {
+  const h = hookHarness("features/research/progress.tsx", {});
+  const snapshot = { run_id: "run", db_path: "db", raw_claim: "Claim", stage: "discovery", worker_active: true,
+    supporting: { candidates: 4, usable_snapshots: 2 }, opposing: { candidates: 3, usable_snapshots: 1 },
+    v2_diagnostics: { approved_evidence_records: 2 }, cost_usage_complete: true };
+  const nodes = elementNodes(h.render("ProgressView", { snapshot, connection: { state: "connected" },
+    cancellation: { state: "idle" }, onCancel() {}, onReconnect() {}, onHistory() {} }));
+  const text = JSON.stringify(nodes);
+  assert.match(text, /Research phases/);
+  for (const [label, value] of [["Sources found", 7], ["Sources read", 3], ["Findings so far", 2]]) {
+    const entry = nodes.find(node => node.type === "div" && elementNodes(node.props.children).some(child => child.type === "dt" && child.props.children === label));
+    assert.ok(entry, label);
+    assert.ok(elementNodes(entry).some(node => node.type === "dd" && node.props.children === value), label);
+  }
+});
+
 test("a fresh explicit selection of the same run clears the previous cancellation guard", async () => {
   let cancelCalls = 0;
   const h = pollingHarness(async (url) => {
@@ -1318,6 +1390,47 @@ test("successful research start clears busy before showing the active run", asyn
   assert.equal(research.busy, false);
 });
 
+test("V3 fresh starts send the Director route and explicit retrieval permissions", async () => {
+  let body;
+  const { researchApi, DEFAULT_STAGE_MODELS } = hookHarness("lib/api.ts", {}, {
+    fetch: async (_url, init) => {
+      body = JSON.parse(init.body);
+      return { ok: true, json: async () => ({ started: true }) };
+    },
+  }).exports;
+  await researchApi.start({ raw_claim: "A claim", stage_models: DEFAULT_STAGE_MODELS },
+    { semanticRetrieval: true, citationProviders: [] });
+  assert.equal(body.stage_models.research_director, DEFAULT_STAGE_MODELS.gap_analysis);
+  assert.equal("gap_analysis" in body.stage_models, false);
+  assert.equal(body.semantic_retrieval, true);
+  assert.deepEqual(body.citation_providers, []);
+  await researchApi.start({ raw_claim: "A claim", stage_models: DEFAULT_STAGE_MODELS });
+  assert.equal(body.stage_models.gap_analysis, DEFAULT_STAGE_MODELS.gap_analysis);
+  assert.equal("semantic_retrieval" in body, false);
+});
+
+test("V3 start checks budget and dispatches permitted citation and retrieval settings", async () => {
+  const starts = [], notices = [];
+  const h = hookHarness("features/research/use-research.ts", {
+    start: async (...args) => { starts.push(args); return { started: true, run_id: "v3" }; },
+  });
+  const render = () => h.render("useResearch", message => notices.push(message), () => {});
+  render().setClaim("A claim");
+  const settings = { settingsVersion: "research-settings-1", semanticRetrieval: true,
+    citationProviders: [], seedExpansionEnabled: true, dbPath: "db", runId: "" };
+  const configuration = { service: { wigolo_ready: true }, stage_checks: [] };
+  await render().beginResearch(null, settings, { ...configuration,
+    stage_checks: [{ status: "blocked", message: "Budget blocked" }] }, () => {});
+  assert.equal(starts.length, 0);
+  await render().beginResearch(null, { ...settings, semanticRetrieval: false, citationProviders: ["openalex"] }, configuration, () => {});
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0][1].semanticRetrieval, false);
+  assert.deepEqual([...starts[0][1].citationProviders], ["openalex"]);
+  assert.equal(starts[0][0].use_crossref, false);
+  assert.equal(render().activeRun.id, "v3");
+  assert.ok(notices.includes("Budget blocked"));
+});
+
 test("reset during duplicate-run snapshot lookup ignores its late ownership result", async () => {
   let finishSnapshot;
   const h = hookHarness("features/research/use-research.ts", {
@@ -1463,16 +1576,30 @@ test("saved citation permissions never toggle text search or local semantic retr
   const harness = hookHarness("features/preferences/retrieval-options.tsx", {});
   let settings = { seedExpansionEnabled: true, semanticRetrieval: true, citationProviders: [],
     useExa: true, useSerper: true, useOpenAlex: false };
+  const catalog = { ...fallbackCatalog, citation_providers: fallbackCatalog.citation_providers.map(provider =>
+    ({ ...provider, available: provider.id === "openalex" })) };
   const render = () => elementNodes(harness.render("RetrievalOptions", {
-    settings, modelOptions: fallbackCatalog, onSettings: next => { settings = next; },
+    settings, modelOptions: catalog, onSettings: next => { settings = next; },
   }));
-  const inputs = render().filter(node => node.type === "input");
-  assert.equal(inputs.length, 6);
-  const openAlex = 1 + fallbackCatalog.citation_providers.findIndex(provider => provider.id === "openalex");
-  inputs[openAlex].props.onChange({ target: { checked: true } });
+  const checkbox = label => {
+    const wrapper = render().find(node => node.type === "label" && elementNodes(node).some(child =>
+      child.type === "span" && [child.props.children].flat().includes(label)));
+    assert.ok(wrapper, `Missing ${label} control`);
+    return elementNodes(wrapper).find(node => node.type === "input" && node.props.type === "checkbox");
+  };
+  const providerLabel = id => fallbackCatalog.citation_providers.find(provider => provider.id === id).label;
+  assert.equal(checkbox(providerLabel("crossref")).props.disabled, true);
+  checkbox(providerLabel("openalex")).props.onChange({ target: { checked: true } });
   assert.deepEqual([...settings.citationProviders], ["openalex"]);
   assert.ok(!settings.useOpenAlex && settings.useExa && settings.useSerper);
-  render().find(node => node.type === "input").props.onChange({ target: { checked: false } });
+  const cost = render().find(node => node.type === "input" && node.props.type === "text");
+  assert.equal(cost.props.value, "0");
+  cost.props.onChange({ target: { value: "0.05" } });
+  assert.equal(settings.firecrawlMaxCostUsd, "0.05");
+  assert.deepEqual([...settings.citationProviders], ["openalex"]);
+  assert.equal(settings.semanticRetrieval, true);
+  assert.ok(!settings.useOpenAlex && settings.useExa && settings.useSerper);
+  checkbox("Semantic retrieval").props.onChange({ target: { checked: false } });
   assert.equal(settings.semanticRetrieval, false);
   settings = { ...settings, seedExpansionEnabled: false };
   assert.equal(render().find(node => node.type === "fieldset").props.disabled, true);
@@ -1558,9 +1685,109 @@ test("V3 ranked reads hold the latest complete revision and discard stale pages 
   assert.deepEqual(render(), ["d"]);
   await clock.advance(2000);
   const signal = pending[0].options.signal;
-  h.dispose();
+  inventory.props.paused = true;
+  inventory.props.watching = false;
+  assert.deepEqual(render(), ["d"]);
   assert.equal(signal.aborted,true);
   await reply("five","ignored");
+  assert.deepEqual(render(), ["d"]);
+  assert.equal(pending.length, 0, "Disconnect must not launch a replacement source read");
+  inventory.props.paused = false;
+  inventory.props.watching = true;
+  assert.deepEqual(render(), ["d"]);
+  assert.equal(pending.length, 1);
+  h.dispose();
+  assert.equal(pending[0].options.signal.aborted, true);
   assert.equal(clock.pending,0);
   assert.equal(flush,null);
+});
+
+test("V3 startup and reconnection never borrow V2 phases or stale activity", () => {
+  const h = hookHarness("features/research/progress.tsx", {});
+  const snapshot = { stage: "startup", classification: "starting", raw_claim: "Claim",
+    supporting: {}, opposing: {}, worker_active: true };
+  const render = (state, cancel, run) => elementNodes(h.render("ProgressView", {
+    snapshot: run, connection: { state }, cancellation: { state: cancel },
+  }));
+  const startup = render("connected", "idle", snapshot);
+  const timeline = nodes => nodes.find(n => n.type?.name === "ResearchTimeline");
+  assert.ok(timeline(startup));
+  assert.doesNotMatch(JSON.stringify(startup), /Research phases|Finding gaps|Scraping sources/);
+  const run = { ...snapshot, classification: "running", v3_metrics: {
+    rounds: 1, budget: { unresolved: [], unmeasured: [] }, timeline: { rounds: [] },
+  } };
+  assert.equal(timeline(render("paused", "idle", run)).props.live, false);
+  assert.equal(timeline(render("connected", "requested", run)).props.live, false);
+  assert.equal(timeline(render("connected", "idle", { ...run, worker_active: false })).props.live, false);
+  assert.equal(timeline(render("connected", "idle", run)).props.live, true);
+});
+
+test("V3 timeline reflects concurrent receipts, repeated work, skips and finalization", () => {
+  const h = hookHarness("features/research/timeline.tsx", {});
+  const action = (stage, completed, active = 0) => ({ stage, completed, active, failed: 0 });
+  const first = { number: 1, settled: true, decision: "targeted", activities: [action("planner", 1)] };
+  const second = { number: 2, settled: false, semantic: true,
+    activities: [action("citation", 0, 1), action("scout", 3, 2), action("extractor", 1)] };
+  const metrics = { quotes: 2, timeline: { rounds: [first, second] } };
+  const render = live => elementNodes(h.render("ResearchTimeline", { live, metrics }));
+  const rows = nodes => nodes.filter(n => n.type === "li");
+  const active = nodes => rows(nodes).filter(n => n.props.className === "current");
+  const nodes = render(true);
+  assert.equal(active(nodes).length, 2);
+  assert.equal(rows(nodes).filter(n => n.props.className === "done").length, 2);
+  assert.ok(nodes.some(n => n.type === "details" && !n.props.open));
+  assert.match(JSON.stringify(nodes), /Skipped/);
+  assert.match(JSON.stringify(nodes), /Requested a targeted search/);
+  assert.match(JSON.stringify(nodes), /Semantic retrieval used/);
+  assert.match(h.exports.currentActivity(metrics), /Following citations/);
+  assert.equal(active(render(false)).length, 0);
+  second.activities = [action("scout", 5), action("extractor", 1)];
+  second.decision = "stop";
+  second.settled = true;
+  metrics.timeline.finalizing = true;
+  metrics.stop = { reason: "strategy", detail: "PRIVATE" };
+  assert.match(JSON.stringify(active(render(true))), /Finalizing results/);
+  assert.match(JSON.stringify(render(true)), /Conclude after pending work/);
+  assert.doesNotMatch(JSON.stringify(render(true)), /PRIVATE/);
+  metrics.stop = { reason: "budget", detail: "Director blocked by model/tokens" };
+  assert.match(JSON.stringify(render(true)), /model tokens/);
+});
+
+test("V3 terminal messages explain stops without exposing diagnostic details", () => {
+  const { understandableRunMessage } = hookHarness("features/shared/presentation.ts", {}).exports;
+  const message = (reason, detail, classification = "blocked") => understandableRunMessage({
+    classification, message: "private exception", v3_metrics: { stop: { reason, detail } },
+  });
+  assert.match(understandableRunMessage({
+    classification: "blocked", v3_metrics: { stop: { reason: "budget", detail: "Director review unsuccessful" },
+      timeline: { review_token_shortfall: 14294 } },
+  }), /more available tokens.*reserved/);
+  assert.match(message("invalid", "Director review unsuccessful"), /Research Director.*valid review/);
+  assert.match(message("invalid", "Planning input or response failed validation"), /planner.*valid research plan/);
+  assert.match(message("budget", "Director blocked by model/tokens"), /model token limit/);
+  assert.match(message("budget", "Follow-up blocked by provider/exa/calls"), /Exa provider call limit/);
+  assert.match(message("budget", "Planning blocked by source/secret-id/tokens"), /source-specific token limit/);
+  assert.match(message("budget", "Director blocked by private/unknown"), /remaining budget/);
+  for (const reason of ["access", "unknown", "failure", "capacity", "strategy", "no_path", "six_rounds", "diminished_returns"]) {
+    assert.doesNotMatch(message(reason, "private diagnostic", "failed"), /private|research trail/i);
+  }
+  assert.match(message("access", "private diagnostic"), /no readable approved source/);
+  assert.match(message("unknown", "private diagnostic"), /outcome.*could not be confirmed/);
+});
+
+test("V3 result status and counts use structured stops without private details", () => {
+  const { runStatus } = hookHarness("features/results/result.tsx", {}).exports;
+  const snapshot = { classification: "blocked", message: "Research is blocked.",
+    v3_metrics: { stop: { reason: "budget", detail: "Director blocked by model/tokens" },
+      rounds: 1, actions: 1, logical_searches: 1, physical_attempts: 1,
+      analyzed_sources: 3, admitted_findings: 2, quotes: 2, pending_groups: 0,
+      captures: 3, budget: { balances: [], unresolved: [], unmeasured: [] } } };
+  assert.match(runStatus(snapshot).label, /budget reached/);
+  assert.equal(runStatus({ ...snapshot, message: "private budget error",
+    v3_metrics: { ...snapshot.v3_metrics, stop: { reason: "access", detail: "private error" } } }).label, "Stopped early");
+  const h = hookHarness("features/research/ranked-sources.tsx", {});
+  snapshot.v3_metrics.stop.detail = "private diagnostic";
+  const rendered = JSON.stringify(h.render("ResearchCounts", { snapshot }));
+  assert.match(rendered, /analyzed sources.*admitted findings/);
+  assert.doesNotMatch(rendered, /private diagnostic/);
 });

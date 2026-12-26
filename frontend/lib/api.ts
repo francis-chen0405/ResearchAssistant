@@ -27,7 +27,7 @@ export type V2RunDiagnostics = ApiSchemas["V2RunDiagnostics"] &
   >;
 export type RunSnapshot = Omit<
   Required<ApiResponses["GET /api/research/{run_id}"]>,
-  "research_controls" | "v2_diagnostics" | "v3_metrics"
+  "research_controls" | "v2_diagnostics" | "v3_metrics" | "v3_resume_settings"
 > & {
   research_controls: ApiSchemas["ResearchControls"] &
     Required<
@@ -38,6 +38,7 @@ export type RunSnapshot = Omit<
     >;
   v2_diagnostics: V2RunDiagnostics | null;
   v3_metrics?: ApiSchemas["V3Metrics"] | null;
+  v3_resume_settings?: ApiSchemas["V3ResumeSettings"] | null;
 };
 export type UsageTokenCount = ApiSchemas["LiveTokenCount"];
 export type ModelUsageCostBasis = ApiSchemas["ModelUsageCostBasis"];
@@ -86,7 +87,7 @@ export type ModelChoiceId = ApiSchemas["ModelAlias"];
 export type StageModels = Record<StageModelKey, ModelChoiceId>;
 export type CitationProvider = ApiSchemas["CitationProvider"];
 type V3Stages = Required<ApiSchemas["V3SavedStageModels"]>;
-function readStages(stages: V3Stages): StageModels {
+export function readStages(stages: V3Stages): StageModels {
   const {research_director, ...rest} = stages;
   return {...rest, gap_analysis: research_director};
 }
@@ -316,10 +317,19 @@ export const researchApi = {
         }),
       },
     ),
-  start: (payload: Omit<StartInput,"stage_models"> & {stage_models: StageModels}) =>
+  start: (
+    payload: Omit<StartInput, "stage_models"> & {stage_models: StageModels},
+    v3?: { semanticRetrieval: boolean; citationProviders: CitationProvider[]; firecrawlMaxCostUsd: string },
+  ) =>
     request<StartResult>("/api/research/start", {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify(v3 ? {
+        ...payload,
+        stage_models: writeStages(payload.stage_models),
+        semantic_retrieval: v3.semanticRetrieval,
+        citation_providers: v3.citationProviders,
+        firecrawl_max_cost_usd: v3.firecrawlMaxCostUsd,
+      } : payload),
     }),
   snapshot: (runId: string, database: string, signal?: AbortSignal) =>
     request<RunSnapshot>(
@@ -421,7 +431,7 @@ export const researchApi = {
 export type InterfaceSettings = Omit<
   Required<ApiSchemas["InterfaceSettings"]>,
   "modelProfile" | "stageModels"
-> & Pick<ApiSchemas["V3InterfaceSettings"], "settingsVersion" | "semanticRetrieval" | "citationProviders" | "revision"> & {
+> & Pick<ApiSchemas["V3InterfaceSettings"], "settingsVersion" | "semanticRetrieval" | "citationProviders" | "revision" | "firecrawlMaxCostUsd"> & {
   modelProfile: "configurable-2026-09";
   stageModels: StageModels;
 };

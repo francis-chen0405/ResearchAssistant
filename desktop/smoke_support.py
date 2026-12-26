@@ -156,3 +156,13 @@ def wait_for_health(client: httpx.Client, *, timeout: float = 10) -> None:
             pass
         time.sleep(min(0.1, max(0, deadline - time.monotonic())))
     raise RuntimeError("Backend health deadline exceeded after startup announcement")
+
+
+def read_service_status(client: httpx.Client) -> dict[str, object]:
+    """Read the service diagnostic from the current API route."""
+    response = client.get("/api/service")
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise ValueError("Service diagnostic must be an object")
+    return payload

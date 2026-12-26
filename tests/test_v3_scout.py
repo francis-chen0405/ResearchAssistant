@@ -6,15 +6,20 @@ from uuid import uuid4
 
 import pytest
 import test_v3_budget as fixture
+from pydantic import BaseModel
 from test_metadata_ranking import _item
 from test_v3_execution_settings import settings
 from test_v3_handoffs import NOW, sample
 
-from researchassistant.agents.v3_discovery import prepare_scout, scout_batch
+from researchassistant.agents.v3_discovery import (
+    prepare_scout,
+    scout_batch,
+    scout_batch_for_source,
+)
 from researchassistant.agents.v3_passages import prepare_source
 from researchassistant.common.retrieval import LocalSearch, retrieval_settings
 from researchassistant.common.utils import count_words
-from researchassistant.contracts.model_contracts import DiscoveryProvider
+from researchassistant.contracts.model_contracts import DiscoveryProvider, ModelUsageMetadata
 from researchassistant.contracts.research_discovery import ScoutBatch, ScoutDecision, ScoutItem
 from researchassistant.contracts.v3_actions import Passage
 from researchassistant.contracts.v3_common import IncompatibleRun, digest
@@ -182,6 +187,55 @@ def test_invalid_mapping_allows_only_two_identical_sends(tmp_path: Path) -> None
         assert {s.quote.work.bound.request_sha256 for s in ledger.starts} == set(
             plan.plan.request_hashes
         )
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_source_scout_isolates_only_terminal_invalid_batches(tmp_path: Path, partial: bool) -> None:
+    class InvalidFirst(FakeScout):
+        def generate(self, r: LLMRequest) -> ScoutBatch:
+            result = super().generate(r)
+            if r.input_artifact.candidates[0].item_id in plan.plan.batches[0]:
+                return result.model_copy(update={"run_id": uuid4()})
+            return result
+
+        def usage_for(
+            self, request: LLMRequest, output: BaseModel, record: object
+        ) -> ModelUsageMetadata | None:
+            return (
+                ModelUsageMetadata(input_tokens=1)
+                if partial
+                else super().usage_for(request, output, record)
+            )
+
+    with fixture.owner(tmp_path / "isolated.db") as b:
+        history, _, _ = sample(b.run)
+        for event in (*history.gaps, *history.actions):
+            append(b.path, b.run, event, NOW)
+        items = tuple(
+            _item(i, doi=f"10.1000/{i}").model_copy(
+                update={"round_number": 6, "run_id": b.run.run_id}
+            )
+            for i in range(7)
+        )
+        plan = prepare_scout(b, history.actions[0].action_id, items, enhanced=False)
+        assert len(plan.requests) == 2
+        fake = InvalidFirst(b)
+        assert scout_batch_for_source(b, plan, 0, fake) is None
+        assert fake.sends == (1 if partial else 2)
+        assert scout_batch_for_source(b, plan, 1, fake).items
+        sends = fake.sends
+        assert scout_batch_for_source(b, plan, 0, fake) is None
+        assert scout_batch_for_source(b, plan, 1, fake).items
+        assert fake.sends == sends
+        altered = plan.requests[0].model_copy(
+            update={
+                "input_artifact": plan.requests[0].input_artifact.model_copy(
+                    update={"exact_claim": "Different claim"}
+                )
+            }
+        )
+        with pytest.raises(IncompatibleRun):
+            scout_batch_for_source(b, type(plan)(plan.plan, (altered, *plan.requests[1:])), 0, fake)
 
 
 @pytest.mark.slow

@@ -25,7 +25,7 @@ from researchassistant.agents.v3_discovery import _request, scout_batch
 from researchassistant.agents.v3_passages import extraction_request, prepare_source
 from researchassistant.agents.v3_search import Capacity
 from researchassistant.common.retrieval import retrieval_settings
-from researchassistant.contracts.model_contracts import DiscoveryProvider
+from researchassistant.contracts.model_contracts import DiscoveryProvider, ModelUsageMetadata
 from researchassistant.contracts.query_planning import (
     V2InitialPlannerConceptsOutput,
     V2QueryConceptGroup,
@@ -407,3 +407,91 @@ def test_first_followup_at_source_frontier(
         }
         assert first.number == 1 and second.number == 2
         assert not any(isinstance(e, RoundSettled) for e in cp.rounds)
+
+
+def test_invalid_director_preserves_pending_page(tmp_path: Path) -> None:
+    from test_v3_budget import usage
+
+    from researchassistant.contracts.v3_transition import Stopping
+    from researchassistant.providers.mimo import MimoFailureCode, MimoProviderError
+
+    class Malformed(Adapter):
+        def generate(self, request: LLMRequest) -> BaseModel:
+            self.sends += 1
+            raise MimoProviderError(
+                MimoFailureCode.SCHEMA, "private provider content", retryable=True
+            )
+
+        def failure_usage_for(self) -> ModelUsageMetadata | None:
+            return usage()
+
+    with session(tmp_path / "invalid.db", uuid4()) as (o, roles):
+        first = next_round(o, 1)
+        adapter = Malformed(o.budget)
+        o.director.provider = adapter
+        pending = ("action/page",)
+        o.director.opportunities = lambda cp: opportunities(cp).model_copy(
+            update={"pending": pending, "transition": not pending}
+        )
+        c = capacity(o.budget, 2)
+        assert o.advance(c).result().rejected == "invalid"
+        assert o.advance(c) is None
+        cp = o.director.checkpoint()
+        assert not any(isinstance(e, Stopping) for e in cp.rounds)
+        assert adapter.sends == 2
+        for finish in cp.budget.finishes[-2:]:
+            assert finish.validation_code == "schema_validation_failure"
+            assert "private provider content" not in finish.model_dump_json()
+        admit(o, first)
+        pending = ()
+        o.director.provider = roles
+        assert next_round(o, 2).number == 2
+
+
+def test_search_retry_releases_protected_path(tmp_path: Path) -> None:
+    with session(tmp_path / "search-retry.db", uuid4()) as (o, roles):
+        next_round(o, 1)
+
+        class ForeignLane(Roles):
+            def generate(self, request: LLMRequest) -> BaseModel:
+                answer = super().generate(request)
+                assert isinstance(answer, SearchAnswer)
+                if self.calls[LLMStage.SEARCH_AGENT] == 1:
+                    bad = answer.queries[0].model_copy(update={"gap_id": digest("foreign")})
+                    return answer.model_copy(update={"queries": (bad,)})
+                return answer
+
+        o.search = ForeignLane(o.budget)
+        assert next_round(o, 2).number == 2
+        assert o.search.calls[LLMStage.SEARCH_AGENT] == 2
+        assert not any(
+            q.work.stage == "search_agent"
+            for hold in o.director.checkpoint().budget.holds
+            for q in hold.quotes
+        )
+
+
+def test_followup_budget_denial_waits_for_pending_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from researchassistant.agents.v3_search import Unavailable
+    from researchassistant.research import v3_coordinator
+
+    with session(tmp_path / "deferred.db", uuid4()) as (owner, _):
+        next_round(owner, 1)
+        pending = Opportunities(
+            round_number=1, started=True, productive=True, promising=0, pending=("action/page",)
+        )
+        owner.director.opportunities = lambda _: pending
+
+        def denied(*args: object) -> None:
+            raise Unavailable("budget", "model/tokens")
+
+        monkeypatch.setattr(v3_coordinator, "transition", denied)
+        c = capacity(owner.budget, 2)
+        assert owner._plan(c, False) is None
+        assert owner.deferred_budget
+        assert owner.advance(c) is None
+        assert not any(
+            type(event).__name__ == "Stopping" for event in owner.director.checkpoint().rounds
+        )

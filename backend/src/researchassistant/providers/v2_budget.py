@@ -24,7 +24,7 @@ from researchassistant.contracts.models import (
     StrictModel,
     V2PersistedArtifact,
 )
-from researchassistant.contracts.research_policy import V2_MAX_TOTAL_TOKENS
+from researchassistant.contracts.research_policy import V2_MAX_TOTAL_TOKENS, V3_MAX_TOTAL_TOKENS
 from researchassistant.providers.dispatch_intent import commit_intent
 from researchassistant.providers.llm import (
     LLMProvider,
@@ -70,7 +70,7 @@ class V2RunCeilings(StrictModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     max_physical_calls: int = Field(default=V2_MAX_PHYSICAL_CALLS, ge=1, le=160)
-    max_total_tokens: int = Field(default=V2_MAX_TOTAL_TOKENS, ge=1, le=V2_MAX_TOTAL_TOKENS)
+    max_total_tokens: int = Field(default=V2_MAX_TOTAL_TOKENS, ge=1, le=V3_MAX_TOTAL_TOKENS)
     max_total_cost_usd: Decimal = Field(
         default=V2_DEFAULT_TOTAL_COST_USD, gt=0, le=Decimal("20.00")
     )

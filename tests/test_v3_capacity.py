@@ -1,3 +1,4 @@
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -7,7 +8,7 @@ from test_v3_coordinator import session
 from researchassistant.research.v3_capacity import MissingCapacityBound, capacity, opportunities
 
 
-def test_capacity_requires_downstream_owner_bounds(tmp_path):
+def test_capacity_requires_downstream_owner_bounds(tmp_path: Path) -> None:
     with session(tmp_path / "run.db", uuid4()) as (coordinator, _):
         cp = coordinator.director.checkpoint()
         with pytest.raises(MissingCapacityBound):
@@ -34,7 +35,7 @@ def test_capacity_requires_downstream_owner_bounds(tmp_path):
             )
 
 
-def test_opportunities_do_not_invent_frontier(tmp_path):
+def test_opportunities_do_not_invent_frontier(tmp_path: Path) -> None:
     with session(tmp_path / "run.db", uuid4()) as (coordinator, _):
         cp = coordinator.director.checkpoint()
         result = opportunities(cp, affordable=False)
@@ -45,7 +46,7 @@ def test_opportunities_do_not_invent_frontier(tmp_path):
         assert not result.leads
 
 
-def test_bounded_model_template_checks_concrete_request(tmp_path):
+def test_bounded_model_template_checks_concrete_request(tmp_path: Path) -> None:
     from researchassistant.research.v3_capacity import bounded_model_template, check_model_template
 
     with session(tmp_path / "run.db", uuid4()) as (coordinator, _):
@@ -63,7 +64,7 @@ def test_bounded_model_template_checks_concrete_request(tmp_path):
             check_model_template(template, work.model_copy(update={"size": template.size + 1}))
 
 
-def test_capture_work_binds_real_local_input(tmp_path):
+def test_capture_work_binds_real_local_input(tmp_path: Path) -> None:
     from test_v3_handoffs import sample
 
     from researchassistant.contracts.scraping import ScrapeRequest
@@ -92,7 +93,7 @@ def test_capture_work_binds_real_local_input(tmp_path):
             capture_work(budget, object(), action, 2, request)
 
 
-def test_scout_minimum_uses_real_route_and_is_single_candidate(tmp_path):
+def test_scout_minimum_uses_real_route_and_is_single_candidate(tmp_path: Path) -> None:
     from researchassistant.research.v3_capacity import scout_minimum
 
     with session(tmp_path / "run.db", uuid4()) as (coordinator, _):

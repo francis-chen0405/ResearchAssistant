@@ -238,3 +238,34 @@ def test_packaged_retrieval_smoke_rejects_bad_assets(
     monkeypatch.setattr(retrieval, "retrieval_directory", lambda: tmp_path)
     with pytest.raises(retrieval.RetrievalUnavailable):
         retrieval.offline_smoke()
+
+
+def test_retrieval_comparison_preserves_structure_and_tolerates_only_float_drift() -> None:
+    from scripts.check_retrieval_compatibility import _compare
+
+    original = {"score": 0.5, "offset": 10, "text": ["first", "second"]}
+    assert not _compare(original, {**original, "score": 0.50001}, 0.0001)
+    assert _compare(original, {**original, "offset": 11}, 0.0001) == [".offset"]
+    assert _compare(original, {**original, "text": ["second", "first"]}, 0.0001) == [
+        ".text[0]",
+        ".text[1]",
+    ]
+    assert _compare(original, {**original, "score": 1}, 1) == [".score"]
+
+
+def test_frozen_retrieval_licenses_reject_missing_or_changed_notices(tmp_path: Path) -> None:
+    from desktop.build import check_frozen_licenses
+
+    source = tmp_path / "source.txt"
+    source.write_bytes(b"license")
+    target = Path("licenses/numpy/LICENSE.txt")
+    bundle = tmp_path / "bundle"
+    with pytest.raises(RuntimeError, match="license mismatch"):
+        check_frozen_licenses(bundle, {target: source})
+    installed = bundle / target
+    installed.parent.mkdir(parents=True)
+    installed.write_bytes(source.read_bytes())
+    check_frozen_licenses(bundle, {target: source})
+    installed.write_bytes(b"changed")
+    with pytest.raises(RuntimeError, match="license mismatch"):
+        check_frozen_licenses(bundle, {target: source})

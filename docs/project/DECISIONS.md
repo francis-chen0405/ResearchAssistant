@@ -758,15 +758,41 @@ manifest update shares the journal transaction. A rank-only checkpoint cannot
 authorize export. Replay reconstructs publication before trusting the text, and
 recovery can restore the completion marker without starting research.
 
+## Internal V3 discovery and linked work
+
+The budget owner funds a prefix of the proposed pages. Preserve Planner order
+within each provider and direction, taking one query from each lane per pass.
+A provider with a one-request limit can otherwise prevent another provider
+from receiving its first page. Keep local reference acquisition under the
+parent page until its children settle. Resolve existing assignments through
+the journal's validated visit table across search directions. Unscreened
+metadata cannot establish an alias or merge two assigned works.
+
 ## Fresh execution cutover boundary
 
-Settings preflight and the ability to read a saved V3 journal do not grant
-production execution authority. Until the existing run owner drives the V3
-discovery-to-release lifecycle under its shared lock, scheduler and accounting
-journal, keep normal desktop/API/CLI research on the existing V2 policy. Do
-not label a V2 run as V3 or execute V2 stages using V3 model routes. A supplied
-run ID is checked under the database lock before normal API/CLI provider
-construction; exact V2 claim and executable checks remain in the orchestrator.
-No user-visible mode switch is introduced. A durable cancellation request
-prevents the V3 release transaction from completing the manifest even if an
-in-memory cancellation callback has not yet observed it.
+Use the same V3 runner for fresh desktop, API and CLI research. Select the
+saved run family under the database lock before constructing providers.
+Keep V2 stages and model routes together for compatible historical resumes.
+The product has no version switch. Save bounded normalized pages for recovery
+without granting permission to retain raw provider responses. Unknown
+transport outcomes block redispatch. A durable cancellation request prevents
+the release transaction from completing the manifest.
+
+## Active V3 SQLite validation
+
+Register a worker only inside retained database ownership, keyed by process,
+resolved file and run. Validate a pinned snapshot before admission and after any
+migration. Compare database and lock device/inode pairs, the schema cookie and
+the same open connection’s data version in each transaction. SQLite excludes
+that connection’s own commits from its counter. Independent commits, including
+WAL writes, invalidate trust. Reject unexpected changes. A newly recorded
+cancellation requires full validation and forecast index rebuilding outside the
+writer lock before draining outstanding work. Block new holds and starts.
+End ownership after workers drain and close the connection on its own thread.
+
+These checks assume cooperating SQLite writers and the application’s retained
+lock protocol. They cannot prove continuity against raw in-place file edits,
+forged counters, transient path swaps between checks or a process ignoring
+the lock and replacing files during commit. An already dispatched call can
+finish after a cancellation. Cold startup and independent inspection still scan
+history. Full journal replay remains the authority for checkpoint integrity.

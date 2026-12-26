@@ -22,7 +22,7 @@ class V3RoundLimits(V3Model):
     survivors_per_run: int = Field(default=240, strict=True, ge=1, le=240)
     selection_input_tokens: int = Field(default=24000, strict=True, ge=1, le=24000)
     physical_calls_per_run: int = Field(default=160, strict=True, ge=1, le=160)
-    model_tokens_per_run: int = Field(default=1_000_000, strict=True, ge=1, le=1_000_000)
+    model_tokens_per_run: int = Field(default=5_000_000, strict=True, ge=1, le=5_000_000)
 
 
 class V3RoundSummary(V3Model):

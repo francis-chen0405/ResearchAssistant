@@ -14,7 +14,7 @@ from test_v3_execution_settings import settings
 from researchassistant.agents.v3_link_scout import prepare_link_scout
 from researchassistant.contracts.v3_actions import ActionHistory, Assignment
 from researchassistant.contracts.v3_evidence import Extraction
-from researchassistant.contracts.v3_lookup import ParsedLookup, Response
+from researchassistant.contracts.v3_lookup import CitationReceipt, ParsedLookup
 from researchassistant.contracts.v3_pursuit import Target
 from researchassistant.contracts.v3_run import V3Run
 from researchassistant.contracts.v3_settings import V3Setting, V3Settings
@@ -140,8 +140,9 @@ def test_physical_outcome_and_restart(
         assert sum(s.quote.work.stage == "citation" for s in cp.budget.starts) == 1
         assert cp.budget.balance("provider/openalex/calls").spent == 1
         assert isinstance(result, ParsedLookup)
-        raw = Response.model_validate_json(cp.budget.finishes[-1].result_json)
-        for change in ({"provider": "pubmed"}, {"sha256": "a" * 64}, {"request_sha256": "b" * 64}):
+        raw = CitationReceipt.model_validate_json(cp.budget.finishes[-1].result_json)
+        assert "body" not in raw.model_dump()
+        for change in ({"provider": "pubmed"}, {"request_sha256": "b" * 64}):
             with pytest.raises(ValueError):
                 receipt(result.intent, raw.model_copy(update=change).model_dump_json())
         if mode == "success":

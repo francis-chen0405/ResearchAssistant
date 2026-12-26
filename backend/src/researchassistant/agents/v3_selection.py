@@ -1,14 +1,195 @@
 """Route remaining V3 source work through the shared budget owner."""
 
 from dataclasses import dataclass
-from uuid import UUID
+from uuid import UUID, uuid5
+
+from pydantic import BaseModel
 
 from researchassistant.agents.v2_source_selection import protect_v3_source_queue
+from researchassistant.common.resources import prompt_resource
+from researchassistant.contracts.research_discovery import ScoutCandidate
+from researchassistant.contracts.research_selection import V2SourceSelectionModelOutput
 from researchassistant.contracts.v3_actions import Assignment
+from researchassistant.contracts.v3_common import V3Model
 from researchassistant.evidence.report_identity import same_captured_body
-from researchassistant.providers.v3_admission import Decision, RunBudget
+from researchassistant.providers.llm import (
+    GenerationSettings,
+    LLMProvider,
+    LLMRequest,
+    LLMStage,
+    load_prompt_file,
+    render_stage_prompt,
+)
+from researchassistant.providers.v3_admission import (
+    AdmissionDenied,
+    Decision,
+    RunBudget,
+)
 from researchassistant.providers.v3_budget import Work
 from researchassistant.storage.v3_transactions import read_checkpoint
+
+
+def frontier_capacity(budget: RunBudget, steps: tuple[tuple[Work, ...], ...]) -> int:
+    """Estimate the affordable prefix without reserving or dispatching work.
+
+    Actual capture and downstream reservations still pass through the budget owner.
+    """
+    from researchassistant.providers.v3_admission import Estimates
+
+    with budget._transaction() as (conn, replay):
+        estimates = Estimates(conn)
+        quotes = ()
+        count = 0
+        for group in steps:
+            trial = (*quotes, *(estimates.quote(w) for w in group))
+            if replay.budget.check(trial):
+                break
+            quotes = trial
+            count += 1
+        return count
+
+
+class FrontierInput(V3Model):
+    claim: str
+    candidates: tuple[ScoutCandidate, ...]
+    gaps: tuple[tuple[str, str], ...]
+
+
+def prioritize_frontier(
+    budget: RunBudget,
+    *,
+    action_id: UUID,
+    round_number: int,
+    candidates: tuple[ScoutCandidate, ...],
+    gaps: tuple[tuple[str, str], ...],
+    steps: tuple[tuple[Work, ...], ...],
+    provider: LLMProvider,
+    limit: int | None = None,
+) -> tuple[UUID, ...]:
+    """One bounded selection at the capture frontier when full protection cannot fit.
+
+    The saved physical result fixes the order on replay. Captured or protected work
+    is never reassigned by this advisory decision.
+    """
+    ids = tuple(c.item_id for c in candidates)
+    if len(ids) != len(steps) or len(set(ids)) != len(ids):
+        raise ValueError("invalid frontier")
+    if len(ids) < 2:
+        return ids
+    stage = LLMStage.SOURCE_SELECTION
+    prompt = load_prompt_file(prompt_resource("v3_source_selection_v1.md"), expected_stage=stage)
+    # Discovery metadata may be large. Keep whole candidate records within the
+    # input budget and leave the remaining candidates in their original order.
+    compact = []
+    for candidate in candidates:
+        item = candidate.model_copy(
+            update={
+                "title": candidate.title[:200] if candidate.title else None,
+                "snippet": candidate.snippet[:300] if candidate.snippet else None,
+                "abstract": candidate.abstract[:500] if candidate.abstract else None,
+                "authors": tuple(a[:80] for a in candidate.authors[:3]),
+            }
+        )
+        trial = FrontierInput(claim=budget.run.raw_claim, candidates=(*compact, item), gaps=gaps)
+        if len(trial.model_dump_json().encode()) > 24000:
+            break
+        compact.append(item)
+    if len(compact) < 2:
+        return ids
+    shown = tuple(c.item_id for c in compact)
+    data = FrontierInput(claim=budget.run.raw_claim, candidates=tuple(compact), gaps=gaps)
+    request = LLMRequest(
+        run_id=budget.run.run_id,
+        stage=stage,
+        prompt=prompt,
+        rendered_prompt=render_stage_prompt(prompt, data, V2SourceSelectionModelOutput),
+        input_artifact=data,
+        input_artifact_ids=shown,
+        requested_output_type=V2SourceSelectionModelOutput,
+        model_alias=budget.routing.preflight().for_stage(stage).logical_alias,
+        generation=GenerationSettings(temperature=None),
+    )
+    owner = uuid5(action_id, "source-selection-frontier-v1")
+    selector = budget.model_work(request, owner=owner, round_number=round_number)
+    state = read_checkpoint(budget.path, budget.run.run_id)
+    start = next((s for s in state.budget.starts if s.quote.work.key == selector.key), None)
+    finish = next(
+        (f for f in state.budget.finishes if start and f.physical_id == start.physical_id),
+        None,
+    )
+    if start:
+        if start.quote.work != selector:
+            raise ValueError("changed frontier selection input")
+        if not finish or finish.state == "unknown":
+            raise RuntimeError("frontier selection outcome is unknown")
+    else:
+        # A replay of an all-fit page must not introduce a new selector call.
+        if any(
+            s.quote.work.stage == "capture" and s.quote.work.owner == action_id
+            for s in state.budget.starts
+        ):
+            return ids
+        count = frontier_capacity(budget, steps)
+        if limit is not None:
+            count = min(count, limit)
+        if count == 0 or count == len(ids):
+            return ids
+        # Only select if the selector and at least one useful source can fit.
+        if not any(frontier_capacity(budget, ((selector, *step),)) for step in steps):
+            return ids
+
+        def validate(output: BaseModel) -> BaseModel:
+            if not isinstance(output, V2SourceSelectionModelOutput) or any(
+                r.source_id not in shown or not set(r.gap_ids) <= {g[0] for g in gaps}
+                for r in output.recommendations
+            ):
+                raise ValueError("invalid frontier recommendations")
+            directions = {c.item_id: c.direction for c in candidates}
+            # Gap IDs are supplied in the same action direction as the candidates.
+            if len(directions) != len(ids):
+                raise ValueError("duplicate frontier candidates")
+            return output
+
+        try:
+            budget.dispatch_model(
+                request,
+                owner=owner,
+                round_number=round_number,
+                provider=provider,
+                validate_output=validate,
+            )
+        except Exception as exc:
+            state = read_checkpoint(budget.path, budget.run.run_id)
+            start = next(
+                (s for s in state.budget.starts if s.quote.work.key == selector.key),
+                None,
+            )
+            finish = next(
+                (f for f in state.budget.finishes if start and f.physical_id == start.physical_id),
+                None,
+            )
+            if start and (not finish or finish.state == "unknown"):
+                raise
+            if isinstance(exc, AdmissionDenied) and exc.reason.reason in {
+                "unknown_outcome",
+                "wait_for_settlement",
+            }:
+                raise
+            if not start and not isinstance(exc, AdmissionDenied):
+                raise
+            return ids
+        state = read_checkpoint(budget.path, budget.run.run_id)
+        start = next(s for s in state.budget.starts if s.quote.work.key == selector.key)
+        finish = next(f for f in state.budget.finishes if f.physical_id == start.physical_id)
+    if not finish or finish.state != "completed" or not finish.result_json:
+        return ids
+    output = V2SourceSelectionModelOutput.model_validate_json(finish.result_json)
+    recommended = tuple(r.source_id for r in output.recommendations)
+    if not set(recommended) <= set(shown) or any(
+        not set(r.gap_ids) <= {g[0] for g in gaps} for r in output.recommendations
+    ):
+        raise ValueError("invalid saved frontier recommendations")
+    return (*recommended, *(sid for sid in ids if sid not in recommended))
 
 
 @dataclass(frozen=True)
@@ -56,7 +237,8 @@ def select_v3_sources(
     priorities = {sid: i for i, sid in enumerate(priority_pending)}
     ordered = tuple(
         sorted(
-            ordered, key=lambda entry: priorities.get(entry[0].source.source_id, len(priorities))
+            ordered,
+            key=lambda entry: priorities.get(entry[0].source.source_id, len(priorities)),
         )
     )
     saved = next((h for h in state.budget.holds if h.plan_id == plan_id), None)

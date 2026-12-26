@@ -702,3 +702,20 @@ def test_direction_isolation_rejects_disabled_discovery_before_scout() -> None:
             ),
             discovered_at=NOW,
         )
+
+
+def test_crossref_rejects_oversized_metadata_before_parsing() -> None:
+    from researchassistant.providers.discovery_transport import MAX_DISCOVERY_RESPONSE_BYTES
+
+    def oversized(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-length": str(MAX_DISCOVERY_RESPONSE_BYTES + 1)},
+            json={"message": {"DOI": "10.1000/abc"}},
+        )
+
+    with httpx.Client(
+        base_url="https://api.crossref.org", transport=httpx.MockTransport(oversized)
+    ) as client:
+        with pytest.raises(CrossrefEnrichmentError, match="request failed"):
+            CrossrefEnricher(client=client).resolve("10.1000/abc")

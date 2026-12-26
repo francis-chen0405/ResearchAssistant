@@ -11,6 +11,7 @@ from decimal import Decimal
 
 from researchassistant.contracts.v3_common import digest, fingerprint
 from researchassistant.contracts.v3_lookup import (
+    CitationReceipt,
     Lookup,
     LookupIntent,
     Method,
@@ -82,7 +83,9 @@ METHODS = {c.provider: c for c in CAPABILITIES}
 
 def storage_allowed(settings: V3Settings, provider: Provider) -> bool:
     return any(
-        s.name == f"citation.{provider}.storage" and s.value is True for s in settings.ranking
+        s.name in {f"citation.{provider}.storage", f"citation.{provider}.normalized_v1"}
+        and s.value is True
+        for s in settings.ranking
     )
 
 
@@ -113,9 +116,9 @@ def choose_method(
     ordered = sorted(
         CAPABILITIES,
         key=lambda c: (
+            order.get("citation.priority." + c.provider, 100),
             not bool(native.get(c.provider)),
             c.ceiling,
-            order.get("citation.priority." + c.provider, 100),
         ),
     )
     for c in ordered:
@@ -171,6 +174,35 @@ def lookup_work(intent: LookupIntent) -> Work:
 
 
 def receipt(intent: LookupIntent, value: str) -> ParsedLookup:
+    if '"v3-citation-receipt-1"' in value:
+        saved = CitationReceipt.model_validate_json(value)
+        if (
+            saved.provider != intent.lookup.provider
+            or saved.request_sha256 != intent.request_sha256
+            or intent.request_sha256 != request_hash(intent.lookup)
+            or (saved.provider != "openalex" and saved.credits is not None)
+            or (saved.code != 200 and saved.targets)
+            or (saved.code == 429 and saved.status != "rate_limited")
+            or (saved.code != 200 and saved.code != 429 and saved.status != "provider_failure")
+            or (
+                saved.code == 200
+                and saved.status
+                not in {
+                    "accepted",
+                    "unresolved",
+                    "no_useful_reference",
+                    "provider_failure",
+                }
+            )
+            or (bool(saved.targets) != (saved.status == "accepted"))
+        ):
+            raise ValueError("altered normalized citation receipt")
+        return ParsedLookup(
+            intent=intent,
+            response_sha256=saved.response_sha256,
+            targets=saved.targets,
+            status=saved.status,
+        )
     from researchassistant.providers.v3_citation_adapters import parse
 
     response = Response.model_validate_json(value)
@@ -187,7 +219,14 @@ def receipt(intent: LookupIntent, value: str) -> ParsedLookup:
     if response.code == 200:
         try:
             targets = parse(intent.lookup, body)
-        except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError):
+        except (
+            ValueError,
+            KeyError,
+            TypeError,
+            IndexError,
+            AttributeError,
+            RecursionError,
+        ):
             pass
         else:
             status = (
@@ -198,5 +237,22 @@ def receipt(intent: LookupIntent, value: str) -> ParsedLookup:
                 else "no_useful_reference"
             )
     return ParsedLookup(
-        intent=intent, response_sha256=fingerprint(response), targets=targets, status=status
+        intent=intent,
+        response_sha256=fingerprint(response),
+        targets=targets,
+        status=status,
+    )
+
+
+def normalize_response(intent: LookupIntent, response: Response) -> CitationReceipt:
+    """Parse in memory and discard the provider body before physical settlement."""
+    parsed = receipt(intent, response.model_dump_json())
+    return CitationReceipt(
+        request_sha256=response.request_sha256,
+        provider=response.provider,
+        credits=response.credits,
+        code=response.code,
+        response_sha256=parsed.response_sha256,
+        targets=parsed.targets,
+        status=parsed.status,
     )

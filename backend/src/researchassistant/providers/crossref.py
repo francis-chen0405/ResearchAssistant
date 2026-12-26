@@ -5,10 +5,15 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
+import httpcore
 import httpx
 
 from researchassistant.contracts.discovery_v2 import normalize_doi
 from researchassistant.contracts.models import CrossrefIdentityMetadata
+from researchassistant.providers.bounded_network import DeadlineHTTPTransport
+from researchassistant.providers.config import DeadlineConfig
+from researchassistant.providers.discovery_transport import bounded_send
+from researchassistant.providers.search import SearchProviderError
 
 
 class CrossrefEnrichmentError(RuntimeError):
@@ -25,20 +30,30 @@ class CrossrefEnricher:
         client: httpx.Client | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
-        self._client = client or httpx.Client(base_url=self._base_url, follow_redirects=False)
+        self._client = client or httpx.Client(
+            base_url=self._base_url,
+            transport=DeadlineHTTPTransport(ssl_context=httpcore.default_ssl_context()),
+            trust_env=False,
+            timeout=DeadlineConfig().search_seconds,
+        )
 
     def resolve(self, doi: str) -> CrossrefIdentityMetadata:
         """Return verified title/author/date metadata or raise an optional-lookup failure."""
         expected = normalize_doi(doi)
         try:
-            response = self._client.get(f"/works/{quote(expected, safe='')}")
-        except httpx.HTTPError as exc:
+            response = bounded_send(
+                self._client,
+                "GET",
+                f"/works/{quote(expected, safe='')}",
+                expected_base_url=self._base_url,
+            )
+        except (httpx.HTTPError, SearchProviderError) as exc:
             raise CrossrefEnrichmentError("Crossref request failed") from exc
         if response.status_code != 200:
             raise CrossrefEnrichmentError(f"Crossref returned HTTP {response.status_code}")
         try:
             body = response.json()
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise CrossrefEnrichmentError("Crossref returned invalid JSON") from exc
         message = body.get("message") if isinstance(body, dict) else None
         if not isinstance(message, dict):

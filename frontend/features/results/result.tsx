@@ -19,12 +19,17 @@ type TabId = "summary" | "evidence" | "sources" | "method";
 export type RetryKind = "resume" | "retry";
 export type Notify = (message: string, tone?: "info" | "success" | "warning" | "error") => void;
 
-export function runStatus(snapshot: Pick<RunSnapshot, "classification" | "message">): { label: string; tone: Tone } {
+export function runStatus(snapshot: Pick<RunSnapshot, "classification" | "message" | "v3_metrics">): { label: string; tone: Tone } {
   switch (snapshot.classification) {
     case "released":
       return { label: "Research complete", tone: "success" };
     case "blocked":
-      return /budget|limit|ceiling/i.test(snapshot.message)
+      if (snapshot.v3_metrics?.stop?.reason === "budget" && snapshot.v3_metrics.timeline?.review_token_shortfall) {
+        return { label: "Stopped early – insufficient available tokens", tone: "warning" };
+      }
+      return (snapshot.v3_metrics
+        ? snapshot.v3_metrics.stop?.reason === "budget"
+        : /budget|limit|ceiling/i.test(snapshot.message))
         ? { label: "Stopped early – budget reached", tone: "warning" }
         : { label: "Stopped early", tone: "warning" };
     case "cancelled":
@@ -141,7 +146,9 @@ export function ResultView({
   const tabs = [
     { id: "summary" as const, label: "Summary" },
     ...(hasV2 ? [{ id: "evidence" as const, label: "Evidence", count: relationshipOrder.reduce((sum, key) => sum + findings[key].length, 0) }] : []),
-    ...(hasV2 || snapshot.v3_metrics ? [{ id: "sources" as const, label: "Sources", count: snapshot.v3_metrics?.analyzed_sources ?? v2Result?.all_surviving_sources.length }] : []),
+    ...(snapshot.v3_metrics
+      ? [{ id: "sources" as const, label: "Sources" }]
+      : hasV2 ? [{ id: "sources" as const, label: "Sources", count: v2Result?.all_surviving_sources.length }] : []),
     { id: "method" as const, label: "Method" },
   ];
 
@@ -279,7 +286,7 @@ function IncompleteRun({
         </div>
         <div>
           <h3>What was saved</h3>
-          {snapshot.v3_metrics ? <ResearchCounts snapshot={snapshot} /> : <p>
+          {snapshot.v3_metrics ? <ResearchCounts snapshot={snapshot} showStop={false} /> : <p>
             {found} source{found === 1 ? "" : "s"} found, {read} page{read === 1 ? "" : "s"} read,{" "}
             {snapshot.model_calls_used} model call{snapshot.model_calls_used === 1 ? "" : "s"} ({formatCost(snapshot.known_cost_subtotal_usd)}).
             Saved progress stays in History.

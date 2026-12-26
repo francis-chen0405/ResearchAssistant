@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import httpx
 import pytest
 
@@ -27,3 +29,21 @@ def test_held_out_visibility_comparison_uses_no_network_and_keeps_quality_unknow
         assert case["source_dispositions_inspectable"] == 5
         assert case["source_bytes_and_mtime_unchanged"]
         assert all(value == 0 for value in case["incremental_rendering_calls"].values())
+
+
+def test_report_preserves_existing_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    import pytest
+
+    from evaluations import source_leads
+
+    monkeypatch.setattr(sys, "argv", ["source_leads", "--output-dir", str(tmp_path)])
+    monkeypatch.setattr(source_leads, "evaluate", lambda: {"cases": []})
+    source_leads.main()
+    path = tmp_path / "offline_results.json"
+    before = path.read_bytes()
+    monkeypatch.setattr(source_leads, "evaluate", lambda: pytest.fail("existing output"))
+    with pytest.raises(FileExistsError):
+        source_leads.main()
+    assert path.read_bytes() == before

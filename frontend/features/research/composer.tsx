@@ -1,5 +1,6 @@
 import { motion } from "motion/react";
 import { useState, type FormEvent } from "react";
+import { ResearchTimeline } from "./timeline";
 import { Button } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { type Settings, budgetOptions } from "../preferences/settings";
@@ -33,6 +34,8 @@ export function ResearchView({
   settings,
   onSettings,
   ready,
+  blockedReason,
+  onReviewModels,
   onSetup,
   onClaim,
   onSubmit,
@@ -42,6 +45,8 @@ export function ResearchView({
   settings: Settings;
   onSettings: (settings: Settings) => void;
   ready: boolean;
+  blockedReason?: string;
+  onReviewModels: () => void;
   onSetup: () => void;
   onClaim: (claim: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
@@ -58,7 +63,7 @@ export function ResearchView({
       className="composer card"
       onSubmit={onSubmit}
       onKeyDown={(event) => {
-        if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && ready && trimmed && !busy) {
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && ready && !blockedReason && trimmed && !busy) {
           event.preventDefault();
           event.currentTarget.requestSubmit();
         }
@@ -156,7 +161,7 @@ export function ResearchView({
 
       <div className="composer-footer">
         {ready ? (
-          <Button type="submit" variant="primary" iconAfter="arrowRight" disabled={!trimmed || busy}>
+          <Button type="submit" variant="primary" iconAfter="arrowRight" disabled={!trimmed || busy || !!blockedReason}>
             {busy ? "Starting…" : "Start research"}
           </Button>
         ) : (
@@ -164,6 +169,9 @@ export function ResearchView({
         )}
         {ready && <kbd className="shortcut" aria-hidden="true">⌘/Ctrl + Enter</kbd>}
       </div>
+      {blockedReason && <p role="alert">{blockedReason} {" "}
+        <Button onClick={onReviewModels}>Review model settings</Button>
+      </p>}
     </form>
   );
 }
@@ -197,6 +205,7 @@ export function StartingView({
           <CancelRun cancellation={recovery.cancellation} onCancel={recovery.onCancel} canCancel={recovery.canCancel} />
         </div>
       </header>
+      <ResearchTimeline />
     </motion.section>
   );
 }

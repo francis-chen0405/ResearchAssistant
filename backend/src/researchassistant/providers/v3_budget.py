@@ -16,7 +16,7 @@ from researchassistant.contracts.model_contracts import (
     ModelUsageMetadata,
 )
 from researchassistant.contracts.v3_actions import SourceRef
-from researchassistant.contracts.v3_capture import CaptureReceipt
+from researchassistant.contracts.v3_capture import CaptureFailure, CaptureReceipt
 from researchassistant.contracts.v3_common import (
     Digest,
     Round,
@@ -51,7 +51,15 @@ Stage = Literal[
     "citation",
 ]
 Priority = Literal["analysis", "extraction", "capture", "screen", "citation", "targeted", "broad"]
-PRIORITIES = ("analysis", "extraction", "capture", "screen", "citation", "targeted", "broad")
+PRIORITIES = (
+    "analysis",
+    "extraction",
+    "capture",
+    "screen",
+    "citation",
+    "targeted",
+    "broad",
+)
 ZERO = Decimal(0)
 
 
@@ -191,7 +199,11 @@ class Plan(V3Model):
             "source_selection",
         }:
             raise ValueError("invalid source queue")
-        if self.priority == "capture" and not stages <= {"capture", "extractor", "analyst"}:
+        if self.priority == "capture" and not stages <= {
+            "capture",
+            "extractor",
+            "analyst",
+        }:
             raise ValueError("invalid capture queue")
         if self.priority == "screen":
             if (
@@ -244,6 +256,16 @@ class BudgetStart(BudgetEvent):
 class BudgetFinish(BudgetEvent):
     physical_id: UUID
     state: Literal["completed", "invalid_output", "pre_dispatch_failure", "unknown", "failed"]
+    # Omit absent diagnostics so historic receipt hashes remain stable.
+    validation_code: (
+        Literal[
+            "malformed_json", "schema_validation_failure", "truncated_output", "semantic_validation"
+        ]
+        | None
+    ) = Field(default=None, exclude_if=lambda value: value is None)
+    validation_field: str | None = Field(
+        default=None, pattern=r"^[a-zA-Z_][a-zA-Z_0-9]{0,63}$", exclude_if=lambda v: v is None
+    )
     usage: ModelUsageMetadata | None = None
     service_cost_usd: ExactUSD | None = None
     outcome: Outcome | None = None
@@ -431,8 +453,11 @@ class BudgetLedger:
             ):
                 raise ValueError("underpriced citation")
         else:
+            if b.provider == "firecrawl" and w.number != 2:
+                raise ValueError("Firecrawl requires an eligible primary capture failure")
             budget = next(
-                (x for x in settings.budgets.acquisition_budgets if x.provider == b.provider), None
+                (x for x in settings.budgets.acquisition_budgets if x.provider == b.provider),
+                None,
             )
             if not budget:
                 raise ValueError("missing acquisition budget")
@@ -444,10 +469,14 @@ class BudgetLedger:
         for q in quotes:
             w = q.work
             if w.stage in {"extractor", "analyst"}:
-                for suffix, cap in (("calls", w.source_calls), ("tokens", w.source_tokens)):
+                for suffix, cap in (
+                    ("calls", w.source_calls),
+                    ("tokens", w.source_tokens),
+                ):
                     name = f"source/{w.owner}/{suffix}"
                     limits[name] = min(
-                        limits.get(name, self.limits.get(name, Decimal(cap))), Decimal(cap)
+                        limits.get(name, self.limits.get(name, Decimal(cap))),
+                        Decimal(cap),
                     )
             if w.stage == "scout":
                 limits[f"scout/{w.round_number}"] = Decimal(60)
@@ -581,7 +610,44 @@ class BudgetLedger:
             ):
                 if start:
                     raise ValueError("missing downstream protection")
-            if w.number == 2:
+            if w.number == 2 and w.stage == "capture":
+                previous = self.by_work.get(w.key.removesuffix("/2") + "/1")
+                finish = self.finishes.get(previous.physical_id) if previous else None
+                if (
+                    not previous
+                    or not finish
+                    or finish.state != "failed"
+                    or not finish.result_json
+                    or not isinstance(w.bound, ServiceBound)
+                    or w.bound.provider != "firecrawl"
+                ):
+                    raise ValueError("fallback requires a settled eligible capture failure")
+                failure = CaptureFailure.model_validate_json(finish.result_json)
+                configured = next(
+                    (
+                        b
+                        for b in self.run.settings.budgets.acquisition_budgets
+                        if b.provider == "firecrawl"
+                    ),
+                    None,
+                )
+                if (
+                    previous.quote.work.bound.request_sha256 != fingerprint(failure.request)
+                    or previous.quote.work.bound.provider != failure.request.provider
+                    or w.bound.request_sha256 != fingerprint(failure.firecrawl_input())
+                    or not configured
+                    or configured.max_requests != 1
+                    or configured.max_cost_usd <= 0
+                    or w.bound.max_cost_usd != configured.max_cost_usd
+                    or any(
+                        s.quote.work.stage == "capture"
+                        and s.quote.work.bound.provider == "firecrawl"
+                        for s in self.starts.values()
+                    )
+                    or (start and w.key not in self.holds)
+                ):
+                    raise ValueError("changed or exhausted Firecrawl fallback")
+            elif w.number == 2:
                 previous = self.by_work.get(w.key.removesuffix("/2") + "/1")
                 if (
                     not start
@@ -698,6 +764,10 @@ class BudgetLedger:
             raise ValueError("unknown or settled reservation")
         start = self.starts[pid]
         w = start.quote.work
+        if event.validation_field and not event.validation_code:
+            raise ValueError("validation field requires a diagnostic code")
+        if event.validation_code and event.state != "invalid_output":
+            raise ValueError("validation diagnostics require an invalid response")
         if event.unusable_results and w.stage != "page":
             raise ValueError("only pages have unusable search results")
         if event.state == "unknown":
@@ -741,6 +811,9 @@ class BudgetLedger:
         receipts = []
         for q in plan.quotes:
             started = self.by_work.get(q.work.key)
+            if q.work.stage == "search_agent" and q.work.number == 1:
+                # A measured retry supersedes the first receipt for this plan.
+                started = self.by_work.get(q.work.key.removesuffix("/1") + "/2", started)
             if started:
                 finish = self.finishes.get(started.physical_id)
                 if not finish or finish.state == "unknown":

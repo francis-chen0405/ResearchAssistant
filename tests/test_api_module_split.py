@@ -8,12 +8,14 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
 
 import pytest
 from api_contract_support import contract_inventory, registered_routes
 from fastapi.testclient import TestClient
+from pydantic import ValidationError as PydanticValidationError
 from review_schema_compatibility import normalize_approved_additive_fields
 from test_mlp3_api import FakeController, FakeServices
 from test_v2_phase10_reviewer_ledger import Phase10Provider, _approved, _run
@@ -22,8 +24,20 @@ from test_v2_phase11_final_output import _continuation, _synthesis
 from researchassistant.agents.v2_final_output import build_v2_final_research_output
 from researchassistant.api import api
 from researchassistant.api.application_services import result_reads
+from researchassistant.api.http_contracts import ResearchStartInput
 from researchassistant.contracts.models import ValidationError
 from researchassistant.storage.store import ReadOnlyStore, insert_v2_artifact
+
+
+def test_firecrawl_start_budget_defaults_to_zero_and_enforces_bounds() -> None:
+    assert ResearchStartInput(raw_claim="claim").firecrawl_max_cost_usd == Decimal("0")
+    for value in ("0", "0.05", "20"):
+        assert ResearchStartInput(
+            raw_claim="claim", firecrawl_max_cost_usd=value
+        ).firecrawl_max_cost_usd == Decimal(value)
+    for value in ("-0.01", "20.01"):
+        with pytest.raises(PydanticValidationError):
+            ResearchStartInput(raw_claim="claim", firecrawl_max_cost_usd=value)
 
 
 def test_routes_schemas_and_offline_responses_match_before_split(
@@ -111,7 +125,8 @@ def test_routes_schemas_and_offline_responses_match_before_split(
         ("ResearchStartInput", "max_tokens"),
     ):
         token_limit = schemas[schema_name]["properties"][token_field]
-        assert token_limit["default"] == token_limit["maximum"] == 1_000_000
+        expected = 5_000_000 if schema_name == "ResearchStartInput" else 1_000_000
+        assert token_limit["default"] == token_limit["maximum"] == expected
         token_limit.update(default=500_000, maximum=500_000)
     product = schemas["V2ProductDiscoveryPolicy"]["properties"]
     assert product["max_acquisition_per_round"]["default"] == 60
@@ -132,6 +147,9 @@ def test_routes_schemas_and_offline_responses_match_before_split(
     # V3 adds a separate read-only projection while legacy responses stay unchanged.
     v3_field = schemas["LiveRunSnapshot"]["properties"].pop("v3_metrics")
     assert v3_field == {"anyOf": [{"$ref": "#/components/schemas/V3Metrics"}, {"type": "null"}]}
+    assert schemas["LiveRunSnapshot"]["properties"].pop("v3_resume_settings") == {
+        "anyOf": [{"$ref": "#/components/schemas/V3ResumeSettings"}, {"type": "null"}]
+    }
     round_field = schemas["LiveRunSnapshot"]["properties"]["current_research_round"]
     assert round_field["maximum"] == 6
     round_field["maximum"] = 4
@@ -142,12 +160,19 @@ def test_routes_schemas_and_offline_responses_match_before_split(
         "V3BudgetProgress",
         "V3Finding",
         "V3Metrics",
+        "V3Timeline",
+        "V3RoundActivity",
+        "V3Activity",
         "V3Original",
         "V3Page",
         "V3Quote",
         "V3Rank",
         "V3Row",
         "V3RunRef",
+        "V3ResumeSettings",
+        "V3StageModelSelections",
+        "ModelAlias",
+        "CitationProvider",
     ):
         schemas.pop(name, None)
     # The result display and live progress expose optional presentation metadata.
@@ -192,6 +217,21 @@ def test_routes_schemas_and_offline_responses_match_before_split(
         key = schemas["CredentialSetupRequest"]["properties"].pop(f"{provider}_api_key")
         assert {"type": "null"} in key["anyOf"]
     start = schemas["ResearchStartInput"]
+    # The shared start envelope now accepts V3 selections and retrieval options.
+    assert start["properties"].pop("semantic_retrieval")["default"] is True
+    assert start["properties"].pop("citation_providers")["default"] == []
+    firecrawl = start["properties"].pop("firecrawl_max_cost_usd")
+    assert firecrawl["default"] == "0"
+    assert firecrawl["anyOf"][0] == {"maximum": 20.0, "minimum": 0.0, "type": "number"}
+    assert firecrawl["anyOf"][1]["type"] == "string"
+    assert start["properties"]["stage_models"]["anyOf"] == [
+        {"$ref": "#/components/schemas/V3StageModelSelections"},
+        {"$ref": "#/components/schemas/StageModelSelections"},
+    ]
+    assert start["properties"]["use_crossref"]["default"] is False
+    previous_start = before["openapi"]["components"]["schemas"]["ResearchStartInput"]
+    start["properties"]["stage_models"] = previous_start["properties"]["stage_models"]
+    start["properties"]["use_crossref"] = previous_start["properties"]["use_crossref"]
     assert "acknowledged_public" not in start["required"]
     assert start["properties"]["acknowledged_public"]["anyOf"] == [
         {"type": "boolean"},
@@ -301,7 +341,8 @@ def test_legacy_lazy_app_and_runtime_are_one_explicitly_requested_pair(
         assert api.app is first
         assert api.runtime is calls[0]
         assert len(calls) == 1
-        assert len(list(registered_routes(first.routes))) == 24
+        # The V3 settings router replaces the two legacy profile/configuration GETs.
+        assert len(list(registered_routes(first.routes))) == 22
     finally:
         api._default_application.cache_clear()
 

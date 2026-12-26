@@ -41,6 +41,19 @@ class Response(V3Model):
     sha256: Digest
 
 
+class CitationReceipt(V3Model):
+    """Bounded, normalized physical result. Provider response bodies are never saved."""
+
+    version: Literal["v3-citation-receipt-1"] = "v3-citation-receipt-1"
+    request_sha256: Digest
+    provider: Provider
+    credits: int | None = Field(default=None, ge=0, le=10)
+    code: int = Field(ge=100, le=599)
+    response_sha256: Digest
+    targets: tuple[Target, ...] = Field(max_length=50)
+    status: Status
+
+
 class ParsedLookup(V3Model):
     parser: Literal["v3-citation-parser-1"] = "v3-citation-parser-1"
     intent: LookupIntent

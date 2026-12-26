@@ -118,9 +118,59 @@ def test_source_slots_and_shared_studies() -> None:
     }
 
 
+def test_repeated_work_uses_qualifying_findings_within_five_positions() -> None:
+    import pytest
+
+    from evaluations.v3_comparison_v1 import SourcePosition, source_metrics
+
+    positions = (
+        SourcePosition("a", False, None),
+        SourcePosition("b", False, None),
+        SourcePosition("a", True, "study-a"),
+        SourcePosition("b", None, None),
+        SourcePosition("c", False, None),
+        SourcePosition("c", True, "outside-five"),
+    )
+    assert source_metrics(positions) == {
+        "slots": 5,
+        "lower": 1,
+        "upper": 2,
+        "verified_studies": 1,
+        "qualifying_sources_unknown_study": 0,
+        "unknown_sources": 1,
+    }
+    with pytest.raises(ValueError, match="conflicting study identities"):
+        source_metrics((SourcePosition("a", True, "x"), SourcePosition("a", True, "y")))
+
+
 def test_aggregate_cost_includes_every_pair() -> None:
     from evaluations.v3_comparison_v1 import aggregate_spend
 
     assert aggregate_spend([("1", "1.10"), ("1", "1")])["matched"] is True
     assert aggregate_spend([("1", "1.11"), ("1", "1")])["matched"] is False
     assert aggregate_spend([("1", "1"), ("1", None)])["matched"] is None
+
+
+def test_complete_synthetic_pairs_preserve_failures_unknowns_and_separate_spend() -> None:
+    from dataclasses import replace
+
+    import pytest
+
+    from evaluations.v3_comparison_v1 import fixture_arm, synthetic_pairs
+
+    a = fixture_arm(failed_first=False)
+    b = fixture_arm(failed_first=True)
+    result = synthetic_pairs(a, b)
+    assert result["candidate"] == dict(lower=35, upper=35, failures=1, positions=180)
+    assert result["paired"]["n"] == 36
+    assert result["paired"]["ratio"] == 35 / 36
+    unknown = (Source(1, (Finding("one", b[1].slot.directions[0], None),)),)
+    changed = replace(b[1], sources=unknown, external_usd="0.01", model_usd=None)
+    result = synthetic_pairs(a, (b[0], changed, *b[2:]))
+    assert result["paired"] is None
+    assert result["candidate"] == dict(lower=34, upper=35, failures=1, positions=180)
+    assert result["model_usd"]["matched"] is None
+    assert result["external_usd"]["matched"] is False
+    for invalid in (b[1:], (b[1], b[0], *b[2:])):
+        with pytest.raises(ValueError, match="incomplete or reordered"):
+            synthetic_pairs(a, invalid)

@@ -30,15 +30,6 @@ def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRoute
 
     @router.post("/api/research/start", response_model=LiveStartResult)
     def start_research(payload: ResearchStartInput) -> LiveStartResult:
-        if dependencies.v3_preferences_path is not None:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "V3 execution is unavailable: the product entrypoint does not yet provide "
-                    "the required discovery retention permissions and capture budget, or "
-                    "support the configured expansion and fallback services."
-                ),
-            )
         if payload.acknowledged_public is False:
             raise HTTPException(
                 status_code=422,
@@ -91,6 +82,9 @@ def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRoute
                 ),
                 directions=payload.directions(),
                 crossref_enabled=payload.use_crossref,
+                semantic_retrieval=payload.semantic_retrieval,
+                firecrawl_max_cost_usd=payload.firecrawl_max_cost_usd,
+                citation_providers=payload.citation_providers,
             )
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail="Invalid request fields.") from exc

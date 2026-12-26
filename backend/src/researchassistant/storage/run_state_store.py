@@ -199,30 +199,34 @@ def update_run(db_path: str, manifest: RunManifest, *, _connect: WriteConnection
     """Update mutable run state while leaving insert-only evidence tables untouched."""
     conn = _connect(db_path)
     try:
-        existing = conn.execute(
-            "SELECT raw_claim FROM runs WHERE run_id = ?", (str(manifest.run_id),)
-        ).fetchone()
-        if existing is None:
-            raise KeyError(f"run {manifest.run_id} not found")
-        if existing["raw_claim"] != manifest.raw_claim:
-            raise ValueError("raw_claim is immutable after run creation")
-        cursor = conn.execute(
-            """UPDATE runs
-               SET status = ?, current_stage = ?, updated_at = ?, completed_at = ?
-               WHERE run_id = ?""",
-            (
-                manifest.status.value,
-                manifest.current_stage.value,
-                _dt_to_iso(manifest.updated_at),
-                _dt_to_iso(manifest.completed_at) if manifest.completed_at else None,
-                str(manifest.run_id),
-            ),
-        )
-        if cursor.rowcount != 1:
-            raise KeyError(f"run {manifest.run_id} not found")
+        update_run_row(conn, manifest)
         conn.commit()
     finally:
         conn.close()
+
+
+def update_run_row(conn: sqlite3.Connection, manifest: RunManifest) -> None:
+    existing = conn.execute(
+        "SELECT raw_claim FROM runs WHERE run_id = ?", (str(manifest.run_id),)
+    ).fetchone()
+    if existing is None:
+        raise KeyError(f"run {manifest.run_id} not found")
+    if existing["raw_claim"] != manifest.raw_claim:
+        raise ValueError("raw_claim is immutable after run creation")
+    cursor = conn.execute(
+        """UPDATE runs
+           SET status = ?, current_stage = ?, updated_at = ?, completed_at = ?
+           WHERE run_id = ?""",
+        (
+            manifest.status.value,
+            manifest.current_stage.value,
+            _dt_to_iso(manifest.updated_at),
+            _dt_to_iso(manifest.completed_at) if manifest.completed_at else None,
+            str(manifest.run_id),
+        ),
+    )
+    if cursor.rowcount != 1:
+        raise KeyError(f"run {manifest.run_id} not found")
 
 
 def _row_to_run(row: sqlite3.Row) -> RunManifest:

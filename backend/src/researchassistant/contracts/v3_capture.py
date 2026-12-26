@@ -8,10 +8,27 @@ from uuid import UUID, uuid5
 from pydantic import ConfigDict, Field, model_validator
 
 from researchassistant.contracts.model_contracts import SourceSnapshot
-from researchassistant.contracts.v3_common import Digest, Text, V3Model, digest, fingerprint
+from researchassistant.contracts.v3_common import (
+    Digest,
+    Text,
+    V3Model,
+    digest,
+    fingerprint,
+)
 from researchassistant.contracts.v3_structure import Link, Span, Table
 
 CAPTURE_VERSION = "researchassistant-v3-capture-v1"
+FALLBACK_CODES = frozenset(
+    {
+        "wigolo_connection_failure",
+        "wigolo_timeout",
+        "malformed_response",
+        "extraction_failure",
+        "challenge_blocked",
+        "authentication_failure",
+        "paywalled",
+    }
+)
 MAX_TEXT_BYTES = 4 * 1024 * 1024
 MAX_RESULT_BYTES = 16 * 1024 * 1024
 
@@ -28,7 +45,10 @@ class CapturePolicy(V3Model):
         if not claim.strip():
             raise ValueError("capture requires the exact claim")
         return cls(
-            claim_sha256=digest(claim), clue=claim[:512], max_pages=max_pages, max_words=max_words
+            claim_sha256=digest(claim),
+            clue=claim[:512],
+            max_pages=max_pages,
+            max_words=max_words,
         )
 
 
@@ -38,7 +58,15 @@ class Block(Span):
     page: int | None = Field(default=None, gt=0)
     section: Text | None = Field(default=None, max_length=256)
     kind: Literal[
-        "page", "heading", "paragraph", "list", "footnote", "cell", "caption", "author", "date"
+        "page",
+        "heading",
+        "paragraph",
+        "list",
+        "footnote",
+        "cell",
+        "caption",
+        "author",
+        "date",
     ]
 
 
@@ -219,7 +247,10 @@ class MappedSnapshot(SourceSnapshot):
         if self.rendered and not self.mapping.converted_sha256:
             raise ValueError("rendered capture lacks conversion provenance")
         if self.snapshot_sha256 != self.mapping.text_sha256 or self.snapshot_id != mapped_id(
-            self.run_id, self.retrieval_attempt_id, self.source_url, fingerprint(self.mapping)
+            self.run_id,
+            self.retrieval_attempt_id,
+            self.source_url,
+            fingerprint(self.mapping),
         ):
             raise ValueError("snapshot map identity mismatch")
         self.mapping.check(self.normalized_text, self.word_count, self.truncated)
@@ -241,6 +272,22 @@ class CaptureInput(V3Model):
     max_pdf_bytes: int = Field(gt=0, le=25 * 1024 * 1024)
     max_html_bytes: int = Field(gt=0, le=10 * 1024 * 1024)
     max_redirects: int = Field(ge=0, le=5)
+
+
+class CaptureFailure(V3Model):
+    """Durable authority for a narrowly eligible alternate acquisition."""
+
+    request: CaptureInput
+    code: Text
+
+    @model_validator(mode="after")
+    def eligible(self) -> Self:
+        if self.code not in FALLBACK_CODES:
+            raise ValueError("capture failure does not permit fallback")
+        return self
+
+    def firecrawl_input(self) -> CaptureInput:
+        return self.request.model_copy(update={"provider": "firecrawl", "provider_version": "v2"})
 
 
 class CaptureReceipt(V3Model):

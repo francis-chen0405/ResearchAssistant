@@ -8,8 +8,13 @@ import httpx
 
 from researchassistant.contracts.v3_actions import SourceRef
 from researchassistant.contracts.v3_lookup import Method
-from researchassistant.contracts.v3_pursuit import Lead, Pursuit
-from researchassistant.contracts.v3_transition import ExpansionGrant, RoundSettled, Stopping
+from researchassistant.contracts.v3_pursuit import Lead, Pursuit, Target
+from researchassistant.contracts.v3_transition import (
+    ActionDone,
+    ExpansionGrant,
+    RoundSettled,
+    Stopping,
+)
 
 if TYPE_CHECKING:
     from researchassistant.research.v3_coordinator import RoundCoordinator
@@ -17,6 +22,54 @@ if TYPE_CHECKING:
 
 class LinkedSources(Protocol):
     def process_link(self, pursuit: Pursuit) -> tuple[UUID, ...]: ...
+
+
+def _resolve_attributed_doi(
+    owner: "RoundCoordinator",
+    parent: SourceRef,
+    credentials: Mapping[str, str],
+    client: httpx.Client | None,
+) -> None:
+    """Resolve one explicitly attributed original pointer before following it.
+
+    The local pursuit already owns the DOI. The exact lookup supplies a
+    bibliographic receipt without opening a second capture of the same work.
+    """
+    from researchassistant.research.v3_lookups import lookup
+
+    cp = owner.director.checkpoint()
+    permissions = cp.identity.settings.expansion_permissions
+    if not permissions.original_source_tracing_enabled or not (
+        set(permissions.citation_providers) & {"crossref", "openalex"}
+    ):
+        return
+    extraction = next((e for e in cp.extractions if e.source == parent), None)
+    if not extraction:
+        return
+    completed = {e.action_id for e in cp.rounds if isinstance(e, ActionDone)}
+    for p in cp.pursuits:
+        if (
+            p.parent != parent
+            or p.relation != "original"
+            or p.lookup_id
+            or p.grant
+            or p.depth != 1
+            or p.status != "accepted"
+            or not p.action
+            or p.action.action_id in completed
+            or not p.target.doi
+        ):
+            continue
+        doi = p.target.doi
+        allowed = {doi, "https://doi.org/" + doi, "doi:" + doi}
+        if not any(
+            pointer.sentence_id == p.sentence_id and pointer.literal.casefold() in allowed
+            for candidate in extraction.candidates
+            for pointer in candidate.pointers
+        ):
+            continue
+        lookup(owner.budget, parent, Target(doi=doi), "exact", credentials, client=client)
+        return
 
 
 def _drain(
@@ -102,6 +155,10 @@ def pursue_sources(
         ):
             owner.investigate(source_id)
             origin = next(a for a in cp.history.actions if a.action_id == assignment.origin_ids[0])
+            if origin.kind == "search":
+                _resolve_attributed_doi(owner, parent, credentials, graph_client)
+                if owner.director.checkpoint().budget.unresolved:
+                    return tuple(dict.fromkeys(result))
             if origin.kind == "search" and permissions.citation_providers:
                 # Direct local references first; then one eligible method at a
                 # time. The lookup dispatcher selects the provider and reuses
@@ -122,19 +179,40 @@ def pursue_sources(
     return tuple(dict.fromkeys(result))
 
 
-def consume_extension(owner: "RoundCoordinator", sources: LinkedSources) -> tuple[UUID, ...]:
-    """Execute one current explicit Director grant before its round is closed."""
+def extension_pending(owner: "RoundCoordinator") -> bool:
+    """Check for a grant that can be executed or resumed before settlement."""
+    from researchassistant.contracts.v3_transition import ActionDone
+
     cp = owner.director.checkpoint()
     if any(isinstance(e, Stopping) for e in cp.rounds):
-        return ()
+        return False
     grant = next((e for e in cp.rounds if isinstance(e, ExpansionGrant)), None)
     if grant:
-        # A grant and linked action were recorded together. Resume the action
-        # rather than requesting another grant after an interruption.
+        existing = next(p for p in cp.pursuits if p.grant == grant.review_id)
+        return bool(
+            existing.action
+            and not any(
+                isinstance(e, ActionDone) and e.action_id == existing.action.action_id
+                for e in cp.rounds
+            )
+        )
+    auth = owner.director.current(cp)
+    if not auth or not auth.decision.extension or not auth.decision.override_id:
+        return False
+    return True
+
+
+def consume_extension(owner: "RoundCoordinator", sources: LinkedSources) -> tuple[UUID, ...]:
+    """Execute one current explicit Director grant before its round is closed."""
+    if not extension_pending(owner):
+        return ()
+    cp = owner.director.checkpoint()
+    grant = next((e for e in cp.rounds if isinstance(e, ExpansionGrant)), None)
+    if grant:
         existing = next(p for p in cp.pursuits if p.grant == grant.review_id)
         return _drain(sources, (existing,))
     auth = owner.director.current(cp)
-    if not auth or not auth.decision.extension or not auth.decision.override_id:
+    if not auth:
         return ()
     prior = next(
         (
@@ -146,4 +224,6 @@ def consume_extension(owner: "RoundCoordinator", sources: LinkedSources) -> tupl
     )
     if prior is None:
         raise ValueError("Director extension has no frozen candidate")
+    if ("trace" if prior.relation == "original" else "citation") != auth.decision.extension:
+        raise ValueError("Director extension kind differs from frozen candidate")
     return _drain(sources, (owner.register_link(prior.lead),))

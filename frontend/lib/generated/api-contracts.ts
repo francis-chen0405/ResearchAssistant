@@ -193,6 +193,7 @@ export type ApiSchemas = {
     "research_controls"?: ApiSchemas["ResearchControls"];
     "v2_diagnostics"?: (ApiSchemas["V2RunDiagnostics"] | null);
     "v3_metrics"?: (ApiSchemas["V3Metrics"] | null);
+    "v3_resume_settings"?: (ApiSchemas["V3ResumeSettings"] | null);
   };
   "LiveSourceCard": {
     "work_id": string;
@@ -317,7 +318,10 @@ export type ApiSchemas = {
   };
   "ResearchStartInput": {
     "model_profile"?: "standard-2026-09" | "configurable-2026-09";
-    "stage_models"?: ApiSchemas["StageModelSelections"];
+    "stage_models"?: (ApiSchemas["V3StageModelSelections"] | ApiSchemas["StageModelSelections"]);
+    "semantic_retrieval"?: boolean;
+    "firecrawl_max_cost_usd"?: (number | string);
+    "citation_providers"?: Array<ApiSchemas["CitationProvider"]>;
     "raw_claim": string;
     "acknowledged_public"?: (boolean | null);
     "db_path"?: (string | null);
@@ -452,6 +456,7 @@ export type ApiSchemas = {
     "basis": "matching_doi" | "matching_title" | "matching_archive_id" | "matching_reported_sample";
     "explanation": string;
   };
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__CitationProvider": "crossref" | "openalex" | "semantic_scholar" | "opencitations" | "pubmed_pmc";
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__DiscoveryProvider": "serpsearch" | "exa" | "openalex" | "arxiv" | "pubmed" | "serper" | "brave";
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__Gap": {
     "run": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3RunRef"];
@@ -481,6 +486,7 @@ export type ApiSchemas = {
     "known_subtotal": number;
     "complete": boolean;
   };
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias": "mimo-v2.5-pro" | "gpt-6-luna-high" | "gpt-6-luna-xhigh" | "gpt-6-luna-low" | "gpt-6-luna-medium" | "gpt-6-luna-max" | "gpt-6.1-terra-low" | "gpt-6.1-terra-medium" | "gpt-6.1-terra-high" | "gpt-6.1-terra-xhigh" | "gpt-6.1-terra-max" | "gpt-6.2-sol-low" | "gpt-6.2-sol-medium" | "gpt-6.2-sol-high" | "gpt-6.2-sol-xhigh" | "gpt-6.2-sol-max" | "gpt-6.3-astra-low" | "gpt-6.3-astra-medium" | "gpt-6.3-astra-high" | "gpt-6.3-astra-xhigh" | "gpt-6.3-astra-max" | "gpt-5.6-luna-high" | "gpt-5.6-luna-xhigh" | "mimo-v2.6-pro" | "mimo-v2.6-flash" | "gpt-6-sol-high" | "gpt-5.6-terra-high" | "minimax-m3" | "mimo-v2.5" | "deepseek-v4-pro" | "deepseek-v4-flash";
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelUsageCostBasis": "published_cache_prices_reported_writes" | "published_cache_prices_assumed_all_uncached_writes" | "configured_price_cap";
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__PresentationTone": "neutral" | "executive" | "academic" | "plain_language";
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ReportLength": "brief" | "report";
@@ -499,6 +505,10 @@ export type ApiSchemas = {
   };
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ResearchDepth": "focused" | "standard";
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ResearchDirection": "support" | "challenge";
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ResearchDirections": {
+    "support_enabled"?: boolean;
+    "challenge_enabled"?: boolean;
+  };
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ResearchFocus": {
     "geographic_area"?: (string | null);
     "timeframe"?: (string | null);
@@ -554,6 +564,13 @@ export type ApiSchemas = {
     "shortlist_candidates"?: (number | null);
     "diagnostic_messages"?: (Array<string> | null);
   };
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3Activity": {
+    "stage": "planner" | "research_director" | "search_agent" | "page" | "scout" | "capture" | "source_selection" | "extractor" | "analyst" | "citation";
+    "active": number;
+    "completed": number;
+    "failed": number;
+    "unknown": number;
+  };
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3Balance": {
     "resource": string;
     "limit": (number | string);
@@ -587,12 +604,47 @@ export type ApiSchemas = {
     "unresolved_gap_ids": (Array<string> | null);
     "stop": (ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__Stopping"] | null);
     "budget": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3BudgetProgress"];
+    "timeline"?: (ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3Timeline"] | null);
+  };
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3ResumeSettings": {
+    "controls": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ResearchControls"];
+    "directions": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ResearchDirections"];
+    "stage_models": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3StageModelSelections"];
+    "semantic_retrieval": boolean;
+    "citation_providers": Array<ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__CitationProvider"]>;
+    "firecrawl_max_cost_usd"?: (number | string);
+    "max_tokens": number;
+    "max_llm_calls": number;
+    "max_cost_usd": (number | string);
+  };
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3RoundActivity": {
+    "number": number;
+    "settled": boolean;
+    "activities": Array<ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3Activity"]>;
+    "decision": ("targeted" | "broad" | "continue" | "stop" | null);
+    "semantic": boolean;
+    "access_denied": number;
   };
   "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3RunRef": {
     "pipeline_identity": "researchassistant-v3";
     "run_id": string;
     "claim_sha256": string;
     "execution_sha256": string;
+  };
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3StageModelSelections": {
+    "planner"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+    "scout"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+    "research_director"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+    "search_agent"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+    "source_selection"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+    "extractor"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+    "analyst"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+  };
+  "Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3Timeline": {
+    "rounds": Array<ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3RoundActivity"]>;
+    "finalizing": boolean;
+    "released": boolean;
+    "review_token_shortfall": (number | null);
   };
   "Supplemental__researchassistant.api.live_contracts.ResearchTrailItem__AcquiredSourceScoreBreakdown": {
     "readability": number;
@@ -1365,6 +1417,13 @@ export type ApiSchemas = {
     "publication_year"?: (number | null);
     "resolution": "verified_identifiers" | "provider_identity" | "unresolved";
   };
+  "V3Activity": {
+    "stage": "planner" | "research_director" | "search_agent" | "page" | "scout" | "capture" | "source_selection" | "extractor" | "analyst" | "citation";
+    "active": number;
+    "completed": number;
+    "failed": number;
+    "unknown": number;
+  };
   "V3Balance": {
     "resource": string;
     "limit": string;
@@ -1465,6 +1524,7 @@ export type ApiSchemas = {
     "useCrossref"?: boolean;
     "settingsVersion"?: "research-settings-1";
     "semanticRetrieval"?: boolean;
+    "firecrawlMaxCostUsd"?: string;
     "citationProviders"?: Array<ApiSchemas["CitationProvider"]>;
     "revision"?: number;
   };
@@ -1485,6 +1545,7 @@ export type ApiSchemas = {
     "unresolved_gap_ids": (Array<string> | null);
     "stop": (ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__Stopping"] | null);
     "budget": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3BudgetProgress"];
+    "timeline"?: (ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3Timeline"] | null);
   };
   "V3ModelOption": {
     "id": ApiSchemas["ModelAlias"];
@@ -1554,6 +1615,25 @@ export type ApiSchemas = {
     "axes": Array<string>;
     "recommended": boolean;
   };
+  "V3ResumeSettings": {
+    "controls": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ResearchControls"];
+    "directions": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ResearchDirections"];
+    "stage_models": ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3StageModelSelections"];
+    "semantic_retrieval": boolean;
+    "citation_providers": Array<ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__CitationProvider"]>;
+    "firecrawl_max_cost_usd"?: string;
+    "max_tokens": number;
+    "max_llm_calls": number;
+    "max_cost_usd": string;
+  };
+  "V3RoundActivity": {
+    "number": number;
+    "settled": boolean;
+    "activities": Array<ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3Activity"]>;
+    "decision": ("targeted" | "broad" | "continue" | "stop" | null);
+    "semantic": boolean;
+    "access_denied": number;
+  };
   "V3Row": {
     "section": "analyzed" | "promising" | "trail";
     "work_id": string;
@@ -1586,13 +1666,19 @@ export type ApiSchemas = {
     "analyst"?: ApiSchemas["ModelAlias"];
   };
   "V3StageModelSelections": {
-    "planner"?: ApiSchemas["ModelAlias"];
-    "scout"?: ApiSchemas["ModelAlias"];
-    "research_director"?: ApiSchemas["ModelAlias"];
-    "search_agent"?: ApiSchemas["ModelAlias"];
-    "source_selection"?: ApiSchemas["ModelAlias"];
-    "extractor"?: ApiSchemas["ModelAlias"];
-    "analyst"?: ApiSchemas["ModelAlias"];
+    "planner"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+    "scout"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+    "research_director"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+    "search_agent"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+    "source_selection"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+    "extractor"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+    "analyst"?: ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__ModelAlias"];
+  };
+  "V3Timeline": {
+    "rounds": Array<ApiSchemas["Supplemental__researchassistant.api.live_contracts.LiveRunSnapshot__V3RoundActivity"]>;
+    "finalizing": boolean;
+    "released": boolean;
+    "review_token_shortfall": (number | null);
   };
   "ValidationError": {
     "code": ApiSchemas["Supplemental__researchassistant.contracts.model_evidence.V2FinalResearchOutput__ValidationErrorCode"];
@@ -2144,33 +2230,33 @@ export const settingsCatalog = {
     {
       "id": "crossref",
       "label": "Crossref",
-      "available": false,
-      "reason": "Exact DOI or complete bibliography. Public metadata only. Inactive in ordinary runs."
+      "available": true,
+      "reason": "Exact DOI or complete bibliography. Public metadata only."
     },
     {
       "id": "openalex",
       "label": "OpenAlex",
-      "available": false,
-      "reason": "Requires a saved OpenAlex key and a shared request allowance. Inactive in ordinary runs."
+      "available": true,
+      "reason": "Requires a saved OpenAlex key and a shared request allowance."
     },
     {
       "id": "semantic_scholar",
       "label": "Semantic Scholar",
       "available": false,
-      "reason": "API license and replay retention have not been cleared. Inactive in ordinary runs."
+      "reason": "API license and replay retention have not been cleared."
     },
     {
       "id": "opencitations",
       "label": "OpenCitations",
-      "available": false,
-      "reason": "Public identifier links only. No token required. Inactive in ordinary runs."
+      "available": true,
+      "reason": "Public identifier links only. No token required."
     },
     {
       "id": "pubmed_pmc",
       "label": "PubMed/PMC",
-      "available": false,
-      "reason": "PMID or PMCID links only. The PubMed key is optional. Inactive in ordinary runs."
+      "available": true,
+      "reason": "PMID or PMCID links only. The PubMed key is optional."
     }
   ],
-  "semantic_fallback": "Local semantic search is not installed. Retrieval will use keywords."
+  "semantic_fallback": "Local retrieval uses packaged keyword and semantic models. Disabling semantic retrieval uses keywords only."
 } satisfies ApiSchemas["V3ModelOptionsResponse"];

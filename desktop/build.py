@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import os
 import platform
 import shutil
@@ -20,6 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / "desktop"
 RESOURCES = DESKTOP / "build/resources"
 NODE_VERSION = "24.18.0"
+# https://github.com/huggingface/tokenizers/blob/v0.21.0/LICENSE
+TOKENIZERS_LICENSE_SHA256 = "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
 
 
 def run(args: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None) -> None:
@@ -37,6 +40,42 @@ def replace_tree(source: Path, destination: Path) -> None:
         if destination.exists():
             shutil.rmtree(destination)
         staged.replace(destination)
+
+
+def retrieval_license_files() -> dict[Path, Path]:
+    """Return required license files and their paths within the frozen bundle."""
+    numpy = importlib.metadata.distribution("numpy")
+    numpy_licenses = [
+        entry
+        for entry in numpy.files or ()
+        if ".dist-info/" in entry.as_posix() and entry.name.lower() == "license.txt"
+    ]
+    if len(numpy_licenses) != 1:
+        raise RuntimeError("Cannot identify the NumPy distribution license")
+    onnx = importlib.metadata.distribution("onnxruntime")
+    if importlib.metadata.version("tokenizers") != "0.21.0":
+        raise RuntimeError("Update the bundled Tokenizers license for this version")
+    tokenizers_license = DESKTOP / "licenses/tokenizers-0.21.0-LICENSE.txt"
+    if hashlib.sha256(tokenizers_license.read_bytes()).hexdigest() != TOKENIZERS_LICENSE_SHA256:
+        raise RuntimeError("Tokenizers license differs from the pinned upstream text")
+    files = {
+        Path("licenses/numpy/LICENSE.txt"): Path(numpy.locate_file(numpy_licenses[0])),
+        Path("licenses/onnxruntime/LICENSE"): Path(onnx.locate_file("onnxruntime/LICENSE")),
+        Path("licenses/onnxruntime/ThirdPartyNotices.txt"): Path(
+            onnx.locate_file("onnxruntime/ThirdPartyNotices.txt")
+        ),
+        Path("licenses/tokenizers") / tokenizers_license.name: tokenizers_license,
+    }
+    if not all(source.is_file() for source in files.values()):
+        raise RuntimeError("Missing retrieval dependency license or notice")
+    return files
+
+
+def check_frozen_licenses(root: Path, files: dict[Path, Path]) -> None:
+    """Reject a frozen bundle that omits or changes a required notice."""
+    for target, source in files.items():
+        if not (root / target).is_file() or (root / target).read_bytes() != source.read_bytes():
+            raise RuntimeError(f"Frozen retrieval license mismatch: {target}")
 
 
 def stage_python_source() -> Path:
@@ -208,8 +247,12 @@ def main() -> None:
         "--exclude-module",
         "pytest",
     ]
+    licenses = retrieval_license_files()
+    for target, source in licenses.items():
+        command.extend(["--add-data", f"{source}{os.pathsep}{target.parent}"])
     # Include distribution metadata and bundled license notices in the frozen app.
     for distribution in (
+        "numpy",
         "onnxruntime",
         "tokenizers",
         "pdfplumber",
@@ -245,6 +288,7 @@ def main() -> None:
             else "researchassistant-backend"
         )
     )
+    check_frozen_licenses(executable.parent / "_internal", licenses)
     environment = {
         name: os.environ[name]
         for name in (

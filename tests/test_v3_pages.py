@@ -39,15 +39,18 @@ from researchassistant.storage.v3_transactions import append, read_checkpoint
 
 
 @pytest.mark.parametrize("extras", [False, True])
-@pytest.mark.parametrize("retain", [False, True])
+@pytest.mark.parametrize("retain", [False, True, "normalized"])
 @pytest.mark.parametrize("outcome", ["completed", "unknown", "unexpected_charge"])
-def test_exa_journal_and_replay(tmp_path: Path, retain: bool, outcome: str, extras: bool) -> None:
+def test_exa_journal_and_replay(
+    tmp_path: Path, retain: bool | str, outcome: str, extras: bool
+) -> None:
     from test_metadata_ranking import _item
     from test_query_execution import _round_one_query
     from test_v3_scout import FakeScout
 
     from researchassistant.agents.v3_discovery import _request, prepare_page_scout, scout_batch
     from researchassistant.common.retrieval import retrieval_settings
+    from researchassistant.providers.search import SearchProviderError
 
     config = settings().model_copy(update={"local_retrieval": retrieval_settings(False)})
     config = config.model_copy(
@@ -55,8 +58,9 @@ def test_exa_journal_and_replay(tmp_path: Path, retain: bool, outcome: str, extr
             "ranking": (
                 V3Setting(name="discovery.exa.capability_verified", value=extras),
                 V3Setting(name="discovery.exa.extras", value=extras),
+                V3Setting(name="discovery.exa.normalized_v1", value=retain == "normalized"),
                 V3Setting(name="discovery.exa.price_verified", value=extras),
-                V3Setting(name="discovery.exa.storage", value=retain),
+                V3Setting(name="discovery.exa.storage", value=retain is True),
                 *config.ranking,
             )
         }
@@ -155,7 +159,12 @@ def test_exa_journal_and_replay(tmp_path: Path, retain: bool, outcome: str, extr
         if outcome == "unknown":
             with pytest.raises(SearchTimeoutError):
                 execute_page(budget, action, request, adapter)
-            with pytest.raises(ValueError, match="cannot be replayed"):
+            with pytest.raises(
+                SearchProviderError if retain == "normalized" else ValueError,
+                match="unavailable after interruption"
+                if retain == "normalized"
+                else "cannot be replayed",
+            ):
                 execute_page(budget, action, request, adapter)
             assert len(calls) == 1
             return
@@ -164,7 +173,12 @@ def test_exa_journal_and_replay(tmp_path: Path, retain: bool, outcome: str, extr
                 execute_page(budget, action, request, adapter)
             ledger = read_checkpoint(budget.path, run_id).budget
             assert ledger.unresolved and ledger.finishes[0].state == "unknown"
-            with pytest.raises(ValueError, match="cannot be replayed"):
+            with pytest.raises(
+                SearchProviderError if retain == "normalized" else ValueError,
+                match="unavailable after interruption"
+                if retain == "normalized"
+                else "cannot be replayed",
+            ):
                 execute_page(budget, action, request, adapter)
             assert len(calls) == 1
             return
@@ -193,6 +207,9 @@ def test_exa_journal_and_replay(tmp_path: Path, retain: bool, outcome: str, extr
         model = FakeScout(budget)
         result = scout_batch(budget, scout, 0, model)
         assert model.sends == 1 and len(result.items) == 1
+        if retain == "normalized":
+            assert "body" not in json.loads(ledger.finishes[0].result_json)
+            assert len(read_checkpoint(budget.path, run_id).pages) == 1
         if retain:
             again = execute_page(budget, action, request, adapter)
             assert again == first

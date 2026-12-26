@@ -24,6 +24,7 @@ from providers.llm import LLMRequest
 from providers.v2_budget import V2RunCeilings, read_v2_physical_call_audit
 from providers.v2_factory import V2ProductionFactoryConfig
 from researchassistant.contracts.models import DiscoveryProvider, ResearchControls
+from researchassistant.contracts.research_policy import V2PipelineIdentity
 from researchassistant.platform_support.credential_store import (
     KeychainUnavailableError,
     ProviderCredentials,
@@ -124,7 +125,7 @@ class _Harness:
                 database_lock.release()
 
         monkeypatch.setattr(V2ProductionFactoryConfig, "from_environment", factory)
-        monkeypatch.setattr(live, "check_start_reservation", lambda *args: None)
+        monkeypatch.setattr(live, "check_v3_start_reservation", lambda *args: None)
         monkeypatch.setattr(self.controller, "_run", worker)
 
     def request(self, *, name: str = "run", run_id: UUID | None = None) -> LiveRunRequest:
@@ -295,7 +296,7 @@ def test_duplicate_stop_does_not_repeat_teardown_and_recovers(harness: _Harness)
 def test_duplicate_admission_at_preflight_submits_one_worker(
     harness: _Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pause = _Pause(parties=3)
+    pause = _Pause()
 
     def preflight(*args: object, **kwargs: object) -> V2ProductionFactoryConfig:
         pause.block()
@@ -304,13 +305,15 @@ def test_duplicate_admission_at_preflight_submits_one_worker(
     monkeypatch.setattr(V2ProductionFactoryConfig, "from_environment", preflight)
     request = harness.request()
     first = harness.pool.submit(harness.start, request)
-    second = harness.pool.submit(harness.start, request)
     try:
         pause.entered()
+        second = harness.pool.submit(harness.start, request)
+        duplicate = second.result(timeout=10)
+        assert duplicate.json()["classification"] == "duplicate_active"
         assert harness.client.post("/api/service/stop").status_code == 409
     finally:
         pause.release.set()
-    responses = [first.result(timeout=10), second.result(timeout=10)]
+    responses = [first.result(timeout=10), duplicate]
     assert all(response.status_code == 200 for response in responses)
     assert sorted(response.json()["started"] for response in responses) == [False, True]
     assert {response.json()["classification"] for response in responses} == {
@@ -572,6 +575,9 @@ def test_inflight_provider_call_does_not_hold_lifecycle_lock_or_replay(
 
     monkeypatch.setattr(V2ProductionFactoryConfig, "from_environment", configuration)
     monkeypatch.setattr(live, "build_v2_production_bundle", bundle)
+    # This fixture exercises the historical V2 worker and its physical-call audit.
+    monkeypatch.setattr(live, "saved_identity", lambda *args, **kwargs: V2PipelineIdentity())
+    monkeypatch.setattr(live, "require_v2_resume_compatible", lambda *args: None)
     controller = live.LiveResearchController(environment={})
     services = _Services(controller)
     client = TestClient(

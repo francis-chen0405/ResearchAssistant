@@ -4,14 +4,14 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from test_v3_restart import prepare
+
 from researchassistant.api.live_progress import snapshot_from_v3_checkpoint
 from researchassistant.api.live_service import LiveResearchController
 from researchassistant.contracts.models import RunStatus
 from researchassistant.runtime.application_runtime import CLIExitCode
 from researchassistant.storage.store import open_read_only_store
 from researchassistant.storage.v3_transactions import optional_snapshot
-
-from test_v3_restart import prepare
 
 
 def test_saved_v3_status_is_read_only_and_run_scoped(tmp_path: Path) -> None:

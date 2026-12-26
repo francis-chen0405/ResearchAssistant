@@ -52,6 +52,7 @@ from researchassistant.providers.llm import (
     load_prompt_file,
     render_stage_prompt,
 )
+from researchassistant.providers.mimo import MimoProviderError
 from researchassistant.providers.v3_admission import RunBudget
 from researchassistant.providers.v3_excerpts import sanitize_excerpt
 from researchassistant.research.metadata_ranking import rank_metadata
@@ -377,6 +378,18 @@ def prepare_scout(
                 60 - len(sent) - linked_round_count,
             ),
         )
+        # Preserve the ranked page for inspection, but do not pay to screen
+        # a new lane that cannot accept another source. Replay uses prior.batches.
+        target_limit = getattr(policy, "sources_per_direction_per_round", None)
+        if (
+            target_limit is not None
+            and sum(
+                a.round_number == action.round_number and a.direction == action.direction
+                for a in state.assignments
+            )
+            >= target_limit
+        ):
+            available = 0
         protected = next(
             (
                 q.work
@@ -412,10 +425,12 @@ def prepare_scout(
             available,
             True,
         )
-        # Preserve the page frontier. A protected first slot bounds each batch,
-        # not the number of candidates that can be screened over time.
-        batch_size = protected.size if protected is not None else 6
-        batches = tuple(order[i : i + batch_size] for i in range(0, len(order), batch_size))
+        # Only index zero converts the protected slot. Subsequent requests
+        # receive independent admission against their actual serialized size.
+        first = protected.size if protected else 6
+        batches = ((order[:first],) if order else ()) + tuple(
+            order[i : i + 6] for i in range(first, len(order), 6)
+        )
     by_id = {i.item_id: i for i in clean}
     for vote in votes:
         if not vote.selected_sha256:
@@ -526,7 +541,12 @@ def scout_batch(
             )
             if done and done.state == "completed" and done.result_json:
                 return _validated(request, ScoutBatch.model_validate_json(done.result_json))
-            if done and done.state == "invalid_output" and done.usage and number == 1:
+            if (
+                done
+                and done.state == "invalid_output"
+                and start.physical_id not in state.budget.unmeasured
+                and number == 1
+            ):
                 continue
             raise IncompatibleRun("unresolved or terminal Scout attempt")
         try:
@@ -551,7 +571,7 @@ def scout_batch(
                     s.quote.work.key == spec.key
                     and d.physical_id == s.physical_id
                     and d.state == "invalid_output"
-                    and d.usage
+                    and s.physical_id not in latest.unmeasured
                     for s in latest.starts
                     for d in latest.finishes
                 ):
@@ -562,3 +582,51 @@ def scout_batch(
             on_batch(response)
         return response
     raise ValueError("Scout repair exhausted")
+
+
+def scout_batch_for_source(
+    budget: RunBudget, work: ScoutWork, index: int, provider: LLMProvider
+) -> ScoutBatch | None:
+    """Isolate only a verified, terminal invalid response for this frozen batch."""
+    try:
+        return scout_batch(budget, work, index, provider)
+    except (ValueError, MimoProviderError):
+        state = journal.read_checkpoint(budget.path, budget.run.run_id)
+        plan = work.plan
+        if (
+            index < 0
+            or index >= len(work.requests)
+            or index >= len(plan.batches)
+            or plan.run != budget.run.ref
+            or plan not in (*state.discovery, *state.linked)
+        ):
+            raise
+        request = work.requests[index]
+        starts = []
+        for number in (1, 2):
+            spec = budget.model_work(
+                request,
+                owner=plan.owner,
+                round_number=plan.round_number,
+                index=index,
+                number=number,
+                size=len(plan.batches[index]),
+            )
+            if spec.bound.request_sha256 != plan.request_hashes[index]:
+                raise
+            start = next((s for s in state.budget.starts if s.quote.work.key == spec.key), None)
+            if start and start.quote.work != spec:
+                raise
+            if start:
+                starts.append(start)
+        if not starts:
+            raise
+        last = starts[-1]
+        finish = next((f for f in state.budget.finishes if f.physical_id == last.physical_id), None)
+        if (
+            finish
+            and finish.state == "invalid_output"
+            and (last.quote.work.number == 2 or last.physical_id in state.budget.unmeasured)
+        ):
+            return None
+        raise

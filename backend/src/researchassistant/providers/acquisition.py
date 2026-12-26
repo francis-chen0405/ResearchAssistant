@@ -767,7 +767,7 @@ def _raise_source_status(status: int) -> None:
         return
     if status in {401, 403}:
         raise ScraperProviderError(
-            AcquisitionFailureCode.AUTHENTICATION, "source access was denied", retryable=False
+            AcquisitionFailureCode.INACCESSIBLE, "source access was denied", retryable=False
         )
     if status in {402, 451}:
         raise ScraperProviderError(

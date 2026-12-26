@@ -131,6 +131,11 @@ def test_interrupted_scout_replays_fresh_and_historical_boundaries_without_calls
     live = read_live_sources(path, run_id, offset=0)
     assert live.total == 60
     assert all(card.state == "screened" and card.note_kind == "scout" for card in live.items)
+    if size == 6:
+        shortlist = read_live_sources(path, run_id)
+        assert shortlist.items
+        assert read_live_sources(path, run_id, limit=1).items == shortlist.items[:1]
+        assert read_live_sources(path, run_id, offset=2, limit=3).items == live.items[2:5]
     key = "scout-checkpoint-v1/phase-4-discovery-scout"
     before = read_v2_artifact(str(path), run_id, key)
     checkpoint = V2ScoutRoundCheckpoint.model_validate_json(before.payload_json)

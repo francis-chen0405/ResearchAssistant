@@ -2,17 +2,19 @@
 
 ResearchAssistant is a local desktop application for research on a precise claim. The Electron shell serves a static Next.js renderer and starts a bundled Python backend on loopback. Research execution, provider credentials, SQLite access, and acquisition stay in the backend. The renderer has no direct filesystem, database, process, or provider access. There is no hosted application backend.
 
-Normal fresh execution is still V2. The existing research owner has a guarded
-internal V3 composition using the production provider factory and Settings snapshot.
-With explicit test-owned retention and zero-cost local capture permissions, this
-composition drives discovery, Scout, capture, passage preparation, analysis and
-validated release/export through the shared accounting journal. It is not the
-ordinary product lifecycle; expansion, full rolling queues, and activation remain
-unverified at that boundary.
-V3 inspection/export reads are independent of executable admission. The ordinary
-API and CLI reject staged V3 resumes before constructing provider bundles; the
-V2 runner rejects V3 route selections before opening a database. See
-[STATUS](STATUS.md) for the remaining integration and evaluation gates.
+Fresh desktop/API and CLI starts use the shared V3 production runner.
+The database worker lock covers identity selection and execution. A saved
+V2 identity selects the historical runner. V3 freezes controls, model routes,
+budgets and acquisition policy and checks them again on resume. Inspection
+and export use the saved journal independently of execution eligibility.
+
+Initial queries rotate across providers and directions. The page worker
+persists normalized results, drives Scout and local capture, then hands
+protected sources to analysis. Eligible references and approved Director
+follow-ups settle before their parent closes. Release revalidates the
+journal and cancellation state. See [STATUS](STATUS.md) for current limits.
+
+## Historical V2 execution
 
 Fresh source recovery assesses up to four retained sources before the first Gap Analysis,
 then passes supported propositions, qualifications and failures back into adaptive searching.
@@ -92,7 +94,7 @@ prompt policies and immutable released hashes retain their meaning.
 | Area | Owner |
 | --- | --- |
 | Provider-aware discovery, ranking, and durable retrieval | `researchassistant.contracts.discovery_v2`, `researchassistant.contracts.metadata_ranking`, `researchassistant.research.discovery_policy`, `discovery_capabilities`, `metadata_ranking`, `researchassistant.storage.discovery_store`, and `query_retrieval_store` |
-| Fresh research orchestration | `researchassistant.research.v2_orchestrator`, `researchassistant.agents.v2_*` |
+| Fresh research orchestration | `researchassistant.research.v2_orchestrator.run_v3_production_pipeline`, `researchassistant.research.v3_coordinator`, `researchassistant.agents.v3_*` |
 | Model catalogs and provider routing | `researchassistant.providers.model_profiles`, `researchassistant.providers.v2_routing`, `researchassistant.providers.v2_budget` |
 | Historical research access | Neutral contract, storage and evidence readers; native provider execution and both orchestrator aliases are retired |
 | Source snapshots, quotations, and trust boundary | `researchassistant.evidence.evidence_core` |
@@ -120,7 +122,7 @@ Installed `models`, `store`, `cli`, `agents.*`, `providers.*` and
 `frontend.*` alias their canonical module objects. The CLI script facade is
 `backend/src/cli.py` after installation. Historical researcher and Analyst facades preserve
 neutral evidence objects; historical retrieval remains available. Ordinary CLI/API
-construction selects v2. The small typed `legacy_runner` injection boundary remains for externally supplied runners and lifecycle tests; no native historical executor is bundled.
+construction selects V3 for new runs and preserves the saved family on resume. The small typed `legacy_runner` injection boundary remains for externally supplied runners and lifecycle tests; no native historical executor is bundled.
 The controller's older `runner` name remains a compatibility alias.
 
 Historical read/inspection/export consumers use `storage.provider_history` and
@@ -265,7 +267,11 @@ The approved [ALPR equity repair](../../.agent/plans/alpr-equity-run-fixes-2026-
 
 The approved [private-surveillance repair](../../.agent/plans/private-surveillance-run-fixes-2026-10-02.md) versions fresh Analyst/admission behavior so evidence relationship is independent of search direction, while enabled-lane provenance remains mandatory. A deterministic post-analysis assessment supplements the pre-analysis search decision; it does not prove the claim or automatically extend research budgets. Historical policies and artifacts retain their original meanings.
 
-Fresh website and CLI requests follow this pipeline:
+New V3 runs use the page-based flow described above. The Director may review evidence while searches and source processing continue. A measured invalid Planner, Director or Search Agent response can receive one separately funded retry. An invalid Director decision cannot authorize a new search. Independent pages can finish before the next review.
+
+### Historical V2 pipeline
+
+Saved V2 runs follow this pipeline.
 
 ```text
 claim and enabled directions + frozen run configuration
@@ -279,7 +285,7 @@ claim and enabled directions + frozen run configuration
   → rendered result and release hash
 ```
 
-The seven active model stages are Planner, Scout, Gap Analysis, Search Agent, Source Selection, exact Extractor, and Evidence Analyst. Each has an explicit selectable route from GPT-6 Luna High/XHigh, MiMo v2.6 Pro/Flash, GPT-6 Sol High, and GPT-5.6 Terra High. Scout and exact Extractor default to Luna High; the other stages default to Luna XHigh. The default model budget is $0.20 and can be selected up to $20. Route, effort/thinking mode, price cap, stage allowance, and selected model are frozen into run identity. Historical Standard runs retain their prior routes and persisted identities. See [model settings](../model-settings.md) for the supported catalog.
+The historical V2 model stages are Planner, Scout, Gap Analysis, Search Agent, Source Selection, exact Extractor, and Evidence Analyst. Each has an explicit selectable route from GPT-6 Luna High/XHigh, MiMo v2.6 Pro/Flash, GPT-6 Sol High, and GPT-5.6 Terra High. Scout and exact Extractor default to Luna High; the other stages default to Luna XHigh. The default model budget is $0.20 and can be selected up to $20. Route, effort/thinking mode, price cap, stage allowance, and selected model are frozen into run identity. Historical Standard runs retain their prior routes and persisted identities. See [model settings](../model-settings.md) for the supported catalog.
 
 Each physical model attempt reserves calls, tokens, and conservative cost before transport. Failures and retries count. Unknown outcomes retain reserved exposure; absent usage is never treated as zero or refunded. Existing global ceilings are 160 calls and 500,000 tokens, with lower configured limits supported. Search and acquisition have separate limits. No synthetic per-call subscription price is added.
 
@@ -359,7 +365,15 @@ individually while retaining valid historical neighbors and batched reads.
 - Round 4 requires completed non-degraded Round 3 and typed Governor authorization. It is bounded to two provider lanes and two queries per lane per enabled direction; there is no Round 5.
 - A database-scoped `.mvp5.lock` covers the fresh run. Cancellation is cooperative at existing stage/provider boundaries; an in-flight provider request may reach its deadline and remains conservatively accounted.
 
-Writable databases use schema 19. Earlier migrations follow the [database-review plan](../../.agent/plans/database-review-2026-10-03.md) and [approved review fixes](../verification/full-review-fixes-2026-10-15.md). Migration 15 adds nullable cache-write tokens and usage cost basis to route attempts; migration 16 protects same-run ownership and referenced keys during updates. Migration 17 adds measured history and native evidence indexes. Migration 18 widens only v2 admission rounds to four, preserving rows, triggers and indexes. Migration 19 adds a separate run identity, journal and finding projections for internal V3 work. Read-only inspection retains compatible schema 7–19 support. Writable run/resume owns the established migration behavior. History, status inspection, and export use validated read-only sessions and never create or migrate a database. Each public history/status/inspection/trail/browser/export request pins an explicit read snapshot before validation and uses one validated connection. Borrowed transactions remain caller-owned. Locally owned snapshots end before export layout; connections and live validation results are never cached. New requests open and validate the file again, including replacements at the same path. SQLite uses a one-second busy timeout by default. Writes to the active database during overlapping Scout, capture, and initial assessment use a five-second busy timeout. Contention diagnostics remain retryable, and SQLite operations are never replayed by the application. Existing WAL databases remain readable; writable initialization retains the default rollback-journal policy without switching existing modes.
+Writable databases use schema 19. Earlier migrations follow the [database-review plan](../../.agent/plans/database-review-2026-10-03.md) and [approved review fixes](../verification/full-review-fixes-2026-10-15.md). Migration 15 adds nullable cache-write tokens and usage cost basis to route attempts; migration 16 protects same-run ownership and referenced keys during updates. Migration 17 adds measured history and native evidence indexes. Migration 18 widens only v2 admission rounds to four, preserving rows, triggers and indexes. Migration 19 adds a separate run identity, journal and finding projections for V3 work. Read-only inspection retains compatible schema 7–19 support. Writable run/resume owns the established migration behavior. History, status inspection, and export use validated read-only sessions and never create or migrate a database. Each public history/status/inspection/trail/browser/export request pins an explicit read snapshot before validation and uses one validated connection. Borrowed transactions remain caller-owned. Locally owned snapshots end before export layout; connections and live validation results are never cached. New requests open and validate the file again, including replacements at the same path. SQLite uses a one-second busy timeout by default. Writes to the active database during overlapping Scout, capture, and initial assessment use a five-second busy timeout. Contention diagnostics remain retryable, and SQLite operations are never replayed by the application. Existing WAL databases remain readable; writable initialization retains the default rollback-journal policy without switching existing modes.
+
+During V3 research the retained database lock encloses one SQLite owner thread
+and its run-scoped connection. Matching checkpoint, live status and source reads
+detach committed rows from one transaction before replay. Independent history,
+inspection, export, cancellation requests, import and recovery keep their existing
+validation boundaries. A private temporary index locates budget starts by prompt
+family and stage. A temporary insert trigger maintains it transactionally, while
+forecasting still reads and verifies the original journal rows and completions.
 
 All path-based point readers share a noncreating SQLite `mode=ro` boundary; full schema validation stays at public inspection boundaries. Caller-owned connections retain their row factory, pragmas, transaction and ownership. Historical decoding uses explicit recorded contracts for the verified August Ledger, legacy researcher and prior-policy v2 families. It verifies available provider, artifact and snapshot hashes, retains original values and reports unknown/unsafe records individually. Inspection-only types cannot authorize fresh admission or release; source/executable/provider-policy resume gates remain strict. Released-text reconstruction must match the original stored hash. Native pending evidence does not match approval/rejection filters; those filters match an explicit outcome at either Analyst or Reviewer stage.
 

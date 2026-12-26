@@ -9,6 +9,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
 from datetime import UTC, datetime
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from sqlite3 import Connection
@@ -737,7 +738,7 @@ def _execution_identity(
     *,
     settings: V3Settings | None = None,
 ) -> RunIdentity:
-    """Select the family before dispatch. Only internal callers inject fresh settings."""
+    """Select the family and verify compatibility before dispatch."""
     requested = (
         V2PipelineIdentity()
         if settings is None
@@ -764,7 +765,7 @@ def _v3_run_scope(
     *,
     database_lock_owned: bool = False,
 ) -> Iterator[V3Run]:
-    """Internal injection seam. Keep the same lock through preparation and owned work."""
+    """Keep the same lock through preparation and owned work."""
     from researchassistant.storage.database_lock import retained_database_lock
 
     retained = retained_database_lock(path) if database_lock_owned else nullcontext()
@@ -775,20 +776,20 @@ def _v3_run_scope(
             raise IncompatibleRun("expected fresh V3 identity")
         if saved is None:
             init_db(str(path))
-            v3_transactions.begin_run(path, value, clock())
-        else:
-            checkpoint = v3_transactions.read_checkpoint(path, run_id)
-            if (
-                checkpoint.identity == value
-                and checkpoint.release
-                and checkpoint.release.publication
-            ):
-                v3_transactions.restore_terminal(path, value)
-            if checkpoint.identity != value or checkpoint.release is not None:
-                raise IncompatibleRun("changed or released V3 run")
-            if checkpoint.uncertain or checkpoint.budget.unresolved:
-                raise IncompatibleRun("unresolved V3 transport requires reconciliation")
-        yield value
+        with v3_transactions.active_run(path, value, create_at=clock() if saved is None else None):
+            if saved is not None:
+                checkpoint = v3_transactions.read_checkpoint(path, run_id)
+                if (
+                    checkpoint.identity == value
+                    and checkpoint.release
+                    and checkpoint.release.publication
+                ):
+                    v3_transactions.restore_terminal(path, value)
+                if checkpoint.identity != value or checkpoint.release is not None:
+                    raise IncompatibleRun("changed or released V3 run")
+                if checkpoint.uncertain or checkpoint.budget.unresolved:
+                    raise IncompatibleRun("unresolved V3 transport requires reconciliation")
+            yield value
 
 
 @contextmanager
@@ -803,7 +804,7 @@ def _v3_budget_scope(
     *,
     database_lock_owned: bool = False,
 ) -> Iterator[RunBudget]:
-    """The injected run keeps one scheduler and accounting owner until workers drain."""
+    """Keep one scheduler and accounting owner until workers drain."""
     from researchassistant.research.v3_settings import resolved_stage_routes
 
     if settings.routes != resolved_stage_routes(routing):
@@ -838,7 +839,57 @@ def _v3_round_scope(
         owner.close()
 
 
-def _run_injected_v3_production(
+def run_v3_production_pipeline(
+    raw_claim: str,
+    *,
+    db_path: str | Path,
+    run_id: UUID,
+    directions: ResearchDirections,
+    controls: ResearchControls,
+    preferences: V3InterfaceSettings,
+    factory: V2ProductionFactoryConfig,
+    bundle: V2ProductionProviderBundle,
+    citation_credentials: Mapping[str, str] | None = None,
+    cancellation_requested: Callable[[], bool] | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    _database_lock_owned: bool = False,
+) -> Checkpoint:
+    """Run the product policy with bounded local capture and no raw page retention."""
+    from researchassistant.contracts.v3_rounds import V3RoundLimits
+
+    if not isinstance(factory.routing.stage_models, V3StageModelSelections):
+        raise IncompatibleRun("fresh V3 requires the seven V3 model routes")
+    limits = V3RoundLimits()
+    captures = min(
+        limits.survivors_per_run,
+        6 * len(directions.enabled_directions) * controls.sources_per_stance_per_round,
+    )
+    return _run_v3_production(
+        raw_claim,
+        db_path=Path(db_path),
+        run_id=run_id,
+        directions=directions,
+        controls=controls,
+        preferences=preferences,
+        factory=factory,
+        bundle=bundle,
+        retention_allowlist=frozenset(),
+        acquisition_budgets=(
+            V3ProviderBudget(
+                provider=factory.wigolo.provider_name,
+                max_requests=captures,
+                max_cost_usd=Decimal(0),
+            ),
+        ),
+        cancellation_requested=cancellation_requested,
+        clock=clock,
+        _database_lock_owned=_database_lock_owned,
+        normalized_pages=True,
+        citation_credentials=citation_credentials,
+    )
+
+
+def _run_v3_production(
     raw_claim: str,
     *,
     db_path: Path,
@@ -850,24 +901,25 @@ def _run_injected_v3_production(
     bundle: V2ProductionProviderBundle,
     retention_allowlist: frozenset[str],
     acquisition_budgets: tuple[V3ProviderBudget, ...],
+    normalized_pages: bool = False,
+    citation_credentials: Mapping[str, str] | None = None,
     cancellation_requested: Callable[[], bool] | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     _database_lock_owned: bool = False,
 ) -> Checkpoint:
-    """Internal integration seam; normal product entry points do not call it.
-
-    Only the supported, explicitly authorized combination is executable here.
-    In particular, this does not silently disable configured expansion services.
-    """
+    """Execute one shared journal-owned pipeline under the selected capture policy."""
     from researchassistant.agents.v3_search import Capacity
     from researchassistant.contracts.v3_transition import ActionDone, SearchAction, Stopping
     from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
+    from researchassistant.providers.firecrawl import FirecrawlAcquisitionAdapter
+    from researchassistant.providers.v3_firecrawl import V3FirecrawlAdapter
     from researchassistant.research.v3_capacity import (
         capture_work,
-        downstream_path_available,
+        downstream_blocker,
         opportunities,
         production_capacity,
     )
+    from researchassistant.research.v3_link_flow import pursue_sources
     from researchassistant.research.v3_pages import PageResult
     from researchassistant.research.v3_product_config import compose_product_v3_settings
     from researchassistant.research.v3_source_flow import SourceFlow
@@ -876,16 +928,18 @@ def _run_injected_v3_production(
     if (
         not isinstance(factory.wigolo, CaptureConfig)
         or type(bundle.wigolo) is not WigoloAcquisitionAdapter
-        or factory.firecrawl is not None
-        or bundle.firecrawl is not None
         or factory.crossref_enabled
         or bundle.crossref_resolver is not None
-        or preferences.seedExpansionEnabled
     ):
-        raise IncompatibleRun(
-            "injected V3 requires direct/local capture without expansion or fallback"
-        )
-    if not {f"discovery.{p.value}" for p in factory.discovery_providers} <= retention_allowlist:
+        raise IncompatibleRun("V3 requires local capture without Crossref enrichment")
+    if bool(preferences.firecrawlMaxCostUsd and Decimal(preferences.firecrawlMaxCostUsd)) != (
+        factory.firecrawl is not None and bundle.firecrawl is not None
+    ):
+        raise IncompatibleRun("Firecrawl configuration differs from the approved budget")
+    if (
+        not normalized_pages
+        and not {f"discovery.{p.value}" for p in factory.discovery_providers} <= retention_allowlist
+    ):
         raise IncompatibleRun("exact discovery replay requires explicit retention permission")
     settings = compose_product_v3_settings(
         directions=directions,
@@ -896,6 +950,7 @@ def _run_injected_v3_production(
         capture=factory.wigolo,
         retention_allowlist=retention_allowlist,
         acquisition_budgets=acquisition_budgets,
+        normalized_pages=normalized_pages,
     )
 
     def cancelled() -> bool:
@@ -911,7 +966,9 @@ def _run_injected_v3_production(
         cancelled,
         database_lock_owned=_database_lock_owned,
     ) as budget:
-        _set_run_state(str(db_path), run_id, RunStatus.RUNNING, Stage.DISCOVERY, clock)
+        _set_run_state(
+            str(db_path), run_id, RunStatus.RUNNING, Stage.DISCOVERY, clock, active_v3=True
+        )
 
         def capacity(cp: Checkpoint) -> Capacity:
             return production_capacity(budget, cp, bundle.wigolo)
@@ -920,10 +977,12 @@ def _run_injected_v3_production(
             current = opportunities(cp, affordable=False)
             # Owned pending work must be allowed to drain. Any new plan still
             # passes the complete serialized admission check by its owner.
-            affordable = bool(current.pending)
-            if not affordable and current.round_number < 6:
-                affordable = downstream_path_available(budget, cp, capacity(cp))
-            return current.model_copy(update={"affordable": affordable})
+            blocker = None
+            if current.productive and not current.pending and current.round_number < 6:
+                blocker = downstream_blocker(budget, cp, capacity(cp))
+            return current.model_copy(
+                update={"affordable": blocker is None, "blocked_resource": blocker}
+            )
 
         try:
             with _v3_round_scope(
@@ -933,6 +992,13 @@ def _run_injected_v3_production(
                 search=bundle.llm,
                 opportunities=frontier,
             ) as owner:
+                fallback = None
+                if factory.firecrawl is not None:
+                    if not isinstance(bundle.firecrawl, FirecrawlAcquisitionAdapter):
+                        raise IncompatibleRun("Firecrawl adapter differs from its configuration")
+                    fallback = V3FirecrawlAdapter(
+                        bundle.wigolo, bundle.firecrawl, factory.firecrawl
+                    )
                 flow = SourceFlow(
                     owner,
                     bundle.llm,
@@ -941,13 +1007,20 @@ def _run_injected_v3_production(
                     lambda action, index, request: capture_work(
                         budget, bundle.wigolo, action, index, request
                     ),
+                    fallback=fallback,
                 )
 
                 def process(search: SearchAction, page: PageResult) -> ActionDone:
                     result = flow.process_page(search, page, capacity=60)
+                    if settings.expansion_permissions.seed_expansion_enabled:
+                        # Keep the parent action open until its linked work settles.
+                        # Graph services remain outside this local-only composition.
+                        pursue_sources(owner, flow, result.source_ids, citation_credentials or {})
                     return ActionDone(action_id=search.action.action_id, outcome=result.outcome)
 
-                settlement = owner.drive(capacity, bundle.search_providers, process)
+                settlement = owner.drive(
+                    capacity, bundle.search_providers, process, linked_sources=flow
+                )
                 cp = owner.director.checkpoint()
                 if (
                     settlement is not None
@@ -959,7 +1032,18 @@ def _run_injected_v3_production(
 
         except V2CancellationRequested:
             # Worker executors have drained before the manifest becomes terminal.
-            _set_run_state(str(db_path), run_id, RunStatus.CANCELLED, Stage.DISCOVERY, clock)
+            _set_run_state(
+                str(db_path), run_id, RunStatus.CANCELLED, Stage.DISCOVERY, clock, active_v3=True
+            )
+            raise
+        except Exception:
+            # The executors have joined. Keep completed publication authoritative
+            # even if a later inspection failed, and never clear unknown exposure.
+            current = read_run(str(db_path), run_id)
+            if current.status is RunStatus.RUNNING:
+                _set_run_state(
+                    str(db_path), run_id, RunStatus.FAILED, Stage.DISCOVERY, clock, active_v3=True
+                )
             raise
         if not cp.release:
             stop = next((event for event in cp.rounds if isinstance(event, Stopping)), None)
@@ -971,8 +1055,12 @@ def _run_injected_v3_production(
                     if stop.reason in {"unknown", "invalid", "failure"}
                     else RunStatus.BLOCKED
                 )
-                _set_run_state(str(db_path), run_id, status, Stage.DISCOVERY, clock)
+                _set_run_state(str(db_path), run_id, status, Stage.DISCOVERY, clock, active_v3=True)
         return cp
+
+
+# Compatibility for existing offline callers that explicitly authorize raw replay.
+_run_injected_v3_production = _run_v3_production
 
 
 def run_v2_production_pipeline(
@@ -2197,10 +2285,13 @@ def _set_run_state(
     status: RunStatus,
     stage: Stage,
     clock: Callable[[], datetime],
+    *,
+    active_v3: bool = False,
 ) -> None:
     current = read_run(path, run_id)
     timestamp = _aware(clock())
-    update_run(
+    persist = v3_transactions.update_active_run if active_v3 else update_run
+    persist(
         path,
         current.model_copy(
             update={

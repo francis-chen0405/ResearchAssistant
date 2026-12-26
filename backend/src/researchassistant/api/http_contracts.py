@@ -13,7 +13,7 @@ from researchassistant.api.live_service import LiveHistoryItem
 from researchassistant.api.service_manager import ServiceDiagnostic
 from researchassistant.contracts.model_contracts import ProviderRequestLimits
 from researchassistant.contracts.models import ResearchDirections, StrictModel
-from researchassistant.contracts.research_policy import V2_MAX_TOTAL_TOKENS
+from researchassistant.contracts.research_policy import V3_MAX_TOTAL_TOKENS
 from researchassistant.platform_support.credential_store import ProviderCredentials
 from researchassistant.platform_support.desktop_settings import CitationProvider
 from researchassistant.providers.model_choices import (
@@ -144,12 +144,17 @@ class CredentialSetupResponse(StrictModel):
 
 class ResearchStartInput(StrictModel):
     model_profile: ProfileId = CONFIGURABLE_PROFILE_ID
-    stage_models: StageModelSelections = DEFAULT_STAGE_MODELS
+    stage_models: V3StageModelSelections | StageModelSelections = Field(
+        default_factory=V3StageModelSelections
+    )
+    semantic_retrieval: bool = True
+    firecrawl_max_cost_usd: Decimal = Field(default=Decimal(0), ge=0, le=Decimal("20"))
+    citation_providers: tuple[CitationProvider, ...] = ()
     raw_claim: str = Field(min_length=1)
     acknowledged_public: bool | None = None
     db_path: str | None = None
     run_id: UUID | None = None
-    max_tokens: int = Field(default=V2_MAX_TOTAL_TOKENS, ge=1, le=V2_MAX_TOTAL_TOKENS)
+    max_tokens: int = Field(default=V3_MAX_TOTAL_TOKENS, ge=1, le=V3_MAX_TOTAL_TOKENS)
     max_cost_usd: Decimal = Field(default=Decimal("0.20"), gt=0, le=Decimal("20.00"))
     max_llm_calls: int = Field(default=160, ge=1, le=160)
     support_enabled: bool = True
@@ -163,7 +168,7 @@ class ResearchStartInput(StrictModel):
     use_pubmed: bool = False
     use_brave: bool = False
     use_serper: bool = False
-    use_crossref: bool = True
+    use_crossref: bool = False
     provider_request_limits: ProviderRequestLimits = Field(default_factory=dict)
     metadata_depth: Literal[10, 20, 30, 50] = 30
     seed_expansion_enabled: bool = Field(default=True, strict=True)
@@ -219,7 +224,7 @@ class V3ModelOptionsResponse(StrictModel):
 class V3ConfigurationCheckInput(ConfigurationCheckInput):
     model_profile: Literal["configurable-2026-09"] = CONFIGURABLE_PROFILE_ID
     stage_models: V3SavedStageModels = V3SavedStageModels()
-    max_tokens: int = Field(default=V2_MAX_TOTAL_TOKENS, ge=1, le=V2_MAX_TOTAL_TOKENS)
+    max_tokens: int = Field(default=V3_MAX_TOTAL_TOKENS, ge=1, le=V3_MAX_TOTAL_TOKENS)
     max_cost_usd: Decimal = Field(default=Decimal("0.20"), gt=0, le=Decimal("20"))
     max_llm_calls: int = Field(default=160, ge=1, le=160)
 

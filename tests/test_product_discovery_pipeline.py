@@ -247,7 +247,7 @@ def test_thirty_source_choice_has_capacity_for_both_directions() -> None:
 
 @pytest.mark.core
 @pytest.mark.slow
-def test_live_controller_uses_product_controls_in_real_fresh_worker(
+def test_live_controller_uses_product_controls_with_v2_fixture_worker(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -291,7 +291,7 @@ def test_live_controller_uses_product_controls_in_real_fresh_worker(
     )
     monkeypatch.setattr(V2ProductionFactoryConfig, "from_environment", classmethod(config_factory))
     monkeypatch.setattr("frontend.live_service.build_v2_production_bundle", lambda config: bundle)
-    controller = LiveResearchController(environment={})
+    controller = LiveResearchController(environment={"LUNA_API_KEY": "offline-model"})
     path = tmp_path / "ordinary-desktop.sqlite"
     try:
         started = controller.start(

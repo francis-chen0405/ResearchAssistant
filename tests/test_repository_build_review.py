@@ -6,6 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
+from desktop_build_support import simulate_frozen_licenses, stage_pinned_license
 
 import desktop.build as build
 from researchassistant.runtime.application_runtime import (
@@ -63,6 +64,7 @@ def test_backend_bundle_excludes_inactive_root_copies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desktop = tmp_path / "desktop"
+    stage_pinned_license(build.DESKTOP, desktop)
     backend = desktop / "build/python/researchassistant-backend"
     backend.mkdir(parents=True)
     (backend / "backend.exe").write_bytes(b"bundled executable")
@@ -86,7 +88,13 @@ def test_backend_bundle_excludes_inactive_root_copies(
     monkeypatch.setattr(build, "DESKTOP", desktop)
     monkeypatch.setattr(build, "RESOURCES", desktop / "build/resources")
     monkeypatch.setattr(build.sys, "argv", ["build.py", "--backend-only"])
-    monkeypatch.setattr(build, "run", lambda command, **_kwargs: commands.append(command))
+
+    def run(command: list[str], **_kwargs: object) -> None:
+        commands.append(command)
+        if "PyInstaller" in command:
+            simulate_frozen_licenses(command, desktop)
+
+    monkeypatch.setattr(build, "run", run)
     build.main()
     command = commands[0]
     data_paths = [

@@ -94,7 +94,7 @@ def test_round_limits(field: str, value: int) -> None:
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("raw_results", 201), ("physical_calls", 81), ("model_tokens", 500001)],
+    [("raw_results", 201), ("physical_calls", 81), ("model_tokens", 2500001)],
 )
 def test_run_totals_across_rounds(field: str, value: int) -> None:
     values = (200, 200, 200, 200, value) if field == "raw_results" else (value - 1, value)

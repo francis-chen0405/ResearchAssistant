@@ -15,6 +15,7 @@ from researchassistant.contracts.models import (
     DiscoveryProvider,
     ResearchDirections,
 )
+from researchassistant.contracts.query_planning import V2InitialPlannerConceptsOutput
 from researchassistant.contracts.research_coverage import V2InitialPlannerClaimComponent
 from researchassistant.providers.llm import LLMRequest, LLMStage
 from researchassistant.providers.mimo import MimoFailureCode, MimoProviderError
@@ -292,3 +293,29 @@ def test_production_releases_after_repair_or_stops_before_search(
         assert result.state.value == "failed"
         assert "planner_duplicate_coverage_dimension" in result.failure_reason
         assert not search.requests
+
+
+def test_repair_non_executable_concepts_after_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class WrongLaneCount(FakeConceptPlanner):
+        def generate(self, request: object) -> V2InitialPlannerConceptsOutput:
+            result = super().generate(request)
+            if len(self.requests) == 1:
+                return result.model_copy(update={"queries": result.queries[:1]})
+            return result
+
+    provider = WrongLaneCount()
+    args = _arguments(tmp_path, provider)
+    save = planner.save_stage_outcome
+
+    def interrupt(*values: object) -> None:
+        save(*values)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(planner, "save_stage_outcome", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            planner.run_v2_initial_planner(**args)
+    assert planner.run_v2_initial_planner(**args).invocation.retry.attempt_number == 2
+    assert len(provider.requests) == 2

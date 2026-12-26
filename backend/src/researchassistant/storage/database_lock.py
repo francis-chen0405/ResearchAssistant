@@ -42,3 +42,7 @@ def database_lock(
             yield
     finally:
         lock.release()
+
+
+def database_lock_owned(path: Path) -> bool:
+    return path.resolve() in _OWNED.get()

@@ -125,7 +125,11 @@ def compose_production_v3_settings(
     acquisition_budgets: tuple[V3ProviderBudget, ...],
     capture_settings: tuple[V3Setting, ...],
     citation_budgets: tuple[V3ProviderBudget, ...] = (),
+    citation_preferences: tuple[V3Setting, ...] = (),
+    normalized_citations: bool = False,
     source_root: Path | None = None,
+    normalized_pages: bool = False,
+    semantic_retrieval: bool = True,
 ) -> V3Settings:
     """Compose a fresh snapshot from production inputs; never activate a run.
 
@@ -136,9 +140,13 @@ def compose_production_v3_settings(
     from researchassistant.common.resources import retrieval_directory
     from researchassistant.common.retrieval import retrieval_settings
     from researchassistant.contracts.query_compiler import QUERY_COMPILER_ID
-    from researchassistant.contracts.query_planning import V2InitialPlannerConceptsOutput
+    from researchassistant.contracts.query_planning import (
+        V2InitialPlannerConceptsOutput,
+    )
     from researchassistant.contracts.research_discovery import ScoutBatch
-    from researchassistant.contracts.research_selection import V2SourceSelectionModelOutput
+    from researchassistant.contracts.research_selection import (
+        V2SourceSelectionModelOutput,
+    )
     from researchassistant.contracts.v3_analysis import AnalysisResponse
     from researchassistant.contracts.v3_director import DirectorDecision
     from researchassistant.contracts.v3_findings import FindingsResponse
@@ -148,8 +156,8 @@ def compose_production_v3_settings(
 
     if not acquisition_budgets or not capture_settings:
         raise ValueError("explicit acquisition budgets and capture settings are required")
-    if any(not setting.name.startswith("capture.") for setting in capture_settings):
-        raise ValueError("capture settings must use capture.* names")
+    if any(not setting.name.startswith(("capture.", "firecrawl.")) for setting in capture_settings):
+        raise ValueError("capture settings must use capture.* or firecrawl.* names")
     permissions, discovery_budgets = production_discovery_permissions(
         controls=controls, factory=factory, bundle=bundle
     )
@@ -166,7 +174,7 @@ def compose_production_v3_settings(
     provider_budgets = tuple(
         sorted((*discovery_budgets, *citation_budgets), key=lambda b: b.provider)
     )
-    retrieval = retrieval_settings(True)
+    retrieval = retrieval_settings(semantic_retrieval)
     root = retrieval_directory()
     for name, identity in (
         ("manifest.json", retrieval.embedding_model),
@@ -205,11 +213,25 @@ def compose_production_v3_settings(
     )
     flags = tuple(
         V3Setting(
-            name=f"{namespace}.{name}.storage", value=f"{namespace}.{name}" in retention_allowlist
+            name=f"{namespace}.{name}.storage",
+            value=f"{namespace}.{name}" in retention_allowlist,
         )
         for namespace, names in (("discovery", discovery), ("citation", citations))
         for name in names
     )
+    flags += tuple(s for s in citation_preferences if s.name.startswith("citation.priority."))
+    if normalized_citations:
+        flags += tuple(
+            V3Setting(name=f"citation.{provider}.normalized_v1", value=True)
+            for provider in citations
+        )
+    if normalized_pages:
+        if retention_allowlist:
+            raise ValueError("normalized discovery cannot retain raw pages")
+        flags += tuple(
+            V3Setting(name=f"discovery.{provider}.normalized_v1", value=True)
+            for provider in discovery
+        )
     ranking = tuple(
         sorted(
             (*flags, V3Setting(name="ranking.top_three_weights", value="60,25,15")),
@@ -232,6 +254,7 @@ def compose_production_v3_settings(
         )
     )
     return compose_v3_settings(
+        save_controls=normalized_pages,
         directions=directions,
         controls=controls,
         routing=factory.routing,
@@ -309,6 +332,7 @@ def compose_v3_settings(
     thresholds: tuple[V3Setting, ...],
     budgets: V3BudgetCeilings,
     round_limits: V3RoundLimits,
+    save_controls: bool = False,
 ) -> V3Settings:
     """Compose an internal snapshot; supplied future resource identities must be complete."""
     if controls.seed_expansion_enabled is None:
@@ -330,6 +354,7 @@ def compose_v3_settings(
         routes=resolved_stage_routes(routing),
         routing_fingerprint=_digest(routing.fingerprint_payload()),
         controls_fingerprint=_digest(controls.model_dump(mode="json")),
+        product_controls_json=controls.canonical_json() if save_controls else None,
         compiler=compiler,
         prompts=prompts,
         schemas=schemas,

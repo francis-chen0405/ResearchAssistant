@@ -157,17 +157,18 @@ export function useResearch(
     configuration: Configuration | null,
     updateService: (service: ServiceDiagnostic) => void,
     claimOverride?: string,
+    exactResume = false,
   ) => {
     event?.preventDefault();
     const trimmedClaim = (claimOverride ?? claim).trim();
     if (!trimmedClaim || startInFlight.current) return;
-    if (settings.settingsVersion) {
-      notify(configuration?.stage_checks?.find(item => item.status === "blocked")?.message
-        ?? "Fresh research is unavailable in this Settings preview.");
-      return;
-    }
     if (!configuration) {
       notify("The local API is not ready yet.");
+      return;
+    }
+    const blocked = configuration.stage_checks?.find(item => item.status === "blocked");
+    if (blocked && !exactResume) {
+      notify(blocked.message);
       return;
     }
     startInFlight.current = true;
@@ -204,12 +205,16 @@ export function useResearch(
         use_pubmed: settings.usePubmed,
         use_brave: settings.useBrave,
         use_serper: settings.useSerper,
-        use_crossref: settings.useCrossref,
+        use_crossref: settings.settingsVersion ? false : settings.useCrossref,
         provider_request_limits: settings.providerRequestLimits,
         metadata_depth: settings.metadataDepth,
         seed_expansion_enabled: settings.seedExpansionEnabled,
         scholarly_search_mode: settings.scholarlySearchMode,
-      });
+      }, settings.settingsVersion ? {
+        semanticRetrieval: settings.semanticRetrieval ?? true,
+        firecrawlMaxCostUsd: settings.firecrawlMaxCostUsd ?? "0",
+        citationProviders: settings.seedExpansionEnabled ? settings.citationProviders ?? [] : [],
+      } : undefined);
       if (!isCurrent()) return;
       notify(
         result.classification === "configuration_error"
