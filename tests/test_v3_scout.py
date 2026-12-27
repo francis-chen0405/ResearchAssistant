@@ -189,6 +189,50 @@ def test_invalid_mapping_allows_only_two_identical_sends(tmp_path: Path) -> None
         )
 
 
+@pytest.mark.parametrize("uncertain", [False, True])
+def test_scout_isolates_only_proven_predispatch_failure(tmp_path: Path, uncertain: bool) -> None:
+    import httpx
+
+    from researchassistant.providers.mimo import MimoFailureCode, MimoProviderError
+
+    class OfflineFirst(FakeScout):
+        def generate(self, request: LLMRequest) -> ScoutBatch:
+            if request.input_artifact.candidates[0].item_id in plan.plan.batches[0]:
+                self.sends += 1
+                try:
+                    if uncertain:
+                        raise httpx.ReadTimeout("response lost")
+                    raise httpx.ConnectError("connection refused")
+                except httpx.HTTPError as exc:
+                    raise MimoProviderError(
+                        MimoFailureCode.TRANSIENT_OUTAGE, "offline", retryable=True
+                    ) from exc
+            return super().generate(request)
+
+    with fixture.owner(tmp_path / "offline-scout.db") as b:
+        history, _, _ = sample(b.run)
+        for event in (*history.gaps, *history.actions):
+            append(b.path, b.run, event, NOW)
+        items = tuple(
+            _item(i, doi=f"10.1000/{i}").model_copy(
+                update={"round_number": 6, "run_id": b.run.run_id}
+            )
+            for i in range(7)
+        )
+        plan = prepare_scout(b, history.actions[0].action_id, items, enhanced=False)
+        fake = OfflineFirst(b)
+        if uncertain:
+            with pytest.raises(MimoProviderError):
+                scout_batch_for_source(b, plan, 0, fake)
+            assert read_checkpoint(b.path, b.run.run_id).budget.unresolved
+            assert fake.sends == 1
+        else:
+            assert scout_batch_for_source(b, plan, 0, fake) is None
+            assert scout_batch_for_source(b, plan, 1, fake).items
+            assert scout_batch_for_source(b, plan, 0, fake) is None
+            assert fake.sends == 2
+
+
 @pytest.mark.parametrize("partial", [False, True])
 def test_source_scout_isolates_only_terminal_invalid_batches(tmp_path: Path, partial: bool) -> None:
     class InvalidFirst(FakeScout):

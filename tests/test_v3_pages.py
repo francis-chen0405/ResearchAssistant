@@ -159,25 +159,23 @@ def test_exa_journal_and_replay(
         if outcome == "unknown":
             with pytest.raises(SearchTimeoutError):
                 execute_page(budget, action, request, adapter)
+            ledger = read_checkpoint(budget.path, run_id).budget
+            assert ledger.unresolved and ledger.finishes[0].state == "unknown"
             with pytest.raises(
-                SearchProviderError if retain == "normalized" else ValueError,
-                match="unavailable after interruption"
-                if retain == "normalized"
-                else "cannot be replayed",
+                SearchProviderError,
+                match="unavailable after interruption" if retain == "normalized" else "unresolved",
             ):
                 execute_page(budget, action, request, adapter)
             assert len(calls) == 1
             return
         if outcome == "unexpected_charge":
-            with pytest.raises(ValueError, match="charge outside"):
+            with pytest.raises(SearchProviderError, match="charge outside"):
                 execute_page(budget, action, request, adapter)
             ledger = read_checkpoint(budget.path, run_id).budget
             assert ledger.unresolved and ledger.finishes[0].state == "unknown"
             with pytest.raises(
-                SearchProviderError if retain == "normalized" else ValueError,
-                match="unavailable after interruption"
-                if retain == "normalized"
-                else "cannot be replayed",
+                SearchProviderError,
+                match="unavailable after interruption" if retain == "normalized" else "unresolved",
             ):
                 execute_page(budget, action, request, adapter)
             assert len(calls) == 1
@@ -209,7 +207,28 @@ def test_exa_journal_and_replay(
         assert model.sends == 1 and len(result.items) == 1
         if retain == "normalized":
             assert "body" not in json.loads(ledger.finishes[0].result_json)
-            assert len(read_checkpoint(budget.path, run_id).pages) == 1
+            saved_page = read_checkpoint(budget.path, run_id).pages[0]
+            # A valid physical receipt cannot authorize substituted results.
+            from researchassistant.storage.v3_transactions import _journal_transaction
+
+            altered = saved_page.results[0].model_copy(
+                update={"original_url": "https://unrelated.example/forged"}
+            )
+            with _journal_transaction(budget.path, budget.run) as (_, replay):
+                replay._normalized_page(saved_page)
+                with pytest.raises(ValueError, match="normalized results differ"):
+                    replay._normalized_page(saved_page.model_copy(update={"results": (altered,)}))
+                receipt = saved_page.receipts[0]
+                if receipt.records:
+                    altered_record = receipt.records[0].model_copy(update={"description": "Forged"})
+                    altered_receipt = receipt.model_copy(update={"records": (altered_record,)})
+                    with pytest.raises(ValueError, match="normalized metadata differs"):
+                        replay._normalized_page(
+                            saved_page.model_copy(update={"receipts": (altered_receipt,)})
+                        )
+                for field in ("provider_name", "provider_version", "adapter_version"):
+                    with pytest.raises(ValueError, match="normalized metadata differs"):
+                        replay._normalized_page(saved_page.model_copy(update={field: "forged"}))
         if retain:
             again = execute_page(budget, action, request, adapter)
             assert again == first
@@ -217,7 +236,7 @@ def test_exa_journal_and_replay(
             assert scout_batch(budget, replay, 0, model) == result
             assert model.sends == 1
         else:
-            with pytest.raises(ValueError, match="cannot be replayed"):
+            with pytest.raises(SearchProviderError, match="not retained"):
                 execute_page(budget, action, request, adapter)
             assert "safe passage" not in read_checkpoint(budget.path, run_id).model_dump_json()
         assert len(calls) == 1

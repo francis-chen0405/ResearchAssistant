@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from uuid import UUID, uuid5
 
@@ -28,6 +29,10 @@ from researchassistant.contracts.query_compiler import (
     conceptual_signature,
 )
 from researchassistant.contracts.query_planning import V2InitialPlannerConceptsOutput
+from researchassistant.contracts.research_coverage import (
+    V2ClaimCoverageDimension,
+    V2InitialPlannerClaimComponent,
+)
 from researchassistant.contracts.research_directions import ResearchDirection
 from researchassistant.contracts.research_planning import (
     V2InitialPlannerInput,
@@ -40,7 +45,7 @@ from researchassistant.contracts.search import (
     metadata_page_size,
 )
 from researchassistant.contracts.v3_actions import Action, Gap, Proposal
-from researchassistant.contracts.v3_common import V3Model, digest, fingerprint
+from researchassistant.contracts.v3_common import IncompatibleRun, V3Model, digest, fingerprint
 from researchassistant.contracts.v3_director import Authorization
 from researchassistant.contracts.v3_transition import (
     OpenRound,
@@ -119,6 +124,35 @@ def policy(cp: Checkpoint) -> V2ProductDiscoveryPolicy:
     )
 
 
+def _bounded_initial_focus(
+    claim: str, response: V2InitialPlannerConceptsOutput
+) -> V2InitialPlannerConceptsOutput:
+    """Keep the fallback gap within its 500-character contract for long claims."""
+    effect = V2ClaimCoverageDimension.EFFECT_OR_ASSOCIATION
+    if len(claim) <= 500 or any(
+        item.dimension == effect
+        and re.search(
+            r"(?<!\w)" + re.escape(item.claim_component.casefold()) + r"(?!\w)", claim.casefold()
+        )
+        for item in response.claim_coverage_focus
+    ):
+        return response
+    # Preserve an exact, word-bounded part of the claim for the fallback.
+    # The complete claim remains unchanged in the run and model requests.
+    match = re.search(r"(?<!\w)\S(?:.{0,498}\S)?(?=\s|$)", claim, re.DOTALL)
+    if not match:
+        raise ValueError("claim has no bounded component for initial research")
+    focus = V2InitialPlannerClaimComponent(dimension=effect, claim_component=match.group())
+    return response.model_copy(
+        update={
+            "claim_coverage_focus": (
+                focus,
+                *(item for item in response.claim_coverage_focus if item.dimension != effect),
+            )
+        }
+    )
+
+
 def initial(
     b: RunBudget, provider: LLMProvider, cp: Checkpoint
 ) -> tuple[V2CompiledQueryAction, ...]:
@@ -158,7 +192,9 @@ def initial(
 
     def validate(output: BaseModel) -> BaseModel:
         nonlocal plan
-        response = V2InitialPlannerConceptsOutput.model_validate(output)
+        response = _bounded_initial_focus(
+            run.raw_claim, V2InitialPlannerConceptsOutput.model_validate(output)
+        )
         # Check lane alignment and executable query uniqueness before settling
         # the model call, so a measured invalid answer can be retried once.
         plan = _assemble_initial_plan(
@@ -363,26 +399,66 @@ def adaptive(
         if d.current(latest) != auth or two_misses(latest.rounds):
             raise Unavailable("stale")
 
+    compiled: list[V2CompiledQueryAction] = []
+
     def validate(output: BaseModel) -> BaseModel:
         answer = SearchAnswer.model_validate(output)
         allowed = {p.gap_id for p in record.brief.priorities}
-        if any(
-            item.gap_id not in allowed or item.provider not in record.brief.providers
-            for item in answer.queries
-        ):
-            raise ValueError("foreign search lane")
+        # Compilation is part of semantic validation. A measured invalid answer
+        # with no usable queries may be retried. Keep independently valid
+        # proposals when a sibling cannot be compiled or authorized.
+        gaps = {g.gap_id: g for g in cp.history.gaps}
+        query_policy = policy(cp)
+        actions = []
+        for i, item in enumerate(answer.queries):
+            if item.gap_id not in allowed or item.provider not in record.brief.providers:
+                continue
+            if item.gap_id not in gaps:
+                raise RuntimeError("search priority lacks its registered gap")
+            key = f"search/{n}/{i}"
+            c = item.concepts
+            query_mode = mode(b, item.provider)
+            try:
+                q = V3ConceptualQuery(
+                    run_id=b.run.run_id,
+                    artifact_id=discovery_id(b.run.run_id, "V3ConceptualQuery", key),
+                    identity_key=key,
+                    required_concepts=tuple(
+                        V2ConceptGroup(concept=g.concept, synonyms=g.aliases)
+                        for g in c.required_concepts
+                    ),
+                    methods=c.methods,
+                    outcomes=c.outcomes,
+                    purpose="gap",
+                    provider=item.provider,
+                    direction=gaps[item.gap_id].direction,
+                    round_number=n,
+                    target_gap_ids=(item.gap_id,),
+                )
+                action = compile_query(
+                    q,
+                    mode=query_mode,
+                    requested_depth=query_policy.metadata_depth,
+                    policy=query_policy,
+                )
+            except IncompatibleRun:
+                raise
+            except ValueError:
+                continue
+            actions.append(action)
+        if not actions:
+            raise ValueError("no executable search proposals")
+        compiled[:] = actions
         return answer
 
-    output = SearchAnswer.model_validate(
-        strategy_attempt(
-            b,
-            request,
-            provider,
-            owner=owner,
-            round_number=n,
-            pre_dispatch=current,
-            validate_output=validate,
-        )
+    strategy_attempt(
+        b,
+        request,
+        provider,
+        owner=owner,
+        round_number=n,
+        pre_dispatch=current,
+        validate_output=validate,
     )
     cp = d.checkpoint()
     hold = next((h for h in cp.budget.holds if h.plan_id == plan_id), None)
@@ -403,34 +479,6 @@ def adaptive(
             )
         )
     current()
-    gaps = {g.gap_id: g for g in cp.history.gaps}
-    compiled = []
-    for i, item in enumerate(output.queries):
-        key = f"search/{n}/{i}"
-        c = item.concepts
-        q = V3ConceptualQuery(
-            run_id=b.run.run_id,
-            artifact_id=discovery_id(b.run.run_id, "V3ConceptualQuery", key),
-            identity_key=key,
-            required_concepts=tuple(
-                V2ConceptGroup(concept=g.concept, synonyms=g.aliases) for g in c.required_concepts
-            ),
-            methods=c.methods,
-            outcomes=c.outcomes,
-            purpose="gap",
-            provider=item.provider,
-            direction=gaps[item.gap_id].direction,
-            round_number=n,
-            target_gap_ids=(item.gap_id,),
-        )
-        compiled.append(
-            compile_query(
-                q,
-                mode=mode(b, item.provider),
-                requested_depth=policy(cp).metadata_depth,
-                policy=policy(cp),
-            )
-        )
     return tuple(compiled)
 
 

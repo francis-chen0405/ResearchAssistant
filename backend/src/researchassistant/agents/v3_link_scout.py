@@ -103,7 +103,7 @@ def capture_link(
     *,
     fallback: V3FirecrawlAdapter | None = None,
 ) -> ServiceResult:
-    """Only a settled Scout retrieve decision can authorize linked capture."""
+    """Linked capture requires a settled, capture-eligible Scout decision."""
     state = journal.read_checkpoint(budget.path, budget.run.run_id)
     action = pursuit.action
     if (

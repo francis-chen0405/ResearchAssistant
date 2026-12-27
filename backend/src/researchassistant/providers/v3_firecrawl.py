@@ -10,7 +10,10 @@ from researchassistant.providers.acquisition import (
     WigoloAcquisitionAdapter,
 )
 from researchassistant.providers.config import FirecrawlConfig
-from researchassistant.providers.firecrawl import FirecrawlAcquisitionAdapter
+from researchassistant.providers.firecrawl import (
+    FirecrawlAcquisitionAdapter,
+    FirecrawlPreDispatchError,
+)
 from researchassistant.providers.normalization import NormalizationError
 from researchassistant.providers.scraper import (
     ScraperProviderError,
@@ -42,18 +45,21 @@ class V3FirecrawlAdapter:
             raise ValueError("Firecrawl capture route changed")
         deadline = monotonic() + request.timeout_seconds
         check_cancelled()
-        preflight = self.primary._preflight(
-            ScrapeRequest(url=request.url, timeout_seconds=request.timeout_seconds)
-        )
+        try:
+            preflight = self.primary._preflight(
+                ScrapeRequest(url=request.url, timeout_seconds=request.timeout_seconds)
+            )
+        except ScraperProviderError as exc:
+            raise FirecrawlPreDispatchError(exc.code, str(exc), retryable=exc.retryable) from exc
         check_cancelled()
         if preflight.media_type != "text/html":
-            raise ScraperProviderError(
+            raise FirecrawlPreDispatchError(
                 AcquisitionFailureCode.UNSUPPORTED,
                 "Firecrawl conversion requires verified HTML",
             )
         remaining = deadline - monotonic()
         if remaining <= 0:
-            raise ScraperTimeoutError("timeout", "capture deadline exceeded", retryable=True)
+            raise FirecrawlPreDispatchError("timeout", "capture deadline exceeded", retryable=True)
         response, markdown = self.firecrawl.scrape_with_markdown(
             ScrapeRequest(
                 url=request.url,

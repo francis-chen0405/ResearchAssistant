@@ -185,7 +185,7 @@ class PubMedSearchAdapter:
         _raise_status(response.status_code)
         try:
             return response.json()
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise SearchProviderError(
                 SearchFailureCode.MALFORMED_RESPONSE, "PubMed returned invalid JSON"
             ) from exc

@@ -103,11 +103,23 @@ def test_invalid_scout_page_settles_without_capture_and_replays(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
-    "count,denied,failed",
-    [(1, False, 0), (2, False, 0), (2, True, 0), (2, False, 1), (2, False, 2)],
+    "count,denied,failed,mixed",
+    [
+        (1, False, 0, False),
+        (2, False, 0, False),
+        (2, True, 0, False),
+        (2, False, 1, False),
+        (2, False, 2, False),
+        (2, False, 0, True),
+    ],
 )
 def test_page_capture_analysis_and_replay(
-    tmp_path: Path, count: int, denied: bool, failed: int, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    count: int,
+    denied: bool,
+    failed: int,
+    mixed: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from test_v3_budget import Adapter
     from test_v3_coordinator import capacity
@@ -142,6 +154,21 @@ def test_page_capture_analysis_and_replay(
                 )
             return AnalysisResponse(
                 assessments=[judgment(fid) for fid, _ in request.input_artifact.findings]
+            )
+
+    class MaybeAndSkipScout(FakeScout):
+        def generate(self, request: LLMRequest) -> ScoutBatch:
+            self.sends += 1
+            return ScoutBatch(
+                run_id=request.run_id,
+                items=tuple(
+                    ScoutItem(
+                        item_id=item.item_id,
+                        decision=ScoutDecision.MAYBE if i == 0 else ScoutDecision.SKIP,
+                        rationale="Needs source inspection" if i == 0 else "Not relevant",
+                    )
+                    for i, item in enumerate(request.input_artifact.candidates)
+                ),
             )
 
     run_id = uuid4()
@@ -216,7 +243,7 @@ def test_page_capture_analysis_and_replay(
                 }
             )
 
-        scout = FakeScout(owner.budget)
+        scout = MaybeAndSkipScout(owner.budget) if mixed else FakeScout(owner.budget)
         model = EmptyExtractor(owner.budget)
         flow = SourceFlow(owner, scout, lambda: model, acquisition, quote)
         from researchassistant.research import v3_source_flow
@@ -256,7 +283,7 @@ def test_page_capture_analysis_and_replay(
                 reserve(work, work_id)
 
             monkeypatch.setattr(flow, "_reserve_capture", limited)
-        expected = count - int(denied) - int(bool(failed))
+        expected = count - int(denied) - int(bool(failed)) - int(mixed)
         first = flow.process_page(search, page, capacity=count)
         assert first.outcome == "settled" and len(first.source_ids) == expected
         assert len(set(first.source_ids)) == expected
@@ -268,6 +295,9 @@ def test_page_capture_analysis_and_replay(
         assert flow._existing_source(target) == assignment
         assert flow.process_page(search, page, capacity=count) == first
         assert len(captures) == expected + int(bool(failed)) and scout.sends == 1
+        if mixed:
+            assert len(captures) == 1
+            assert len(owner.director.checkpoint().assignments) == 1
         assert model.sends == 2 * expected
         assert owner.director.checkpoint().settlements
         from researchassistant.providers.v3_budget import BudgetRebind, BudgetRelease
@@ -292,4 +322,4 @@ def test_page_capture_analysis_and_replay(
         if not denied:
             assert flow.process_page(search, page, capacity=count) == first
             assert scout.sends == model.sends == 0
-            assert len(captures) == count
+            assert len(captures) == count - int(mixed)

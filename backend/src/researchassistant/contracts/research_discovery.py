@@ -212,6 +212,11 @@ class ScoutDecision(StrEnum):
     MAYBE = "maybe"
     SKIP = "skip"
 
+    @property
+    def permits_capture(self) -> bool:
+        """Whether a V3 lead may enter the budgeted capture frontier."""
+        return self in (ScoutDecision.RETRIEVE, ScoutDecision.MAYBE)
+
 
 class ScoutCandidate(StrictModel):
     """Metadata-only Scout input; it intentionally contains no acquired source text."""

@@ -9,7 +9,7 @@ from uuid import UUID, uuid5
 
 from pydantic import Field, model_validator
 
-from researchassistant.contracts.research_discovery import ScoutBatch, ScoutDecision
+from researchassistant.contracts.research_discovery import ScoutBatch
 from researchassistant.contracts.v3_actions import (
     Action,
     ActionHistory,
@@ -629,6 +629,22 @@ class Replay:
         ):
             raise ValueError("normalized page differs from physical receipts")
         record = json.loads(finishes[-1].result_json)
+        if record.get("version") == "v3-page-physical-v2":
+            from researchassistant.providers.v3_page_bindings import (
+                provider_descriptor,
+                results_digest,
+            )
+
+            if record.get("results_sha256_v1") != results_digest(page.results, page.next_cursor):
+                raise ValueError("normalized results differ from physical response")
+            expected_excerpt = fingerprint(page.receipts[0]) if page.receipts else None
+            if (
+                "excerpts_sha256_v1" not in record
+                or record["excerpts_sha256_v1"] != expected_excerpt
+                or (page.provider_name, page.provider_version, page.adapter_version)
+                != provider_descriptor(provider)
+            ):
+                raise ValueError("normalized metadata differs from physical response")
         for parsed in page.receipts:
             if (
                 parsed.sha256,
@@ -666,7 +682,7 @@ class Replay:
         ):
             raise ValueError("discovery run or round limit")
 
-    def _scout_retrieved(self, owner: UUID, index: int, item: UUID) -> bool:
+    def _scout_capture_eligible(self, owner: UUID, index: int, item: UUID) -> bool:
         """Provisional source funding requires the matching completed Scout approval."""
         for start in self.budget.starts.values():
             work = start.quote.work
@@ -675,9 +691,7 @@ class Replay:
             finish = self.budget.finishes.get(start.physical_id)
             if finish and finish.state == "completed" and finish.result_json:
                 batch = ScoutBatch.model_validate_json(finish.result_json)
-                return any(
-                    d.item_id == item and d.decision == ScoutDecision.RETRIEVE for d in batch.items
-                )
+                return any(d.item_id == item and d.decision.permits_capture for d in batch.items)
         return False
 
     def _budget(self, event: BudgetRecord) -> None:
@@ -686,7 +700,10 @@ class Replay:
         if isinstance(event, BudgetHold):
             Plan(priority=event.priority, steps=tuple(q.work for q in event.quotes))
         if isinstance(event, BudgetRebind):
-            Plan(priority=event.hold.priority, steps=tuple(q.work for q in event.hold.quotes))
+            Plan(
+                priority=event.hold.priority,
+                steps=tuple(q.work for q in event.hold.quotes),
+            )
             source = event.source
             opened = next(
                 (
@@ -727,7 +744,7 @@ class Replay:
                     and t.aliases[0] == source.work_id
                     and t.url == capture.request.url
                     and any(
-                        item in batch and self._scout_retrieved(event.origin_id, index, item)
+                        item in batch and self._scout_capture_eligible(event.origin_id, index, item)
                         for index, batch in enumerate(discovery.batches)
                     )
                     for item, t in discovery.targets

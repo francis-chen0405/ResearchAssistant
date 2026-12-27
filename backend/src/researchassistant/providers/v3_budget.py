@@ -259,13 +259,21 @@ class BudgetFinish(BudgetEvent):
     # Omit absent diagnostics so historic receipt hashes remain stable.
     validation_code: (
         Literal[
-            "malformed_json", "schema_validation_failure", "truncated_output", "semantic_validation"
+            "malformed_json",
+            "schema_validation_failure",
+            "truncated_output",
+            "semantic_validation",
         ]
         | None
     ) = Field(default=None, exclude_if=lambda value: value is None)
     validation_field: str | None = Field(
-        default=None, pattern=r"^[a-zA-Z_][a-zA-Z_0-9]{0,63}$", exclude_if=lambda v: v is None
+        default=None,
+        pattern=r"^[a-zA-Z_][a-zA-Z_0-9]{0,63}$",
+        exclude_if=lambda v: v is None,
     )
+    # Older receipts retained the full exposure for pre-dispatch failures.
+    # An explicit marker preserves their replay semantics.
+    no_dispatch_charge: Literal[True] | None = Field(default=None, exclude_if=lambda v: v is None)
     usage: ModelUsageMetadata | None = None
     service_cost_usd: ExactUSD | None = None
     outcome: Outcome | None = None
@@ -273,6 +281,22 @@ class BudgetFinish(BudgetEvent):
     capture: CaptureReceipt | None = Field(default=None, exclude_if=lambda v: v is None)
     unusable_results: int = Field(default=0, ge=0)
     usable_results: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def no_dispatch_is_unbilled(self) -> Self:
+        if self.no_dispatch_charge and (
+            self.state != "pre_dispatch_failure"
+            or self.usage is not None
+            or self.service_cost_usd not in (None, ZERO)
+            or self.result_json is not None
+            or self.capture is not None
+            or self.unusable_results
+            or self.usable_results is not None
+            or self.outcome is not None
+            and self.outcome.state != "pre_dispatch_failure"
+        ):
+            raise ValueError("invalid no-dispatch receipt")
+        return self
 
 
 class BudgetRelease(BudgetEvent):
@@ -772,7 +796,9 @@ class BudgetLedger:
             raise ValueError("only pages have unusable search results")
         if event.state == "unknown":
             self.unknown.add(pid)
-        if not measured(start, event):
+        if event.no_dispatch_charge:
+            subtract(self.committed, w.resources())
+        elif not measured(start, event):
             self.unmeasured.add(pid)
         else:
             actual = w.resources()

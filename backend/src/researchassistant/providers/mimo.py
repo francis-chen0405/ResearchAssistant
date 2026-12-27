@@ -148,6 +148,7 @@ class MimoProviderError(RuntimeError):
         request_id: str | None = None,
         retry_after_seconds: float | None = None,
         capacity_overload: bool = False,
+        pre_dispatch: bool = False,
     ) -> None:
         super().__init__(message)
         self.code = code
@@ -156,6 +157,7 @@ class MimoProviderError(RuntimeError):
         self.request_id = request_id
         self.retry_after_seconds = retry_after_seconds
         self.capacity_overload = capacity_overload
+        self.pre_dispatch = pre_dispatch
 
 
 class MimoCallMetadata(StrictModel):
@@ -325,7 +327,8 @@ class XiaomiMimoAdapter:
                 check_deadline()
                 declared = response.headers.get("content-length")
                 if declared is not None and (
-                    not declared.isascii()
+                    len(declared) > 20
+                    or not declared.isascii()
                     or not declared.isdecimal()
                     or int(declared) > MAX_MODEL_RESPONSE_BYTES
                 ):
@@ -398,6 +401,7 @@ class XiaomiMimoAdapter:
                     else "the conservative direct MiMo reservation exceeds the call ceiling"
                 ),
                 retryable=False,
+                pre_dispatch=True,
             )
         started = time.monotonic()
         try:
@@ -473,7 +477,7 @@ class XiaomiMimoAdapter:
             )
         try:
             raw_output = json.loads(content)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise MimoProviderError(
                 MimoFailureCode.MALFORMED_JSON,
                 f"{self._provider_label} content was not one complete JSON value",
@@ -1051,7 +1055,7 @@ def _deadline_for(
 def _json_object(response: httpx.Response, *, provider_label: str) -> dict[str, Any]:
     try:
         body = response.json()
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise _malformed(f"{provider_label} success response was not valid JSON") from exc
     if not isinstance(body, dict):
         raise _malformed(f"{provider_label} success response was not an object")

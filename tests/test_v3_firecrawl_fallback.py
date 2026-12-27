@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
@@ -26,7 +27,9 @@ from researchassistant.research.v2_orchestrator import _v3_budget_scope
 from researchassistant.storage.v3_transactions import append, read_checkpoint
 
 
-@pytest.mark.parametrize("failure", [None, "timeout", "connection", "forbidden", "key"])
+@pytest.mark.parametrize(
+    "failure", [None, "timeout", "connection", "forbidden", "key", "preflight_timeout"]
+)
 def test_firecrawl_is_separately_admitted_once_and_replayed(
     tmp_path: Path, failure: str | None
 ) -> None:
@@ -47,8 +50,12 @@ def test_firecrawl_is_separately_admitted_once_and_replayed(
         update={"budgets": config.budgets.model_copy(update={"acquisition_budgets": acquisition})}
     )
     calls = []
+    source_calls = []
 
-    def source(_: httpx.Request) -> httpx.Response:
+    def source(request: httpx.Request) -> httpx.Response:
+        source_calls.append(request)
+        if failure == "preflight_timeout" and len(source_calls) > 1:
+            raise httpx.ReadTimeout("source preflight timed out", request=request)
         if failure == "forbidden":
             return httpx.Response(403)
         return httpx.Response(
@@ -90,7 +97,7 @@ def test_firecrawl_is_separately_admitted_once_and_replayed(
     fire = FirecrawlAcquisitionAdapter(
         fire_config,
         client=httpx.Client(
-            base_url="https://firecrawl.invalid", transport=httpx.MockTransport(firecrawl)
+            base_url=fire_config.base_url, transport=httpx.MockTransport(firecrawl)
         ),
         host_resolver=resolve,
     )
@@ -119,14 +126,27 @@ def test_firecrawl_is_separately_admitted_once_and_replayed(
             ),
         )
         assert budget.choose((Plan(priority="capture", steps=(work,)),), plan_id=uuid4()).hold
-        if failure in {"forbidden", "key"}:
+        if failure is None:
+            foreign = Mock(spec=V3FirecrawlAdapter)
+            foreign.primary = object()
+            with pytest.raises(ValueError, match="different primary adapter"):
+                capture_source(budget, work, primary, request, fallback=foreign)
+            assert not read_checkpoint(path, run_id).budget.starts
+        if failure in {"forbidden", "key", "preflight_timeout"}:
             result = capture_source(budget, work, primary, request, fallback=fallback)
             assert result.state == "failed"
             assert result.result_json == (
-                "inaccessible" if failure == "forbidden" else "authentication_failure"
+                "inaccessible"
+                if failure == "forbidden"
+                else "timeout"
+                if failure == "preflight_timeout"
+                else "authentication_failure"
             )
             assert capture_source(budget, work, primary, request, fallback=fallback) == result
             assert len(calls) == int(failure == "key")
+            if failure == "preflight_timeout":
+                assert result.cost_usd == 0
+                assert not read_checkpoint(path, run_id).budget.unresolved
             return
         if failure:
             with pytest.raises(AdmissionDenied) as blocked:

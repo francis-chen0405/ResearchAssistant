@@ -347,6 +347,7 @@ class Director:
 
         auth = None
         reason: Failure | None = None
+        frozen_pursuits = self.checkpoint().pursuits
 
         def validate(output: BaseModel) -> BaseModel:
             decision = DirectorDecision.model_validate(output)
@@ -356,6 +357,16 @@ class Director:
                 raise ValueError("unsupplied objective or override")
             if decision.extension and not decision.override_id:
                 raise ValueError("extension requires an eligible action")
+            extension_kind = next(
+                (
+                    "trace" if p.relation == "original" else "citation"
+                    for p in frozen_pursuits
+                    if p.lead.key == decision.override_id and p.status in {"depth", "quota"}
+                ),
+                None,
+            )
+            if decision.extension != extension_kind:
+                raise ValueError("linked override requires the matching extension kind")
             return decision
 
         try:
@@ -400,8 +411,6 @@ class Director:
             reason = exc.reason
             if isinstance(exc.__cause__, AdmissionDenied):
                 self.blocked_resource = exc.__cause__.reason.resource
-        except ValueError:
-            reason = "invalid"
         result = ReviewResult(
             review_id=rid,
             authorization=None if reason else auth,

@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from researchassistant.common.money import ExactUSD
 from researchassistant.common.retrieval import LocalSearch
 from researchassistant.contracts.v3_capture import CaptureReceipt
-from researchassistant.contracts.v3_common import V3Model, digest
+from researchassistant.contracts.v3_common import IncompatibleRun, V3Model, digest
 from researchassistant.contracts.v3_evidence import Attempt, Outcome
 from researchassistant.contracts.v3_run import V3Run
 from researchassistant.providers.acquisition import CaptureControls, capture_controls
@@ -92,8 +92,11 @@ def _failure_state(
     if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)) or (
         isinstance(exc, MimoProviderError)
         and (
-            isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
-            or exc.code == MimoFailureCode.BUDGET
+            isinstance(
+                exc.__cause__,
+                (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout),
+            )
+            or exc.pre_dispatch
         )
     ):
         return "pre_dispatch_failure"
@@ -102,7 +105,11 @@ def _failure_state(
         and exc.retryable
         and has_usage
         and exc.code
-        in {MimoFailureCode.MALFORMED_JSON, MimoFailureCode.SCHEMA, MimoFailureCode.TRUNCATED}
+        in {
+            MimoFailureCode.MALFORMED_JSON,
+            MimoFailureCode.SCHEMA,
+            MimoFailureCode.TRUNCATED,
+        }
     ):
         return "invalid_output"
     return "unknown"
@@ -198,9 +205,14 @@ class RunBudget:
         )
 
     @contextmanager
-    def _transaction(self) -> Iterator[tuple[sqlite3.Connection | journal.Transaction, Replay]]:
+    def _transaction(
+        self,
+    ) -> Iterator[tuple[sqlite3.Connection | journal.Transaction, Replay]]:
         self.scheduler.check_cancelled()
-        with self._lock, journal.budget_transaction(self.path, self.run) as (conn, replay):
+        with (
+            self._lock,
+            journal.budget_transaction(self.path, self.run) as (conn, replay),
+        ):
             self.scheduler.check_cancelled()
             ledger = replay.budget
             if ledger.unknown or ledger.inflight - self._active:
@@ -258,7 +270,10 @@ class RunBudget:
                     rejected.append(blocked)
                     continue
                 hold = BudgetHold(
-                    run=self.run.ref, plan_id=plan_id, priority=plan.priority, quotes=quotes
+                    run=self.run.ref,
+                    plan_id=plan_id,
+                    priority=plan.priority,
+                    quotes=quotes,
                 )
                 journal.publish(conn, replay, hold, self.clock())
                 return Decision(hold=hold, rejected=tuple(rejected), additional=additional)
@@ -367,7 +382,12 @@ class RunBudget:
     ) -> BaseModel | None:
         """Return a saved response; a started call is never sent again."""
         work = self.model_work(
-            request, owner=owner, round_number=round_number, size=size, index=index, number=number
+            request,
+            owner=owner,
+            round_number=round_number,
+            size=size,
+            index=index,
+            number=number,
         )
         self.scheduler.check_cancelled()
         with self._lock, journal.budget_transaction(self.path, self.run) as (_, replay):
@@ -375,7 +395,7 @@ class RunBudget:
             if start is None:
                 return None
             if start.quote.work != work:
-                raise ValueError("changed saved model request")
+                raise IncompatibleRun("changed saved model request")
             finish = replay.budget.finishes.get(start.physical_id)
             if finish is None or finish.state == "unknown":
                 raise ReplayFailure("unknown")
@@ -446,6 +466,9 @@ class RunBudget:
                             else None,
                             validation_field=_validation_field(exc.__cause__, request)
                             if state == "invalid_output"
+                            else None,
+                            no_dispatch_charge=True
+                            if state == "pre_dispatch_failure" and usage is None
                             else None,
                             usage=usage,
                             outcome=Outcome(attempt=attempt, state=state) if attempt else None,
@@ -520,6 +543,9 @@ class RunBudget:
                             run=self.run.ref,
                             physical_id=start.physical_id,
                             state=result.state,
+                            no_dispatch_charge=True
+                            if result.state == "pre_dispatch_failure" and result.cost_usd == 0
+                            else None,
                             service_cost_usd=result.cost_usd,
                             unusable_results=result.unusable_results,
                             usable_results=result.usable_results,

@@ -16,7 +16,12 @@ from researchassistant.agents.v3_link_scout import (
     linked_scout_input,
     prepare_link_scout,
 )
-from researchassistant.contracts.research_discovery import ScoutCandidate
+from researchassistant.contracts.research_discovery import (
+    ScoutBatch,
+    ScoutCandidate,
+    ScoutDecision,
+    ScoutItem,
+)
 from researchassistant.contracts.scraping import ScrapeRequest
 from researchassistant.contracts.v3_common import fingerprint
 from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
@@ -47,7 +52,23 @@ def test_link_input_uses_existing_scout_shape() -> None:
         linked_scout_input(link, value.settings.directions, value.raw_claim, (candidate,) * 7)
 
 
-def test_link_scout_capture_replay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "decision", [ScoutDecision.RETRIEVE, ScoutDecision.MAYBE, ScoutDecision.SKIP]
+)
+def test_link_scout_capture_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decision: ScoutDecision
+) -> None:
+    class DecisionScout(FakeScout):
+        def generate(self, request):
+            self.sends += 1
+            return ScoutBatch(
+                run_id=request.run_id,
+                items=tuple(
+                    ScoutItem(item_id=item.item_id, decision=decision, rationale="Fixture decision")
+                    for item in request.input_artifact.candidates
+                ),
+            )
+
     path, run_id = tmp_path / "link.db", uuid4()
     calls = []
 
@@ -97,8 +118,13 @@ def test_link_scout_capture_replay(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         )
         with pytest.raises(ValueError, match="settled Scout"):
             capture_link(b, pursuit, work, adapter, request)
-        fake = FakeScout(b)
+        fake = DecisionScout(b)
         scout_batch(b, scout, 0, fake)
+        if decision == ScoutDecision.SKIP:
+            with pytest.raises(ValueError, match="settled Scout"):
+                capture_link(b, pursuit, work, adapter, request)
+            assert not calls
+            return
         assert b.choose((Plan(priority="capture", steps=(work,)),), plan_id=uuid4()).hold
         first = capture_link(b, pursuit, work, adapter, request)
         assert first.capture

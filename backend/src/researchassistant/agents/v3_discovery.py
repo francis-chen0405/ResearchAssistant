@@ -31,7 +31,6 @@ from researchassistant.contracts.models import (
 from researchassistant.contracts.research_discovery import (
     NormalizedDiscoveryItem,
     ScoutBatch,
-    ScoutDecision,
     V2ScoutRequest,
 )
 from researchassistant.contracts.v3_common import IncompatibleRun, digest, fingerprint
@@ -64,6 +63,10 @@ from researchassistant.storage import v3_transactions as journal
 class ScoutWork:
     plan: DiscoveryPlan | LinkedDiscoveryPlan
     requests: tuple[LLMRequest, ...]
+
+
+class ScoutTerminalFailure(IncompatibleRun):
+    """A frozen Scout request was never dispatched and cannot be repeated."""
 
 
 def _texts(item: NormalizedDiscoveryItem, pages: Sequence[ExcerptReceipt]) -> tuple[str, ...]:
@@ -541,6 +544,8 @@ def scout_batch(
             )
             if done and done.state == "completed" and done.result_json:
                 return _validated(request, ScoutBatch.model_validate_json(done.result_json))
+            if done and done.state == "pre_dispatch_failure":
+                raise ScoutTerminalFailure("Scout request failed before dispatch")
             if (
                 done
                 and done.state == "invalid_output"
@@ -560,8 +565,7 @@ def scout_batch(
                 number=number,
                 validate_output=lambda output: _validated(request, output),
                 count_usable=lambda output: sum(
-                    item.decision == ScoutDecision.RETRIEVE
-                    for item in _validated(request, output).items
+                    item.decision.permits_capture for item in _validated(request, output).items
                 ),
             )
         except Exception:
@@ -587,10 +591,10 @@ def scout_batch(
 def scout_batch_for_source(
     budget: RunBudget, work: ScoutWork, index: int, provider: LLMProvider
 ) -> ScoutBatch | None:
-    """Isolate only a verified, terminal invalid response for this frozen batch."""
+    """Isolate verified local failures for this frozen batch without resending."""
     try:
         return scout_batch(budget, work, index, provider)
-    except (ValueError, MimoProviderError):
+    except (ValueError, MimoProviderError) as exc:
         state = journal.read_checkpoint(budget.path, budget.run.run_id)
         plan = work.plan
         if (
@@ -623,6 +627,14 @@ def scout_batch_for_source(
             raise
         last = starts[-1]
         finish = next((f for f in state.budget.finishes if f.physical_id == last.physical_id), None)
+        if (
+            finish
+            and finish.state == "pre_dispatch_failure"
+            and isinstance(exc, (MimoProviderError, ScoutTerminalFailure))
+        ):
+            # The ledger proves the request did not reach the provider. Other
+            # batches remain useful, and this frozen batch must not be resent.
+            return None
         if (
             finish
             and finish.state == "invalid_output"

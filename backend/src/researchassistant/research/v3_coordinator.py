@@ -23,7 +23,7 @@ from researchassistant.contracts.model_contracts import DiscoveryProvider
 from researchassistant.contracts.research_planning import V2RoundOneSearchQuery
 from researchassistant.contracts.scraping import ScrapeRequest
 from researchassistant.contracts.v3_actions import Action, Assignment, SourceRef
-from researchassistant.contracts.v3_common import fingerprint
+from researchassistant.contracts.v3_common import IncompatibleRun, fingerprint
 from researchassistant.contracts.v3_director import (
     Opportunities,
     ReviewIntent,
@@ -110,8 +110,8 @@ class RoundCoordinator:
         except V2CancellationRequested:
             self.stop("cancelled", "Cancelled during planning")
             raise
-        except ValueError:
-            self.stop("invalid", "Planning input or response failed validation")
+        except IncompatibleRun:
+            raise
         except StrategyFailure as exc:
             if (
                 exc.reason == "budget"
@@ -119,6 +119,11 @@ class RoundCoordinator:
                 and self.director.opportunities(self.director.checkpoint()).pending
             ):
                 self.deferred_budget = True
+                return None
+            if not first and exc.reason == "invalid":
+                # An exhausted follow-up cannot authorize more searches.
+                # Existing work can still settle and release verified evidence.
+                self.stop("no_path", "Search Agent could not produce an executable query")
                 return None
             self.stop(
                 exc.reason,
@@ -226,13 +231,16 @@ class RoundCoordinator:
                         # Independent pages can still produce evidence or free
                         # reservations. Revisit strategy at the settled frontier.
                         return None
+                    if last.rejected == "invalid":
+                        # Exhausted model validation cannot authorize new work.
+                        # A settled evidence frontier can still be released.
+                        self.stop("no_path", "Research Director could not produce a valid decision")
+                        return None
                     resource = self.director.blocked_resource
                     self.stop(
                         last.rejected,
                         f"Director blocked by {resource}"
                         if last.rejected == "budget" and resource
-                        else "Director response failed validation"
-                        if last.rejected == "invalid"
                         else "Director review unsuccessful",
                     )
                 return None

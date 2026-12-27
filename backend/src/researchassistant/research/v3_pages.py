@@ -14,17 +14,32 @@ import httpx
 
 from researchassistant.common.money import parse_exact_usd
 from researchassistant.contracts.model_contracts import DiscoveryProvider
-from researchassistant.contracts.search import SearchRequest, SearchResponse, SearchResult
+from researchassistant.contracts.search import (
+    SearchRequest,
+    SearchResponse,
+    SearchResult,
+)
 from researchassistant.contracts.v3_actions import Action
 from researchassistant.contracts.v3_common import digest, fingerprint
 from researchassistant.contracts.v3_discovery import NormalizedPage
 from researchassistant.contracts.v3_excerpts import ExcerptReceipt
-from researchassistant.providers.discovery_transport import RequestKind, observe_physical_requests
+from researchassistant.providers.discovery_transport import (
+    RequestKind,
+    observe_physical_requests,
+)
 from researchassistant.providers.query_prices import request_cost
-from researchassistant.providers.search import SearchProviderError, page_parameters
+from researchassistant.providers.search import (
+    SearchFailureCode,
+    SearchProviderError,
+    page_parameters,
+)
 from researchassistant.providers.v3_admission import RunBudget, ServiceResult
 from researchassistant.providers.v3_budget import ServiceBound, Work
-from researchassistant.providers.v3_excerpts import optional_request_fields, parse_excerpts
+from researchassistant.providers.v3_excerpts import (
+    optional_request_fields,
+    parse_excerpts,
+)
+from researchassistant.providers.v3_page_bindings import physical_results_digest
 from researchassistant.storage.v3_transactions import append, read_checkpoint
 
 
@@ -51,7 +66,11 @@ class PageResult:
 def ordered_pages(requests: Sequence[SearchRequest]) -> tuple[SearchRequest, ...]:
     """Visit every eligible first page before any deeper page, preserving input order."""
     keys = [
-        (r.provider, r.compiled_query.fingerprint if r.compiled_query else None, r.page_number)
+        (
+            r.provider,
+            r.compiled_query.fingerprint if r.compiled_query else None,
+            r.page_number,
+        )
         for r in requests
     ]
     if len(set(keys)) != len(keys):
@@ -96,12 +115,19 @@ def _extras(budget: RunBudget, provider: str) -> dict[str, object]:
 
 
 def page_work(
-    budget: RunBudget, action: Action, request: SearchRequest, kind: RequestKind = "primary"
+    budget: RunBudget,
+    action: Action,
+    request: SearchRequest,
+    kind: RequestKind = "primary",
 ) -> Work:
     """Build the provider hold; the concrete physical hash is repriced on dispatch."""
     # Verified standard Search fields have no separate Contents charge.
     price = request_cost(request.provider, request.limit)
-    planned = [request.model_dump(mode="json"), kind, _extras(budget, request.provider.value)]
+    planned = [
+        request.model_dump(mode="json"),
+        kind,
+        _extras(budget, request.provider.value),
+    ]
     bound = ServiceBound(
         provider=request.provider.value,
         request_sha256=digest(json.dumps(planned, sort_keys=True, separators=(",", ":"))),
@@ -207,15 +233,26 @@ class _Observer:
             if found.quote.work != work:
                 raise ValueError("changed physical page")
             finish = next(
-                (f for f in checkpoint.budget.finishes if f.physical_id == found.physical_id), None
+                (f for f in checkpoint.budget.finishes if f.physical_id == found.physical_id),
+                None,
             )
-            if (
-                finish is None
-                or finish.state != "completed"
-                or not self.retention
-                or not finish.result_json
-            ):
-                raise ValueError("page cannot be replayed from retained bytes")
+            if finish is None or finish.state == "unknown":
+                # The coordinator checks the durable ledger before closing the
+                # action. An unresolved physical call must never be repeated.
+                raise SearchProviderError("Discovery request outcome is unresolved")
+            if finish.state != "completed" or not self.retention:
+                # A settled page without retained bytes cannot be reconstructed.
+                # Do not close an action while its assigned children still need
+                # the source worker to drain them.
+                if any(
+                    self.action.action_id in a.origin_ids
+                    and a.source.source_id not in checkpoint.completed_sources
+                    for a in checkpoint.assignments
+                ):
+                    raise ValueError("unretained page has unfinished source work")
+                raise SearchProviderError("Discovery response was not retained")
+            if not finish.result_json:
+                raise ValueError("completed page lacks its receipt")
             saved = json.loads(finish.result_json)
             if saved.get("version") != "v3-page-physical-v1" or not isinstance(
                 saved.get("body"), str
@@ -247,9 +284,18 @@ class _Observer:
             def transport(_: ServiceBound) -> ServiceResult:
                 try:
                     result = send()
-                except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
+                except (
+                    httpx.ConnectError,
+                    httpx.ConnectTimeout,
+                    httpx.PoolTimeout,
+                ) as exc:
                     errors.append(exc)
                     return ServiceResult(state="pre_dispatch_failure", cost_usd=Decimal(0))
+                except (httpx.HTTPError, SearchProviderError) as exc:
+                    # A read failure or rejected streamed response may follow
+                    # dispatch. Persist the uncertainty before returning control.
+                    errors.append(exc)
+                    return ServiceResult(state="unknown")
                 held.append(result)
                 raw = result.content
                 record = {
@@ -264,15 +310,31 @@ class _Observer:
                     "parser_version": "discovery-excerpts-v1",
                     "parser_status": "not_applicable",
                 }
+                if _flag(self.budget, request.provider.value, "normalized_v1") and (
+                    request.provider is not DiscoveryProvider.PUBMED or request_kind == "metadata"
+                ):
+                    # A digest of the actual normalized results prevents a later
+                    # checkpoint from substituting URLs or metadata for this response.
+                    record["version"] = "v3-page-physical-v2"
+                    record["results_sha256_v1"] = physical_results_digest(
+                        request, raw, pubmed_ids=self.ids
+                    )
+                if record["version"] == "v3-page-physical-v2":
+                    record["excerpts_sha256_v1"] = None
                 usable = None
                 if has_excerpts:
                     receipt = parse(result)
                     self.receipts.append(receipt)
                     record["parser_version"] = receipt.parser_version
                     record["parser_status"] = receipt.status
+                    if record["version"] == "v3-page-physical-v2":
+                        record["excerpts_sha256_v1"] = fingerprint(receipt)
                     if receipt.status in {"ok", "empty"}:
                         usable = len(receipt.records)
-                    if request.provider in {DiscoveryProvider.BRAVE, DiscoveryProvider.EXA}:
+                    if request.provider in {
+                        DiscoveryProvider.BRAVE,
+                        DiscoveryProvider.EXA,
+                    }:
                         record["extra_status"] = (
                             "metadata_only"
                             if not (extras.get("contents") or extras.get("extra_snippets"))
@@ -282,7 +344,10 @@ class _Observer:
                         )
                 actual = Decimal(0) if price == 0 else None
                 record["optional_premium_usd"] = "0"
-                if request.provider in {DiscoveryProvider.EXA, DiscoveryProvider.OPENALEX}:
+                if request.provider in {
+                    DiscoveryProvider.EXA,
+                    DiscoveryProvider.OPENALEX,
+                }:
                     try:
                         body = json.loads(raw, parse_float=Decimal)
                         reported = parse_exact_usd(
@@ -312,7 +377,15 @@ class _Observer:
 
             outcome = self.budget.dispatch_service(work, concrete=concrete, send=transport)
             if outcome.state == "unknown":
-                raise ValueError("provider charge outside verified bound")
+                if errors:
+                    raise errors[0]
+                # Preserve the unknown receipt. The coordinator handles provider
+                # failures by checking that receipt before deciding whether any
+                # further work may be admitted.
+                raise SearchProviderError(
+                    SearchFailureCode.PERMANENT_FAILURE,
+                    "provider charge outside verified bound",
+                )
             if errors:
                 raise errors[0]
             response = held[0]

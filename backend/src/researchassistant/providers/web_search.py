@@ -160,39 +160,14 @@ class WebSearchAdapter:
         _raise_status(provider, response.status_code)
         try:
             records = web_result_records(provider, response.json())
-        except ValueError:
+        except (ValueError, RecursionError):
             records = None
         if records is None:
             raise SearchProviderError(
                 SearchFailureCode.MALFORMED_RESPONSE,
                 f"{provider.value} returned invalid results",
             )
-        results: list[SearchResult] = []
-        seen: set[str] = set()
-        for rank, item in enumerate(records[: request.limit], start=1):
-            if not isinstance(item, dict):
-                continue
-            url = item.get(endpoint.url_field)
-            if not isinstance(url, str) or url in seen:
-                continue
-            title, snippet = item.get("title"), item.get(endpoint.snippet_field)
-            try:
-                result = SearchResult(
-                    original_url=url,
-                    title=title if isinstance(title, str) else "",
-                    snippet=snippet if isinstance(snippet, str) else None,
-                    rank=rank,
-                    metadata=SearchDiscoveryMetadata(
-                        engine=provider.value,
-                        provider_page=1,
-                        raw_provider_rank=rank,
-                        category="general_web",
-                    ),
-                )
-            except ValidationError:
-                continue
-            results.append(result)
-            seen.add(url)
+        results = _parse_results(records, request, provider, endpoint)
         return SearchResponse(
             results=results,
             provider_name=provider.value,
@@ -225,3 +200,38 @@ def _raise_status(provider: DiscoveryProvider, status: int) -> None:
             SearchFailureCode.TRANSIENT_OUTAGE,
         },
     )
+
+
+def _parse_results(
+    records: list,
+    request: SearchRequest,
+    provider: DiscoveryProvider,
+    endpoint: _Endpoint,
+) -> list[SearchResult]:
+    results: list[SearchResult] = []
+    seen: set[str] = set()
+    for rank, item in enumerate(records[: request.limit], start=1):
+        if not isinstance(item, dict):
+            continue
+        url = item.get(endpoint.url_field)
+        if not isinstance(url, str) or url in seen:
+            continue
+        title, snippet = item.get("title"), item.get(endpoint.snippet_field)
+        try:
+            result = SearchResult(
+                original_url=url,
+                title=title if isinstance(title, str) else "",
+                snippet=snippet if isinstance(snippet, str) else None,
+                rank=rank,
+                metadata=SearchDiscoveryMetadata(
+                    engine=provider.value,
+                    provider_page=1,
+                    raw_provider_rank=rank,
+                    category="general_web",
+                ),
+            )
+        except ValidationError:
+            continue
+        results.append(result)
+        seen.add(url)
+    return results

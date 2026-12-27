@@ -156,12 +156,14 @@ class ExaSearchAdapter:
             ) from exc
         except httpx.HTTPError as exc:
             raise SearchProviderError(
-                SearchFailureCode.CONNECTION, "Exa search connection failed", retryable=True
+                SearchFailureCode.CONNECTION,
+                "Exa search connection failed",
+                retryable=True,
             ) from exc
         _raise_status(response.status_code)
         try:
             body = response.json()
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise SearchProviderError(
                 SearchFailureCode.MALFORMED_RESPONSE, "Exa returned invalid JSON"
             ) from exc
@@ -169,37 +171,11 @@ class ExaSearchAdapter:
             raise SearchProviderError(
                 SearchFailureCode.MALFORMED_RESPONSE, "Exa response omitted results"
             )
-        results: list[SearchResult] = []
-        seen: set[str] = set()
-        for index, item in enumerate(body["results"], start=1):
-            if not isinstance(item, dict) or not isinstance(item.get("url"), str):
-                continue
-            url = item["url"]
-            if url in seen:
-                continue
-            try:
-                result = SearchResult(
-                    original_url=url,
-                    title=item.get("title") if isinstance(item.get("title"), str) else "",
-                    rank=index,
-                    metadata=SearchDiscoveryMetadata(
-                        engine="exa",
-                        provider_page=request.page_number,
-                        raw_provider_rank=index,
-                        published_at=_string_or_none(item.get("publishedDate")),
-                        display_url=url,
-                        author=_string_or_none(item.get("author")),
-                    ),
-                )
-            except ValidationError:
-                continue
-            results.append(result)
-            seen.add(url)
-            if len(results) >= request.limit:
-                break
+        results = _parse_results(body["results"], request)
         if not results:
             raise SearchProviderError(
-                SearchFailureCode.EMPTY_RESULTS, "Exa returned no valid discovery results"
+                SearchFailureCode.EMPTY_RESULTS,
+                "Exa returned no valid discovery results",
             )
         return SearchResponse(
             results=results,
@@ -247,3 +223,35 @@ def _raise_status(status: int) -> None:
     else:
         code, retryable = SearchFailureCode.PERMANENT_FAILURE, False
     raise SearchProviderError(code, f"Exa search failed with HTTP {status}", retryable=retryable)
+
+
+def _parse_results(items: list, request: SearchRequest) -> list[SearchResult]:
+    results: list[SearchResult] = []
+    seen: set[str] = set()
+    for index, item in enumerate(items, start=1):
+        if not isinstance(item, dict) or not isinstance(item.get("url"), str):
+            continue
+        url = item["url"]
+        if url in seen:
+            continue
+        try:
+            result = SearchResult(
+                original_url=url,
+                title=item.get("title") if isinstance(item.get("title"), str) else "",
+                rank=index,
+                metadata=SearchDiscoveryMetadata(
+                    engine="exa",
+                    provider_page=request.page_number,
+                    raw_provider_rank=index,
+                    published_at=_string_or_none(item.get("publishedDate")),
+                    display_url=url,
+                    author=_string_or_none(item.get("author")),
+                ),
+            )
+        except ValidationError:
+            continue
+        results.append(result)
+        seen.add(url)
+        if len(results) >= request.limit:
+            break
+    return results

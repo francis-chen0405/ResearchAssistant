@@ -3,7 +3,7 @@
 from decimal import Decimal
 from uuid import uuid5
 
-from researchassistant.contracts.research_discovery import ScoutBatch, ScoutDecision
+from researchassistant.contracts.research_discovery import ScoutBatch
 from researchassistant.contracts.scraping import ScrapeRequest
 from researchassistant.contracts.v3_actions import Action
 from researchassistant.contracts.v3_capture import (
@@ -16,6 +16,7 @@ from researchassistant.contracts.v3_capture import (
 )
 from researchassistant.contracts.v3_common import fingerprint
 from researchassistant.providers.acquisition import AcquisitionFailureCode, WigoloAcquisitionAdapter
+from researchassistant.providers.firecrawl import FirecrawlPreDispatchError
 from researchassistant.providers.scraper import ScraperProviderError
 from researchassistant.providers.v3_admission import (
     AdmissionDenied,
@@ -37,6 +38,8 @@ def capture_source(
     fallback: V3FirecrawlAdapter | None = None,
 ) -> ServiceResult:
     """The dated snapshot and service charge commit atomically before downstream Probe."""
+    if fallback is not None and fallback.primary is not adapter:
+        raise ValueError("fallback belongs to a different primary adapter")
     run = budget.run
     inputs = adapter.capture_input(request, run.raw_claim)
     bound = work.bound
@@ -62,12 +65,10 @@ def capture_source(
     if linked:
         if work.index or request.url != linked.target.location:
             raise ValueError("unowned linked capture")
-        require_retrieve(state, linked.action)
+        require_capture_eligible(state, linked.action)
     result = _dispatch_capture(budget, work, inputs, adapter)
     if fallback is None or result.state != "failed" or not result.result_json:
         return result
-    if fallback.primary is not adapter:
-        raise ValueError("fallback belongs to a different primary adapter")
     try:
         failure = CaptureFailure.model_validate_json(result.result_json)
     except ValueError:
@@ -173,6 +174,9 @@ def _dispatch_capture(
         cost = Decimal(0) if not bound.max_cost_usd else None
         try:
             result = adapter.capture(inputs, check_cancelled=budget.scheduler.check_cancelled)
+        except FirecrawlPreDispatchError as exc:
+            # The independently verified source failed before any paid request.
+            return ServiceResult(state="failed", cost_usd=Decimal(0), result_json=exc.code)
         except ScraperProviderError as exc:
             if isinstance(adapter, V3FirecrawlAdapter) and exc.code in {
                 AcquisitionFailureCode.TIMEOUT,
@@ -234,7 +238,7 @@ def _unknown_transport() -> AdmissionDenied:
     )
 
 
-def require_retrieve(state: Checkpoint, action: Action) -> None:
+def require_capture_eligible(state: Checkpoint, action: Action) -> None:
     """No direct or alternate caller can bypass a linked work's Scout decision."""
     plan = next((p for p in state.linked if p.owner == action.action_id), None)
     if not plan or plan.batches != ((action.action_id,),):
@@ -261,7 +265,7 @@ def require_retrieve(state: Checkpoint, action: Action) -> None:
                 result.run_id == state.identity.run_id
                 and len(result.items) == 1
                 and result.items[0].item_id == action.action_id
-                and result.items[0].decision == ScoutDecision.RETRIEVE
+                and result.items[0].decision.permits_capture
             )
     if not approved:
-        raise ValueError("linked capture requires a settled Scout retrieve decision")
+        raise ValueError("linked capture requires a settled Scout capture-eligible decision")

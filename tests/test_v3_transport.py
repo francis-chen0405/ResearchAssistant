@@ -35,6 +35,7 @@ from researchassistant.providers.v2_factory import (
     V2ProductionFactoryConfig,
     build_v2_production_bundle,
 )
+from researchassistant.providers.v3_admission import _failure_state
 
 
 def _config(option: V3ModelOption, *, output: int = 8192) -> MimoChoiceConfig | OpenAIChoiceConfig:
@@ -115,7 +116,70 @@ def test_v3_budget_blocks_before_transport(model: str) -> None:
         with pytest.raises(MimoProviderError) as exc:
             adapter.generate(request)
         assert exc.value.code is MimoFailureCode.BUDGET
+        assert _failure_state(exc.value, False) == "pre_dispatch_failure"
     assert sends == []
+
+
+@pytest.mark.parametrize("measured", [False, True])
+def test_post_response_budget_violation_keeps_exposure(measured: bool) -> None:
+    error = MimoProviderError(
+        MimoFailureCode.BUDGET, "reported usage exceeds ceiling", retryable=False
+    )
+    assert _failure_state(error, measured) == "unknown"
+
+
+def test_model_rejects_pathological_content_length() -> None:
+    option = V3_MODEL_OPTIONS[0]
+    request = _request(LLMStage.GAP_ANALYSIS, option.id)
+    with httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, headers={"content-length": "9" * 5000}, content=b"x")
+        )
+    ) as client:
+        adapter = XiaomiMimoAdapter(
+            _config(option, output=completion_limit_for(LLMStage.GAP_ANALYSIS)),
+            client=client,
+            price_cap=v3_price_cap(option.model, price_version=option.price_version),
+            max_call_cost_usd=Decimal("20"),
+            expected_model_alias=option.id,
+            v3_transport=option,
+        )
+        with pytest.raises(MimoProviderError) as exc:
+            adapter.generate(request)
+        assert exc.value.code is MimoFailureCode.MALFORMED_RESPONSE
+
+
+@pytest.mark.parametrize("inner", [False, True])
+def test_model_rejects_deeply_nested_json(inner: bool) -> None:
+    option = V3_MODEL_OPTIONS[0]
+    request = _request(LLMStage.GAP_ANALYSIS, option.id)
+    nested = "[" * 10000 + "0" + "]" * 10000
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        if not inner:
+            return httpx.Response(200, content=nested)
+        return httpx.Response(
+            200,
+            json={
+                "model": option.model,
+                "choices": [{"message": {"content": nested}, "finish_reason": "stop"}],
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        adapter = XiaomiMimoAdapter(
+            _config(option, output=completion_limit_for(LLMStage.GAP_ANALYSIS)),
+            client=client,
+            price_cap=v3_price_cap(option.model, price_version=option.price_version),
+            max_call_cost_usd=Decimal("20"),
+            expected_model_alias=option.id,
+            v3_transport=option,
+        )
+        with pytest.raises(MimoProviderError) as exc:
+            adapter.generate(request)
+        assert exc.value.code is (
+            MimoFailureCode.MALFORMED_JSON if inner else MimoFailureCode.MALFORMED_RESPONSE
+        )
 
 
 @pytest.mark.parametrize(

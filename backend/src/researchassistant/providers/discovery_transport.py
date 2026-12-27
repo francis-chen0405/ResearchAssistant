@@ -82,7 +82,7 @@ def _read_bounded_response(
             )
         declared = response.headers.get("content-length")
         if declared is not None:
-            if not declared.isascii() or not declared.isdecimal():
+            if len(declared) > 20 or not declared.isascii() or not declared.isdecimal():
                 raise SearchProviderError(
                     SearchFailureCode.MALFORMED_RESPONSE,
                     "provider response has an invalid content length",

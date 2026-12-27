@@ -72,6 +72,7 @@ class SourceFlow:
         budget = self.owner.budget
         work = self.owner.prepare_scout(search, page, capacity=capacity)
         approved = {}
+        retrieved = set()
         scout_blocked = False
         scout_failed = False
         for index, request in enumerate(work.requests):
@@ -86,9 +87,13 @@ class SourceFlow:
                 continue
             candidates = {item.item_id: item for item in request.input_artifact.candidates}
             for item in response.items:
-                if item.decision == ScoutDecision.RETRIEVE:
+                if item.decision.permits_capture:
                     approved[item.item_id] = candidates[item.item_id]
-        ranks = sorted(work.plan.ranks, key=lambda item: item.rank)
+                    if item.decision == ScoutDecision.RETRIEVE:
+                        retrieved.add(item.item_id)
+        # Preserve discovery rank within each decision tier. The frontier selector
+        # may refine this order when only part of the protected batch fits.
+        ranks = sorted(work.plan.ranks, key=lambda item: (item.item_id not in retrieved, item.rank))
         selected = [rank for rank in ranks if rank.item_id in approved]
         completed: list[UUID] = []
         pending: dict[UUID, Assignment] = {}
@@ -140,6 +145,7 @@ class SourceFlow:
                 steps=tuple(groups),
                 provider=self.model_factory(),
                 limit=remaining,
+                legacy_ids=tuple(r.item_id for r in selected if r.item_id in retrieved),
             )
             selected = [indexed[item_id][1] for item_id in order]
         for rank in selected:
@@ -402,7 +408,7 @@ class SourceFlow:
             return ()
         if not action or not pursuit.target.location:
             raise ValueError("linked action has no location")
-        if response.items[0].decision != ScoutDecision.RETRIEVE:
+        if not response.items[0].decision.permits_capture:
             self.owner.complete(ActionDone(action_id=action.action_id, outcome="empty"))
             return ()
         request = ScrapeRequest(url=pursuit.target.location, timeout_seconds=10)

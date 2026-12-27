@@ -16,7 +16,9 @@ from researchassistant.providers.acquisition import (
     _resolve_host_addresses,
     _validate_public_url,
 )
+from researchassistant.providers.bounded_network import DeadlineHTTPTransport
 from researchassistant.providers.config import FirecrawlConfig
+from researchassistant.providers.discovery_transport import bounded_send
 from researchassistant.providers.normalization import (
     NormalizationError,
     normalize_markdown,
@@ -30,8 +32,13 @@ from researchassistant.providers.scraper import (
     ScraperProviderError,
     ScraperTimeoutError,
 )
+from researchassistant.providers.search import SearchProviderError
 
 _FALLBACK_CODES = FALLBACK_CODES
+
+
+class FirecrawlPreDispatchError(ScraperProviderError):
+    """Validation failed before a Firecrawl request could be sent."""
 
 
 class FallbackAcquisitionAdapter:
@@ -73,6 +80,7 @@ class FirecrawlAcquisitionAdapter:
         self._config = config
         self._client = client or httpx.Client(
             base_url=config.base_url,
+            transport=DeadlineHTTPTransport(),
             trust_env=False,
             timeout=httpx.Timeout(config.deadlines.browser_fetch_seconds),
             follow_redirects=False,
@@ -87,10 +95,16 @@ class FirecrawlAcquisitionAdapter:
         """Return the original conversion for V3's structured mapping boundary."""
         preflight = request.verified_preflight
         target_url = preflight.resolved_url if preflight is not None else request.url
-        _validate_public_url(target_url, resolver=self._host_resolver)
         try:
-            response = self._client.post(
+            _validate_public_url(target_url, resolver=self._host_resolver)
+        except ScraperProviderError as exc:
+            raise FirecrawlPreDispatchError(exc.code, str(exc), retryable=exc.retryable) from exc
+        try:
+            response = bounded_send(
+                self._client,
+                "POST",
                 "/v2/scrape",
+                expected_base_url=self._config.base_url,
                 headers={
                     "Authorization": f"Bearer {self._config.api_key.get_secret_value()}",
                     "Content-Type": "application/json",
@@ -117,6 +131,11 @@ class FirecrawlAcquisitionAdapter:
                 "Firecrawl fallback connection failed",
                 retryable=True,
             ) from exc
+        except SearchProviderError as exc:
+            raise ScraperProviderError(
+                AcquisitionFailureCode.MALFORMED,
+                "Firecrawl response exceeded its bounds or had invalid provenance",
+            ) from exc
         if response.status_code in {401, 403}:
             raise ScraperProviderError(
                 AcquisitionFailureCode.AUTHENTICATION, "Firecrawl rejected its API key"
@@ -136,7 +155,7 @@ class FirecrawlAcquisitionAdapter:
             )
         try:
             body = response.json()
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise ScraperProviderError(
                 AcquisitionFailureCode.MALFORMED, "Firecrawl returned invalid JSON"
             ) from exc

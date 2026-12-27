@@ -18,7 +18,10 @@ from researchassistant.contracts.search import (
 )
 from researchassistant.providers.bounded_network import DeadlineHTTPTransport
 from researchassistant.providers.config import SerpSearchConfig
-from researchassistant.providers.discovery_transport import bounded_send, physical_request
+from researchassistant.providers.discovery_transport import (
+    bounded_send,
+    physical_request,
+)
 from researchassistant.providers.search import (
     SearchProviderError,
     SearchTimeoutError,
@@ -56,7 +59,10 @@ class SerpSearchAdapter:
             required_names=frozenset({"query", "page"}),
         )
         if parameters is None:
-            query_params: dict[str, str | int | bool] = {"query": request.query_text, "page": 1}
+            query_params: dict[str, str | int | bool] = {
+                "query": request.query_text,
+                "page": 1,
+            }
             self._reserve(request.run_id)
         else:
             if (
@@ -71,7 +77,9 @@ class SerpSearchAdapter:
             query_params = parameters
         if request.compiled_query is not None:
             validate_request_url(
-                str(self._client.base_url) + "api/v1/search", query_params, max_bytes=7500
+                str(self._client.base_url) + "api/v1/search",
+                query_params,
+                max_bytes=7500,
             )
         try:
             response = physical_request(
@@ -93,81 +101,28 @@ class SerpSearchAdapter:
             ) from exc
         except httpx.HTTPError as exc:
             raise SearchProviderError(
-                SearchFailureCode.CONNECTION, "SERP Search connection failed", retryable=True
+                SearchFailureCode.CONNECTION,
+                "SERP Search connection failed",
+                retryable=True,
             ) from exc
         _raise_status(response.status_code)
         try:
             body = response.json()
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise SearchProviderError(
-                SearchFailureCode.MALFORMED_RESPONSE, "SERP Search returned invalid JSON"
+                SearchFailureCode.MALFORMED_RESPONSE,
+                "SERP Search returned invalid JSON",
             ) from exc
         if not isinstance(body, dict) or not isinstance(body.get("organic_results"), list):
             raise SearchProviderError(
                 SearchFailureCode.MALFORMED_RESPONSE,
                 "SERP Search response omitted organic results",
             )
-        results: list[SearchResult] = []
-        seen: set[str] = set()
-        for index, item in enumerate(body["organic_results"], start=1):
-            if not isinstance(item, dict) or not isinstance(item.get("url"), str):
-                continue
-            url = item["url"]
-            if url in seen:
-                continue
-            position = item.get("position")
-            if (
-                isinstance(position, int)
-                and not isinstance(position, bool)
-                and not 1 <= position <= 10
-                and request.compiled_query is not None
-            ):
-                raise SearchProviderError(
-                    SearchFailureCode.MALFORMED_RESPONSE, "SERP rank is outside the requested page"
-                )
-            local_rank = (
-                position
-                if isinstance(position, int) and not isinstance(position, bool) and position >= 1
-                else index
-            )
-            if (
-                request.compiled_query is not None
-                and request.limit < 10
-                and local_rank > request.limit
-            ):
-                continue
-            rank = (request.page_number - 1) * 10 + local_rank
-            try:
-                result = SearchResult(
-                    original_url=url,
-                    title=item.get("title") if isinstance(item.get("title"), str) else "",
-                    snippet=(
-                        item.get("description")
-                        if isinstance(item.get("description"), str)
-                        else None
-                    ),
-                    rank=rank,
-                    metadata=SearchDiscoveryMetadata(
-                        engine="serpsearch",
-                        provider_page=request.page_number,
-                        raw_provider_rank=local_rank,
-                        display_url=(
-                            item.get("visible_url")
-                            if isinstance(item.get("visible_url"), str)
-                            else None
-                        ),
-                        category="general_web",
-                    ),
-                )
-            except ValidationError:
-                continue
-            results.append(result)
-            seen.add(url)
-            if len(results) >= request.limit:
-                break
+        results = _parse_results(body["organic_results"], request)
         if not results:
             raise SearchProviderError(
-                SearchFailureCode.EMPTY_RESULTS, "SERP Search returned no usable organic results"
+                SearchFailureCode.EMPTY_RESULTS,
+                "SERP Search returned no usable organic results",
             )
         return SearchResponse(
             results=results,
@@ -204,3 +159,60 @@ def _raise_status(status_code: int) -> None:
     raise SearchProviderError(
         code, f"SERP Search failed with HTTP {status_code}", retryable=retryable
     )
+
+
+def _parse_results(items: list, request: SearchRequest) -> list[SearchResult]:
+    results: list[SearchResult] = []
+    seen: set[str] = set()
+    for index, item in enumerate(items, start=1):
+        if not isinstance(item, dict) or not isinstance(item.get("url"), str):
+            continue
+        url = item["url"]
+        if url in seen:
+            continue
+        position = item.get("position")
+        if (
+            isinstance(position, int)
+            and not isinstance(position, bool)
+            and not 1 <= position <= 10
+            and request.compiled_query is not None
+        ):
+            raise SearchProviderError(
+                SearchFailureCode.MALFORMED_RESPONSE,
+                "SERP rank is outside the requested page",
+            )
+        local_rank = (
+            position
+            if isinstance(position, int) and not isinstance(position, bool) and position >= 1
+            else index
+        )
+        if request.compiled_query is not None and request.limit < 10 and local_rank > request.limit:
+            continue
+        rank = (request.page_number - 1) * 10 + local_rank
+        try:
+            result = SearchResult(
+                original_url=url,
+                title=item.get("title") if isinstance(item.get("title"), str) else "",
+                snippet=(
+                    item.get("description") if isinstance(item.get("description"), str) else None
+                ),
+                rank=rank,
+                metadata=SearchDiscoveryMetadata(
+                    engine="serpsearch",
+                    provider_page=request.page_number,
+                    raw_provider_rank=local_rank,
+                    display_url=(
+                        item.get("visible_url")
+                        if isinstance(item.get("visible_url"), str)
+                        else None
+                    ),
+                    category="general_web",
+                ),
+            )
+        except ValidationError:
+            continue
+        results.append(result)
+        seen.add(url)
+        if len(results) >= request.limit:
+            break
+    return results

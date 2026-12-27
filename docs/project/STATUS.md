@@ -34,7 +34,16 @@ Known model spend and its cap stay visible, with provider balances in Research d
 
 Product runs journal bounded normalized search results for replay without
 retaining raw search responses. Unknown transport outcomes retain their
-reservations. Selected citation services can resolve identities and follow
+reservations. Search Agent proposals are compiled before acceptance. Valid
+queries can proceed when sibling proposals fail compilation. An exhausted
+follow-up stops further searching and can release already verified evidence.
+New normalized pages bind results and excerpts to their physical receipts.
+Older receipts retain their historical validation behavior.
+Exhausted Director validation can also release a settled evidence frontier.
+Confirmed pre-dispatch failures release their reservations and isolated Scout
+batches can be skipped. Uncertain transport outcomes retain exposure and
+integrity failures remain fatal.
+Selected citation services can resolve identities and follow
 eligible links. Semantic Scholar remains unavailable pending license and
 retention clearance. Crossref search enrichment remains disabled. Local
 capture can use one explicitly budgeted Firecrawl fallback per run. The

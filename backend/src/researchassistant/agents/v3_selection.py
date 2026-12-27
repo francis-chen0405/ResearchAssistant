@@ -65,6 +65,7 @@ def prioritize_frontier(
     steps: tuple[tuple[Work, ...], ...],
     provider: LLMProvider,
     limit: int | None = None,
+    legacy_ids: tuple[UUID, ...] = (),
 ) -> tuple[UUID, ...]:
     """One bounded selection at the capture frontier when full protection cannot fit.
 
@@ -119,6 +120,20 @@ def prioritize_frontier(
     )
     if start:
         if start.quote.work != selector:
+            # Older runs selected from Retrieve decisions only. Reconstruct that
+            # frontier when its physical selector already owns the request.
+            if len(legacy_ids) >= 2 and set(legacy_ids) < set(ids):
+                by_id = dict(zip(ids, zip(candidates, steps, strict=True), strict=True))
+                return prioritize_frontier(
+                    budget,
+                    action_id=action_id,
+                    round_number=round_number,
+                    candidates=tuple(by_id[sid][0] for sid in legacy_ids),
+                    gaps=gaps,
+                    steps=tuple(by_id[sid][1] for sid in legacy_ids),
+                    provider=provider,
+                    limit=limit,
+                )
             raise ValueError("changed frontier selection input")
         if not finish or finish.state == "unknown":
             raise RuntimeError("frontier selection outcome is unknown")

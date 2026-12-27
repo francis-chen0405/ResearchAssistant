@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from researchassistant.contracts.v3_common import IncompatibleRun
 from researchassistant.providers.llm import (
     LLMProvider,
     LLMRequest,
@@ -52,6 +53,8 @@ def strategy_attempt(
         if saved is not None:
             try:
                 return validate(saved)
+            except IncompatibleRun:
+                raise
             except ValueError as exc:
                 raise StrategyFailure("invalid") from exc
 
@@ -73,12 +76,14 @@ def strategy_attempt(
                 pre_dispatch=check,
                 validate_output=validate,
             )
-        except V2CancellationRequested:
+        except (V2CancellationRequested, IncompatibleRun):
             raise
         except Exception as exc:
             if checking:
                 raise
             if isinstance(exc, AdmissionDenied):
+                if exc.reason.reason == "unknown_outcome":
+                    raise StrategyFailure("unknown") from exc
                 raise StrategyFailure("budget") from exc
             try:
                 budget.replay_model(request, owner=owner, round_number=round_number, number=number)
@@ -86,5 +91,7 @@ def strategy_attempt(
                 if number == 1 and saved_error.measured_invalid:
                     continue
                 raise StrategyFailure(saved_error.reason) from exc
-            raise StrategyFailure("failure") from exc
+            # No durable provider failure was recorded. Preserve the original
+            # error so journal and authority failures remain visible.
+            raise
     raise StrategyFailure("invalid")

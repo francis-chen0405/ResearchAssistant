@@ -10,7 +10,10 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 if TYPE_CHECKING:
-    from researchassistant.providers.v3_forecast import ForecastIdentity, ForecastObservation
+    from researchassistant.providers.v3_forecast import (
+        ForecastIdentity,
+        ForecastObservation,
+    )
 
 from researchassistant.common.money import (
     add_usd,
@@ -26,7 +29,10 @@ from researchassistant.contracts.models import (
 from researchassistant.storage.store_types import (
     DatabaseReader as DatabaseReader,
 )
-from researchassistant.storage.store_types import ReadConnectionFactory, WriteConnectionFactory
+from researchassistant.storage.store_types import (
+    ReadConnectionFactory,
+    WriteConnectionFactory,
+)
 from researchassistant.storage.store_types import (
     _dt_to_iso as _dt_to_iso,
 )
@@ -480,7 +486,11 @@ def v3_observations(
     leave this owner. Historical V2 calls lack a comparable workload identity.
     """
     from researchassistant.contracts.v3_common import digest
-    from researchassistant.providers.v3_budget import BudgetFinish, BudgetStart, measured
+    from researchassistant.providers.v3_budget import (
+        BudgetFinish,
+        BudgetStart,
+        measured,
+    )
     from researchassistant.providers.v3_forecast import ForecastObservation
 
     records = []
@@ -516,6 +526,8 @@ def v3_observations(
         finish = BudgetFinish.model_validate_json(row[3]) if row[3] else None
         if finish and (finish.run != start.run or finish.physical_id != start.physical_id):
             raise ValueError("unowned physical completion")
+        if finish and finish.no_dispatch_charge:
+            continue
         usage = finish.usage if finish and measured(start, finish) else None
         if (
             usage

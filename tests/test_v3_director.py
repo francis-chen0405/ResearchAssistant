@@ -416,3 +416,41 @@ def test_initial_planner_repairs_wrong_lane_count(
         assert adapter.sends == 2
         state = read_checkpoint(b.path, b.run.run_id).budget
         assert state.finishes[0].validation_code == "semantic_validation"
+
+
+def test_director_retries_extension_without_linked_candidate(tmp_path: Path) -> None:
+    from researchassistant.contracts.v3_priority import PriorityAction, PrioritySignals
+
+    with owner(tmp_path / "extension.db") as b:
+        g = gap(b)
+        option = PriorityAction(action_id="ordinary", signals=PrioritySignals())
+
+        class RepairExtension(Adapter):
+            def generate(self, r: LLMRequest) -> DirectorDecision:
+                self.sends += 1
+                result = decision(g)
+                if self.sends == 1:
+                    return result.model_copy(
+                        update={
+                            "override_id": option.action_id,
+                            "justification": "Inspect the selected source",
+                            "extension": "citation",
+                        }
+                    )
+                return result
+
+        adapter = RepairExtension(b)
+        d = Director(
+            b,
+            adapter,
+            lambda _: Opportunities(
+                round_number=1, promising=1, started=True, productive=True, options=(option,)
+            ),
+        )
+        try:
+            result = d.update().result(5)
+            assert result.authorization
+            assert adapter.sends == 2
+            assert d.checkpoint().budget.finishes[0].validation_code == "semantic_validation"
+        finally:
+            d.close()

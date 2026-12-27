@@ -195,7 +195,7 @@ class OpenAlexSearchAdapter:
         _raise_status(response.status_code)
         try:
             body = response.json()
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise SearchProviderError(
                 SearchFailureCode.MALFORMED_RESPONSE,
                 "OpenAlex returned invalid JSON",
