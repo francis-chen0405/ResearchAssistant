@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID, uuid5
 
 from researchassistant.common.resources import prompt_resource
@@ -25,6 +26,14 @@ from researchassistant.providers.v3_forecast import RequestBound
 from researchassistant.storage import v3_transactions as journal
 
 
+class NoUsefulPassage(ValueError):
+    """The captured source has no locally useful passage for extraction."""
+
+    def __init__(self, detail: Literal["no_useful_passage", "no_complete_passage_fits"]) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
 @dataclass(frozen=True)
 class PassageTask:
     source: SourceRef
@@ -41,7 +50,12 @@ def extraction_request(
     budget: RunBudget, source: SourceRef, selected: tuple[Passage, ...], limit: int
 ) -> LLMRequest:
     stage = LLMStage.EXTRACTOR
-    prompt = load_prompt_file(prompt_resource("v3_findings_v1.md"), expected_stage=stage)
+    name = (
+        "v3_findings_v2.md"
+        if any(p.name == "v3_findings_v2.md" for p in budget.run.settings.prompts)
+        else "v3_findings_v1.md"
+    )
+    prompt = load_prompt_file(prompt_resource(name), expected_stage=stage)
     data = NumberedInput(
         exact_claim=budget.run.raw_claim,
         finding_limit=limit,
@@ -162,6 +176,8 @@ def prepare_source(
         preview=relevance,
     )
     ranking = rank_passages(snapshot, run.raw_claim, inputs, budget.retrieval)
+    if not ranking.windows:
+        raise NoUsefulPassage("no_useful_passage")
     limit = {"low": 3, "normal": 3, "high": 5, "exceptional": 8}[ranking.band]
     downstream = analyst.bound.input_tokens + analyst.bound.output_tokens
     choices = []
@@ -184,7 +200,7 @@ def prepare_source(
             continue
         choices.append((work, selected, windows))
     if not choices:
-        raise ValueError("no useful complete passage fits source and downstream bounds")
+        raise NoUsefulPassage("no_complete_passage_fits")
     # Protect a new pair or convert against the existing queue's protection.
     # The choice and its funding survive a crash together.
     with budget._transaction() as (conn, replay):

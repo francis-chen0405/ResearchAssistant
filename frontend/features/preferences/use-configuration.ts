@@ -9,6 +9,7 @@ import {
   type SetStateAction,
 } from "react";
 import {
+  EXPECTED_API_VERSION,
   researchApi,
   type Configuration,
   type ServiceDiagnostic,
@@ -26,6 +27,7 @@ export function useConfiguration(
   );
   const requestId = useRef(0);
   const [checkedKey, setCheckedKey] = useState("");
+  const [backendMismatch, setBackendMismatch] = useState(false);
   const selection = useMemo(() => ({
     stageModels: { ...settings.stageModels },
     limits: settings.settingsVersion ? {
@@ -39,9 +41,10 @@ export function useConfiguration(
       use_pubmed: settings.usePubmed,
       use_brave: settings.useBrave,
       use_serper: settings.useSerper,
+      use_serper_scholar: settings.useSerperScholar,
     },
   }), [settings.settingsVersion, settings.maxTokens, settings.maxCost, settings.maxCalls, settings.stageModels, settings.useSerpSearch, settings.useExa,
-    settings.useOpenAlex, settings.useArxiv, settings.usePubmed, settings.useBrave, settings.useSerper]);
+    settings.useOpenAlex, settings.useArxiv, settings.usePubmed, settings.useBrave, settings.useSerper, settings.useSerperScholar]);
   const selectionKey = JSON.stringify(selection);
   const currentSelection = useRef({ selection, key: selectionKey });
   useLayoutEffect(() => {
@@ -59,6 +62,15 @@ export function useConfiguration(
       const isCurrent = () => id === requestId.current && !signal?.aborted &&
         selected.key === currentSelection.current.key;
       try {
+        const health = await researchApi.health(signal);
+        if (!isCurrent()) return;
+        if (health.product !== "ResearchAssistant" || health.api_version !== EXPECTED_API_VERSION) {
+          setBackendMismatch(true);
+          setConfiguration(null);
+          setOffline(true);
+          return;
+        }
+        setBackendMismatch(false);
         const result = await researchApi.configuration(
           selected.selection.stageModels,
           selected.selection.providers,
@@ -113,5 +125,5 @@ export function useConfiguration(
     }
   };
   const confirmed = !settings.settingsVersion || selectionKey === checkedKey;
-  return { configuration: confirmed ? configuration : null, refreshConfiguration, updateService, changeService };
+  return { configuration: confirmed ? configuration : null, backendMismatch, refreshConfiguration, updateService, changeService };
 }

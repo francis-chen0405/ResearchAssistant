@@ -27,7 +27,7 @@ export type V2RunDiagnostics = ApiSchemas["V2RunDiagnostics"] &
   >;
 export type RunSnapshot = Omit<
   Required<ApiResponses["GET /api/research/{run_id}"]>,
-  "research_controls" | "v2_diagnostics" | "v3_metrics" | "v3_resume_settings"
+  "research_controls" | "v2_diagnostics" | "v3_metrics" | "v3_resume_settings" | "v3_waiting_for_capacity" | "v3_review_status" | "v3_review_issues"
 > & {
   research_controls: ApiSchemas["ResearchControls"] &
     Required<
@@ -38,6 +38,9 @@ export type RunSnapshot = Omit<
     >;
   v2_diagnostics: V2RunDiagnostics | null;
   v3_metrics?: ApiSchemas["V3Metrics"] | null;
+  v3_review_status?: ApiSchemas["LiveRunSnapshot"]["v3_review_status"];
+  v3_review_issues?: string[];
+  v3_waiting_for_capacity?: boolean | null;
   v3_resume_settings?: ApiSchemas["V3ResumeSettings"] | null;
 };
 export type UsageTokenCount = ApiSchemas["LiveTokenCount"];
@@ -65,12 +68,55 @@ export type StartInput = ApiSchemas["ResearchStartInput"];
 export type ProviderSelection = Required<
   Pick<
     StartInput,
-    "use_serpsearch" | "use_exa" | "use_openalex" | "use_arxiv" | "use_pubmed" | "use_brave" | "use_serper"
+    "use_serpsearch" | "use_exa" | "use_openalex" | "use_arxiv" | "use_pubmed" | "use_brave" | "use_serper" | "use_serper_scholar"
   >
 >;
 
+// Build resumes directly from the saved execution settings. Budget balances
+// retain decimal spelling used in the journal's strict execution identity.
+export function buildV3ResumeInput(snapshot: RunSnapshot): StartInput {
+  const resume = snapshot.v3_resume_settings;
+  if (!resume) throw new Error("This run has no resumable V3 settings.");
+  const controls = resume.controls;
+  const providers = new Set(controls.discovery_providers ?? []);
+  const balances = snapshot.v3_metrics?.budget.balances;
+  const limit = (resource: string, fallback: string) =>
+    String(balances?.find((balance) => balance.resource === resource)?.limit ?? fallback);
+  return {
+    model_profile: "configurable-2026-09",
+    stage_models: resume.stage_models as StartInput["stage_models"],
+    raw_claim: snapshot.raw_claim,
+    db_path: snapshot.db_path,
+    run_id: snapshot.run_id,
+    max_tokens: resume.max_tokens,
+    max_llm_calls: resume.max_llm_calls,
+    max_cost_usd: limit("model/usd", resume.max_cost_usd),
+    support_enabled: resume.directions.support_enabled,
+    challenge_enabled: resume.directions.challenge_enabled,
+    sources_per_stance_per_round: controls.sources_per_stance_per_round as StartInput["sources_per_stance_per_round"],
+    provider_request_limits: controls.provider_request_limits ?? {},
+    metadata_depth: controls.metadata_depth as StartInput["metadata_depth"],
+    seed_expansion_enabled: controls.seed_expansion_enabled ?? undefined,
+    scholarly_search_mode: controls.scholarly_search_mode ?? undefined,
+    use_serpsearch: providers.has("serpsearch"),
+    use_exa: providers.has("exa"),
+    use_openalex: providers.has("openalex"),
+    use_arxiv: providers.has("arxiv"),
+    use_pubmed: providers.has("pubmed"),
+    use_brave: providers.has("brave"),
+    use_serper: providers.has("serper"),
+    use_serper_scholar: providers.has("serper_scholar"),
+    use_crossref: false,
+    semantic_retrieval: resume.semantic_retrieval,
+    citation_providers: resume.citation_providers,
+    firecrawl_max_cost_usd: limit("acquisition/firecrawl/usd", resume.firecrawl_max_cost_usd ?? "0"),
+  };
+}
+
 const API_URL =
   process.env.NEXT_PUBLIC_RESEARCH_API_URL ?? "http://127.0.0.1:8765";
+
+export const EXPECTED_API_VERSION = "v3-reliability-2";
 
 export const STAGE_MODEL_KEYS = [
   "planner",
@@ -242,6 +288,7 @@ function savePreferences(
 }
 
 export const researchApi = {
+  health: (signal?: AbortSignal) => request<ApiSchemas["ApiHealth"]>("/api/health", { signal }, 5000),
   profiles: () => request<ModelProfile[]>("/api/model-profiles"),
   modelOptions: async (): Promise<ModelOptions> => {
     const raw = await request<ApiSchemas["V3ModelOptionsResponse"] | ApiResponses["GET /api/model-options"]>("/api/model-options");
@@ -291,6 +338,7 @@ export const researchApi = {
         use_pubmed: selection.use_pubmed,
         use_brave: selection.use_brave,
         use_serper: selection.use_serper,
+        use_serper_scholar: selection.use_serper_scholar,
       }),
     }),
   saveCredentials: (
@@ -307,6 +355,7 @@ export const researchApi = {
         use_pubmed: String(selection.use_pubmed),
         use_brave: String(selection.use_brave),
         use_serper: String(selection.use_serper),
+        use_serper_scholar: String(selection.use_serper_scholar),
       }).toString()}`,
       {
         method: "POST",
@@ -317,6 +366,11 @@ export const researchApi = {
         }),
       },
     ),
+  resumeV3: (snapshot: RunSnapshot) =>
+    request<StartResult>("/api/research/start", {
+      method: "POST",
+      body: JSON.stringify(buildV3ResumeInput(snapshot)),
+    }),
   start: (
     payload: Omit<StartInput, "stage_models"> & {stage_models: StageModels},
     v3?: { semanticRetrieval: boolean; citationProviders: CitationProvider[]; firecrawlMaxCostUsd: string },

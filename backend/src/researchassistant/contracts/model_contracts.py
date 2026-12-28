@@ -85,6 +85,7 @@ class DiscoveryProvider(StrEnum):
     ARXIV = "arxiv"
     PUBMED = "pubmed"
     SERPER = "serper"
+    SERPER_SCHOLAR = "serper_scholar"
     BRAVE = "brave"
 
 

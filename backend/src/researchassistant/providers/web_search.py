@@ -71,7 +71,11 @@ _ENDPOINTS = {
 
 
 class WebSearchConfig(StrictModel):
-    provider: Literal[DiscoveryProvider.BRAVE, DiscoveryProvider.SERPER]
+    provider: Literal[
+        DiscoveryProvider.BRAVE,
+        DiscoveryProvider.SERPER,
+        DiscoveryProvider.SERPER_SCHOLAR,
+    ]
     api_key: SecretStr
     deadlines: DeadlineConfig = DeadlineConfig()
 
@@ -79,7 +83,11 @@ class WebSearchConfig(StrictModel):
     def from_environment(
         cls, provider: DiscoveryProvider, environment: Mapping[str, str]
     ) -> WebSearchConfig:
-        name = f"{provider.value.upper()}_API_KEY"
+        name = (
+            "SERPER_API_KEY"
+            if provider is DiscoveryProvider.SERPER_SCHOLAR
+            else f"{provider.value.upper()}_API_KEY"
+        )
         key = environment.get(name, "").strip()
         if not key:
             raise ProviderConfigurationError(f"{name} is required when {provider.value} is enabled")

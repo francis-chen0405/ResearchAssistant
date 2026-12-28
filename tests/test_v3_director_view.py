@@ -13,7 +13,7 @@ from researchassistant.agents.v3_director_view import (
 from researchassistant.storage.v3_transactions import read_checkpoint
 
 
-def test_checkpoint_observations_count_sources_once(tmp_path: Path) -> None:
+def test_legacy_unmapped_observations_are_excluded_and_sources_count_once(tmp_path: Path) -> None:
     path = tmp_path / "journal.sqlite"
     identity, assigned, extracted = prepare(path)
     finish(path, identity, settle(extracted.groups[0]))
@@ -23,15 +23,10 @@ def test_checkpoint_observations_count_sources_once(tmp_path: Path) -> None:
     state = read_checkpoint(path, identity.run_id)
     view = build_director_view(state)
     assert assessed_sources(state) == (assigned.source.source_id,)
-    assert len(view.observations) == 8
-    assert all(o.new for o in view.observations)
+    # This historical fixture has no mapped retrieval or claim review.
+    # It counts as assessed once, but cannot supply verified observations.
+    assert not view.observations
     assert view.exact_claim == identity.raw_claim
-    assert all(
-        not o.new
-        for o in build_director_view(
-            state, previous_sources=(assigned.source.source_id,)
-        ).observations
-    )
 
 
 def test_bounded_and_separates_leads(tmp_path: Path) -> None:

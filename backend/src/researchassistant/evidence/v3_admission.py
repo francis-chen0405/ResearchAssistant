@@ -34,17 +34,62 @@ _NUMBER = re.compile(
 )
 _PERIOD = re.compile(r"\b(?:annual(?:ly)?|weekly|lifetime|daily|monthly|quarterly|yearly)\b", re.I)
 _CAUSE = re.compile(
-    r"\b(?:caus(?:e[ds]?|ing)|leads? to|led to|resulted in|because of|prevents?)\b", re.I
+    r"\b(?:caus(?:e[ds]?|ing)|leads? to|led to|resulted in|because of|prevents?)\b",
+    re.I,
 )
 _PROJECT = re.compile(r"\b(?:project\w*|forecast\w*|estimated|expected|predicted)\b", re.I)
 _REPORT = re.compile(r"\b(?:reports?|reported|according to|attributed to)\b", re.I)
+_CAUSAL_DENIAL = re.compile(
+    r"\b(?:does not|do not|did not|cannot|can not|could not|doesn't|didn't)\s+"
+    r"(?:establish|demonstrate|prove|show|imply|infer|cause)|"
+    r"\b(?:no|insufficient|limited)\s+(?:evidence (?:of|for|that)|causal evidence)|"
+    r"\b(?:not|non)[ -]causal\b|\b(?:association|correlation) (?:does not|cannot)\b",
+    re.I,
+)
+_NAMED_REPORT = re.compile(
+    r"\b(?:[Aa]ccording to|[Aa]ttributed to)\s+([A-Z][a-z]+)\b|"
+    r"\b([A-Z][a-z]+)(?: et al\.)?\s+(?:reports?|reported)\b"
+)
+_UNIVERSAL_SCOPE = re.compile(
+    r"\b(?:all (?:people|populations|countries|settings|contexts)|everyone|everywhere|"
+    r"universally|always|without exception)\b",
+    re.I,
+)
+_SCOPE_LIMIT = re.compile(
+    r"\b(?:only (?:in|among|for|within|applies|included)|limited to|restricted to|"
+    r"cannot be generali[sz]ed|not generali[sz]able|single (?:site|population|country))\b",
+    re.I,
+)
+
+
+def contextual_text(c: Candidate) -> str | None:
+    quote = c.contextual_in_primary or next((q for q in c.quotes if q.role == "contextual"), None)
+    return quote.location.text if quote and quote.location else None
+
+
+def normalize_limitations(c: Candidate, limitations: tuple[str, ...]) -> tuple[str, ...]:
+    """Unwrap only an intact quotation with a recognized, non-semantic label."""
+    quote = contextual_text(c)
+    if not quote:
+        return limitations
+    wrappers = (("", ""), ('"', '"'), ("“", "”"), ("'", "'"), ("‘", "’"))
+    labels = (
+        "",
+        "Context: ",
+        "Limitation: ",
+        "Limitations: ",
+        "Caveat: ",
+        "Contextual quote: ",
+    )
+    allowed = {label + left + quote + right for label in labels for left, right in wrappers}
+    return tuple(quote if entry.strip() in allowed else entry for entry in limitations)
 
 
 def numbers(text: str) -> tuple[str, ...]:
     return tuple(m.group().rstrip(",") for m in _NUMBER.finditer(text))
 
 
-def unsafe(c: Candidate, a: Assessment) -> str | None:
+def unsafe(c: Candidate, a: Assessment, *, source_author: str | None = None) -> str | None:
     review = a.review
     if not review or review.basis not in {"outcome", "attributed"}:
         return "ineligible_basis"
@@ -56,10 +101,13 @@ def unsafe(c: Candidate, a: Assessment) -> str | None:
         not statement_has_required_qualification(a.statement)
     ):
         return "qualification_required"
-    if c.material and not any(
-        q.role == "contextual" and q.location.text in a.limitations for q in c.quotes
-    ):
-        return "missing_qualification"
+    if c.material:
+        if a.verification == "v2":
+            quote = contextual_text(c)
+            if not quote or quote not in a.limitations:
+                return "missing_qualification"
+        elif not any(q.role == "contextual" and q.location.text in a.limitations for q in c.quotes):
+            return "missing_qualification"
     primary = next(q.location.text for q in c.quotes if q.role == "primary")
     if (c.pointers or review.basis == "attributed" or _REPORT.search(primary)) and (
         review.basis != "attributed"
@@ -69,10 +117,37 @@ def unsafe(c: Candidate, a: Assessment) -> str | None:
         return "unverified_attribution"
     if _CAUSE.search(a.statement) and (c.key.kind != "causal" or not _CAUSE.search(primary)):
         return "unsupported_causation"
+    if a.verification == "v2":
+        if _CAUSE.search(a.statement) and _CAUSAL_DENIAL.search(primary):
+            return "unsupported_causation"
+        scope_text = primary + " " + (contextual_text(c) or "")
+        if _SCOPE_LIMIT.search(scope_text) and any(
+            not re.search(r"\b(?:not|never)\s+$", a.statement[: match.start()], re.I)
+            for match in _UNIVERSAL_SCOPE.finditer(a.statement)
+        ):
+            return "scope_mismatch"
+        attribution_text = " ".join(
+            (
+                primary,
+                *(q.location.text for q in c.quotes),
+                *(p.literal for p in c.pointers),
+                source_author or "",
+            )
+        )
+        if any(
+            not re.search(rf"\b{re.escape(first or second)}\b", attribution_text, re.I)
+            for first, second in _NAMED_REPORT.findall(a.statement)
+            if (first or second).casefold() not in {"the", "this", "study", "research", "authors"}
+        ):
+            return "unverified_attribution"
     if (c.key.kind == "projected" or _PROJECT.search(primary)) and not _PROJECT.search(a.statement):
         return "projection_lost"
     if (
-        re.search(r"\b(?:no evidence|lack of evidence|insufficient evidence)\b", a.statement, re.I)
+        re.search(
+            r"\b(?:no evidence|lack of evidence|insufficient evidence)\b",
+            a.statement,
+            re.I,
+        )
         and a.relationship == "challenges"
     ):
         return "absence_only"
@@ -121,7 +196,7 @@ class FindingPolicy:
             return Withheld(state="rejected", finding_id=fid, reason="foreign_finding")
         try:
             self.view.verify(c)
-            reason = unsafe(c, a)
+            reason = unsafe(c, a, source_author=self.view.snapshot.mapping.author)
         except ValueError:
             reason = "unsafe_occurrence"
         if reason:

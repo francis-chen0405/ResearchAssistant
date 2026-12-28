@@ -1,6 +1,5 @@
 """Directional order from synthetic admissions and a replayed mapped report."""
 
-import sqlite3
 from fractions import Fraction
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -13,7 +12,6 @@ from test_v3_handoffs import NOW
 from researchassistant.agents.v2_deep_analysis import analyze_v3_sources
 from researchassistant.contracts.model_contracts import SourceSnapshot
 from researchassistant.contracts.research_directions import ResearchDirection, ResearchDirections
-from researchassistant.contracts.research_policy import canonical_v2_artifact_json
 from researchassistant.contracts.v3_actions import SourceRef
 from researchassistant.contracts.v3_common import V3RunRef, digest
 from researchassistant.contracts.v3_evidence import (
@@ -22,6 +20,7 @@ from researchassistant.contracts.v3_evidence import (
     Axes,
     Candidate,
     QuoteChoice,
+    Review,
 )
 from researchassistant.contracts.v3_findings import FindingsResponse, Location
 from researchassistant.evidence.v3_ranking import VerifiedFinding, rank_evidence
@@ -50,12 +49,15 @@ def finding(
         relationship=relation,
         limitations=(),
         axes=axes,
+        review=Review(
+            claim_fit=5, methodology=("Controlled primary measurement.",), basis="outcome"
+        ),
     )
     loc = Location(
         end_id=n + 1,
         start=n * 10,
         end=n * 10 + 5,
-        text="trial",
+        text=f"trial result {n}",
         page=1,
         section=None,
         parent_ids=(),
@@ -77,13 +79,18 @@ def finding(
 
 
 def body(sid: UUID) -> str:
-    return f"We used data from trial NCT12345678 for publication {sid.int}."
+    return f"We used data from trial NCT{12345600 + sid.int:08d} for publication {sid.int}."
 
 
 def ranked(rows: tuple[VerifiedFinding, ...], directions: ResearchDirections = BOTH) -> tuple:
+    return rank_evidence(rows, directions, snapshots_for(rows), ())
+
+
+def snapshots_for(rows: tuple[VerifiedFinding, ...], text: str | None = None) -> dict:
     snapshots = {}
     for row in rows:
         sid = row.source.source_id
+        content = text or body(sid)
         snapshots[sid] = SourceSnapshot(
             run_id=RUN.run_id,
             retrieval_attempt_id=sid,
@@ -91,12 +98,12 @@ def ranked(rows: tuple[VerifiedFinding, ...], directions: ResearchDirections = B
             source_url=f"https://example.org/{sid.int}",
             retrieved_at=NOW,
             created_at=NOW,
-            normalized_text=body(sid),
-            snapshot_sha256=digest(body(sid)),
-            word_count=len(body(sid).split()),
+            normalized_text=content,
+            snapshot_sha256=digest(content),
+            word_count=len(content.split()),
             truncated=False,
         )
-    return rank_evidence(rows, directions, snapshots, ())
+    return snapshots
 
 
 def test_math_and_nested_order() -> None:
@@ -112,7 +119,7 @@ def test_math_and_nested_order() -> None:
     assert [r.display for r in ranks] == ["4.71", "4.60", "4.45"]
     assert (ranks[0].numerator, ranks[0].denominator) == (40000, 8500)
     assert len(view.combined[-1].findings) == 4 and len(ranks[-1].finding_ids) == 3
-    assert all("NCT12345678" in w.warnings[0] for w in view.combined)
+    assert not any(w.warnings for w in view.combined)
     for r in ranks:
         weighted = sum(n * w for n, w in zip(r.axes.numerators, (40, 20, 25, 10, 5), strict=True))
         assert Fraction(weighted, 100 * r.axes.denominator) == Fraction(r.numerator, r.denominator)
@@ -152,7 +159,7 @@ def test_mixed_and_context() -> None:
     assert [w.work_id for w in view.combined] == list("bacde")
     assert [(r.source.work_id, r.direction.value, r.position, r.recommended) for r in ranks] == [
         ("a", "support", 1, True),
-        ("b", "support", 2, True),
+        ("b", "support", 2, False),
         ("b", "challenge", 1, True),
         ("c", "challenge", 2, True),
     ]
@@ -163,6 +170,7 @@ def test_mixed_and_context() -> None:
     assert support.combined[2].findings[0].relationship == "challenges"
     assert support.combined[1].findings[0].relationship == "challenges"
     assert only[1].display == "3.00"
+    assert not only[1].recommended
 
 
 def test_replay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -184,30 +192,15 @@ def test_replay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert len(order.recommendations.combined[0].findings) == 8
         assert len(rank.finding_ids) == 3
         for manifest in (None, order.recommendations.model_copy(update={"combined": ()})):
-            with pytest.raises(ValueError, match="ranking"):
+            with pytest.raises(ValueError, match="review"):
                 append(path, b.run, order.model_copy(update={"recommendations": manifest}), NOW)
         for changes in ({"numerator": rank.numerator - 1}, {"recommended": False}, {"position": 2}):
             forged = order.model_copy(update={"rankings": (rank.model_copy(update=changes),)})
-            with pytest.raises(ValueError, match="ranking"):
+            with pytest.raises(ValueError, match="review"):
                 append(path, b.run, forged, NOW)
-        append(path, b.run, order, NOW)
-        assert read_checkpoint(path, rid).release == order
-        assert read_evidence(path, rid, releasing=True).rankings == order.rankings
-
-    # Replay must recompute even if the saved envelope checksum was also replaced.
-    payload = canonical_v2_artifact_json(forged)
-    with sqlite3.connect(path) as conn:
-        trigger = conn.execute(
-            "SELECT sql FROM sqlite_master WHERE name='v3_journal_immutable_update'"
-        ).fetchone()[0]
-        conn.execute("DROP TRIGGER v3_journal_immutable_update")
-        conn.execute(
-            "UPDATE v3_journal SET payload_json=?,payload_sha256=? WHERE artifact_key='release'",
-            (payload, digest(payload)),
-        )
-        conn.execute(trigger)
-    with pytest.raises(ValueError, match="ranking"):
-        read_checkpoint(path, rid)
+        with pytest.raises(ValueError, match="review"):
+            append(path, b.run, order, NOW)
+        assert read_checkpoint(path, rid).release is None
 
 
 def test_half_up_and_tie_breaks() -> None:
@@ -231,6 +224,89 @@ def test_half_up_and_tie_breaks() -> None:
         (finding("a", 0, 4), finding("b", 0, (5, 2, 4, 4, 4)), finding("c", 0, (5, 3, 4, 2, 4)))
     )
     assert [r.source.work_id for r in ranks] == list("cba")
+
+
+def test_quality_rule_and_single_primary() -> None:
+    decisive = finding("a", 0, 5)
+    weak = finding("b", 0, (2, 2, 5, 4, 4))
+    attributed = finding("c", 0, 5)
+    attributed = attributed.model_copy(
+        update={
+            "item": attributed.item.model_copy(
+                update={
+                    "assessment": attributed.item.assessment.model_copy(
+                        update={
+                            "review": Review(
+                                claim_fit=5,
+                                methodology=("Reported interview.",),
+                                basis="attributed",
+                            )
+                        }
+                    )
+                }
+            )
+        }
+    )
+    conditional = finding("d", 0, 5)
+    conditional = conditional.model_copy(
+        update={"candidate": conditional.candidate.model_copy(update={"material": True})}
+    )
+    _, ranks = ranked((decisive, weak, attributed, conditional))
+    assert [r.source.work_id for r in ranks if r.recommended] == ["a"]
+    view, ranks = ranked((weak,))
+    assert not ranks[0].recommended
+    assert "quality rule" in " ".join(view.combined[0].warnings)
+
+
+def test_copies_and_registered_data_do_not_multiply_recommendations() -> None:
+    rows = (finding("a", 0, 5), finding("b", 0, 5), finding("c", 0, 5, "challenges"))
+    snapshots = snapshots_for(rows, "A complete identical captured primary result.")
+    view, ranks = rank_evidence(rows, BOTH, snapshots, ())
+    assert len(view.combined) == 3  # Each location and relationship stays visible.
+    assert [(r.source.work_id, r.recommended) for r in ranks] == [
+        ("a", True),
+        ("b", False),
+        ("c", True),
+    ]
+    snapshots = snapshots_for(rows[:2], "We used data from trial NCT12345678.")
+    second = rows[1].source.source_id
+    snapshots[second] = snapshots[second].model_copy(
+        update={
+            "normalized_text": "We analyzed data from trial NCT12345678.",
+            "snapshot_sha256": digest("We analyzed data from trial NCT12345678."),
+        }
+    )
+    view, ranks = rank_evidence(rows[:2], BOTH, snapshots, ())
+    assert [r.recommended for r in ranks] == [True, False]
+    assert "same registered data" in " ".join(view.limitations)
+
+
+def test_registered_trial_versions_and_unknown_lineage() -> None:
+    from researchassistant.evidence.v3_study_lineage import (
+        confirmed_study_count,
+        registered_study,
+        version_notices,
+    )
+
+    rows = (finding("a", 0, 5), finding("b", 0, 5))
+    snapshots = snapshots_for(rows, "Trial registration: NCT12345678\nPrimary result.")
+    first, second = (r.source.source_id for r in rows)
+    alternate = "Trial registration: NCT12345678\nFollow-up result."
+    snapshots[second] = snapshots[second].model_copy(
+        update={"normalized_text": alternate, "snapshot_sha256": digest(alternate)}
+    )
+    assert registered_study(snapshots[first], primary_outcome=True) == "NCT12345678"
+    assert registered_study(snapshots[first], primary_outcome=False) is None
+    families = {first: "unknown-a", second: "unknown-b"}
+    studies = {first: ("a", "NCT12345678"), second: ("b", "NCT12345678")}
+    assert confirmed_study_count(studies, snapshots, families) == 1
+    assert confirmed_study_count({first: ("a", None)}, snapshots, families) is None
+    notices = version_notices(
+        {first: ("Study A", "Lee", "submitted"), second: ("Study A", "Lee", "published")}
+    )
+    assert len(notices) == 1 and "unverified" in notices[0].explanation
+    _, ranks = rank_evidence(rows, BOTH, snapshots, ())
+    assert [r.recommended for r in ranks] == [True, False]
 
 
 def test_verified_mirror_and_partial_recomputation(
@@ -264,9 +340,10 @@ def test_verified_mirror_and_partial_recomputation(
         )
         view = validated(duplicate)
         assert view.mirrors == ((a.source.source_id, source.source_id),)
-        assert (
-            view.recommendations == original.recommendations and view.rankings == original.rankings
+        assert view.evidence[: len(original.evidence)] == original.evidence
+        assert len(view.evidence) == len(original.evidence) + 1
+        assert sum(r.recommended for r in view.rankings) == sum(
+            r.recommended for r in original.rankings
         )
-        assert view.evidence == original.evidence
         damaged = validated(state, damaged=frozenset({original.evidence[0].item.finding_id}))
         assert not damaged.rankings and not damaged.recommendations.combined

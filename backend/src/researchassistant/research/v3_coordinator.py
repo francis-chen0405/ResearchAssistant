@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
+from time import monotonic
 from uuid import UUID
 
 import httpx
@@ -29,7 +30,7 @@ from researchassistant.contracts.v3_director import (
     ReviewIntent,
     ReviewResult,
 )
-from researchassistant.contracts.v3_discovery import V3PageQuery
+from researchassistant.contracts.v3_discovery import DiscoveryWindow, V3PageQuery
 from researchassistant.contracts.v3_evidence import FinalOrder
 from researchassistant.contracts.v3_lookup import Method
 from researchassistant.contracts.v3_pursuit import Lead, Pursuit
@@ -64,6 +65,8 @@ from researchassistant.storage import v3_transactions as journal
 from researchassistant.storage.v3_checkpoint import Checkpoint
 from researchassistant.storage.v3_progress import round_progress
 from researchassistant.storage.v3_transitions import two_misses
+
+DISCOVERY_COLLECTION_SECONDS = 8.0
 
 
 class RoundCoordinator:
@@ -150,7 +153,9 @@ class RoundCoordinator:
                 )
         return None
 
-    def advance(self, capacity: Capacity) -> Future[OpenRound | None] | Future[ReviewResult] | None:
+    def advance(
+        self, capacity: Capacity | Callable[[Checkpoint], Capacity]
+    ) -> Future[OpenRound | None] | Future[ReviewResult] | None:
         """Call on a change, including completion of the returned future."""
         if self.planning and not self.planning.done():
             return self.planning
@@ -178,13 +183,6 @@ class RoundCoordinator:
         if count == 6:
             self.stop("six_rounds", "Reached the search round limit")
             return None
-        if (
-            not capacity.available
-            or capacity.scout.size > capacity.available
-            or len(cp.assignments) >= cp.identity.settings.round_limits.survivors_per_run
-        ):
-            self.stop("capacity", "No downstream Scout capacity")
-            return None
         if count:
             current = self.director.opportunities(cp)
             if self.deferred_budget:
@@ -204,7 +202,10 @@ class RoundCoordinator:
             if not current.productive:
                 if not current.pending and not cp.budget.unresolved:
                     outcomes = {e.outcome for e in cp.rounds if isinstance(e, ActionDone)}
-                    inaccessible = "access" in outcomes and outcomes <= {"empty", "access"}
+                    inaccessible = "access" in outcomes and outcomes <= {
+                        "empty",
+                        "access",
+                    }
                     self.stop(
                         "access"
                         if inaccessible
@@ -227,14 +228,17 @@ class RoundCoordinator:
                     None,
                 )
                 if last and last.rejected and last.rejected != "stale":
-                    if last.rejected in {"budget", "invalid"} and current.pending:
+                    if last.rejected in {"budget", "invalid", "failure"} and current.pending:
                         # Independent pages can still produce evidence or free
                         # reservations. Revisit strategy at the settled frontier.
                         return None
-                    if last.rejected == "invalid":
+                    if last.rejected in {"invalid", "failure"}:
                         # Exhausted model validation cannot authorize new work.
                         # A settled evidence frontier can still be released.
-                        self.stop("no_path", "Research Director could not produce a valid decision")
+                        self.stop(
+                            "no_path",
+                            "Research Director could not produce a valid decision",
+                        )
                         return None
                     resource = self.director.blocked_resource
                     self.stop(
@@ -254,6 +258,20 @@ class RoundCoordinator:
                 if not (current.pending or current.promising):
                     self.stop("no_path", "No independent action remains")
                 return None
+            if current.pending:
+                # A search decision can be prepared while evidence is being
+                # processed. Consume it only after the relevant frontier drains.
+                return None
+        # Building the bounded path serializes large model templates. Do it
+        # only when a planner or search agent can actually use it.
+        capacity = capacity(cp) if callable(capacity) else capacity
+        if (
+            not capacity.available
+            or capacity.scout.size > capacity.available
+            or len(cp.assignments) >= cp.identity.settings.round_limits.survivors_per_run
+        ):
+            self.stop("capacity", "No downstream Scout capacity")
+            return None
         self.planning = self.workers.submit(self._plan, capacity, count == 0)
         self.planning.add_done_callback(lambda _: self.budget.scheduler.notify())
         return self.planning
@@ -293,6 +311,8 @@ class RoundCoordinator:
         process_page: Callable[[SearchAction, PageResult], ActionDone],
         *,
         linked_sources: LinkedSources | None = None,
+        process_pages: Callable[[tuple[tuple[SearchAction, PageResult], ...]], ActionDone]
+        | None = None,
     ) -> FinalSettlement | None:
         """Drive one journal-owned frontier, including after an exact restart.
 
@@ -302,9 +322,10 @@ class RoundCoordinator:
         existing Director and planning workers can overlap that downstream work.
         A saved ActionDone is the restart boundary, not an in-memory future.
         """
-        active: tuple[SearchAction, Future[ActionDone]] | None = None
+        active: tuple[tuple[SearchAction, ...], Future[ActionDone]] | None = None
         extension: Future[tuple[UUID, ...]] | None = None
         handed: set[UUID] = set()
+        window_started: dict[tuple[int, object], float] = {}
         scheduler = self.budget.scheduler
         enabled = {
             DiscoveryProvider(p.provider) for p in self.budget.run.settings.providers if p.enabled
@@ -337,8 +358,16 @@ class RoundCoordinator:
 
                     # Issue only the actions already published by the planning
                     # transaction. Each adapter must account for its physical calls.
+                    collected = process_pages is not None and any(
+                        s.name == "discovery.collection_v1" and s.value is True
+                        for s in cp.identity.settings.ranking
+                    )
+                    windows = {(w.round_number, w.direction): w for w in cp.windows}
                     for search in searches:
                         key = search.action.action_id
+                        window = windows.get((search.action.round_number, search.action.direction))
+                        if collected and window and key not in window.included:
+                            continue
                         if key not in self.pages:
                             adapter = adapters[search.compiled.conceptual_query.provider]
                             self.page(search, adapter)
@@ -360,14 +389,36 @@ class RoundCoordinator:
                             extension = worker.submit(consume_extension, self, linked_sources)
                             extension.add_done_callback(lambda _: scheduler.notify())
                             continue
-                        search, result = active
+                        group, result = active
                         receipt = result.result()
-                        if receipt.action_id != search.action.action_id:
+                        if receipt.action_id != group[0].action.action_id:
                             raise ValueError("downstream completed a different action")
-                        self.complete(receipt)
+                        with journal.budget_transaction(self.budget.path, self.budget.run) as (
+                            conn,
+                            replay,
+                        ):
+                            for search in group:
+                                journal.publish(
+                                    conn,
+                                    replay,
+                                    receipt.model_copy(
+                                        update={"action_id": search.action.action_id}
+                                    ),
+                                    self.budget.clock(),
+                                )
+                        self.reconcile()
                         active = None
                         continue
-                    if active is None:
+                    if active is None and collected:
+                        group, changed = self._collect_ready(searches, windows, window_started)
+                        if group:
+                            assert process_pages is not None
+                            job = worker.submit(process_pages, group)
+                            job.add_done_callback(lambda _: scheduler.notify())
+                            active = (tuple(s for s, _ in group), job)
+                        elif changed:
+                            continue
+                    if active is None and not collected:
                         for search in searches:
                             key = search.action.action_id
                             page = self.pages[key]
@@ -411,7 +462,7 @@ class RoundCoordinator:
                                 break
                             job = worker.submit(process_page, search, result)
                             job.add_done_callback(lambda _: scheduler.notify())
-                            active = (search, job)
+                            active = ((search,), job)
                             break
                         if active is None and any(s.action.action_id in handed for s in searches):
                             continue
@@ -420,7 +471,7 @@ class RoundCoordinator:
                     # starting a seventh round is never permissible.
                     planning = None
                     if not stopping and sum(isinstance(e, OpenRound) for e in cp.rounds) < 6:
-                        planning = self.advance(capacity(cp))
+                        planning = self.advance(capacity)
                     if planning and planning.done():
                         continue
                     if not searches and active is None and planning is None:
@@ -445,8 +496,96 @@ class RoundCoordinator:
                 self.stop("cancelled", "Run cancelled")
                 raise
 
+    def _collect_ready(
+        self,
+        searches: tuple[SearchAction, ...],
+        windows: Mapping[tuple[int, object], DiscoveryWindow],
+        started: dict[tuple[int, object], float],
+    ) -> tuple[tuple[tuple[SearchAction, PageResult], ...], bool]:
+        """Freeze a bounded window, then replay its membership in planned order."""
+        groups: dict[tuple[int, object], list[SearchAction]] = {}
+        for search in searches:
+            groups.setdefault((search.action.round_number, search.action.direction), []).append(
+                search
+            )
+        for key, group in groups.items():
+            window = windows.get(key)
+            if window is None:
+                since = started.setdefault(key, monotonic())
+                futures = [(s, self.pages[s.action.action_id]) for s in group]
+                if (
+                    not all(f.done() for _, f in futures)
+                    and monotonic() - since < DISCOVERY_COLLECTION_SECONDS
+                ):
+                    continue
+                included = tuple(
+                    s.action.action_id for s, f in futures if f.done() and f.exception() is None
+                )
+                late = tuple(s.action.action_id for s, f in futures if not f.done())
+                window = DiscoveryWindow(
+                    run=self.budget.run.ref,
+                    round_number=key[0],
+                    direction=group[0].action.direction,
+                    included=included,
+                    late=late,
+                )
+                journal.append(self.budget.path, self.budget.run, window, self.budget.clock())
+                return (), True
+            ready: list[tuple[SearchAction, PageResult]] = []
+            for search in group:
+                action_id = search.action.action_id
+                future = self.pages.get(action_id)
+                if action_id in window.included:
+                    if future is not None and future.done():
+                        # A frozen successful page must replay successfully.
+                        ready.append((search, future.result()))
+                    continue
+                if future is not None and not future.done():
+                    continue
+                cp = self.director.checkpoint()
+                unresolved = set(cp.budget.unresolved)
+                if any(
+                    s.physical_id in unresolved and s.quote.work.owner == action_id
+                    for s in cp.budget.starts
+                ):
+                    self.stop("unknown", "Unresolved discovery request")
+                    return (), True
+                outcome = "stale" if action_id in window.late else "failure"
+                if future is not None:
+                    exc = future.exception()
+                    if isinstance(exc, Unavailable):
+                        outcome = "stale"
+                    elif isinstance(exc, AdmissionDenied):
+                        outcome = "budget"
+                    elif isinstance(exc, SearchProviderError):
+                        outcome = (
+                            "empty" if exc.code == SearchFailureCode.EMPTY_RESULTS else "failure"
+                        )
+                    elif exc is not None:
+                        raise exc
+                self.complete(ActionDone(action_id=action_id, outcome=outcome))
+                return (), True
+            if ready and len(ready) == len(window.included):
+                return tuple(ready), False
+        return (), False
+
     def prepare_scout(self, search: SearchAction, page: PageResult, *, capacity: int) -> ScoutWork:
-        """Hand one ready page to rolling Scout without waiting for the rest of the round."""
+        return self.prepare_scout_pages(((search, page),), capacity=capacity)
+
+    def prepare_scout_pages(
+        self, pages: tuple[tuple[SearchAction, PageResult], ...], *, capacity: int
+    ) -> ScoutWork:
+        """Bind a frozen collection to its first planned search action."""
+        if not pages:
+            raise ValueError("empty discovery collection")
+        queries = tuple((self._page_query(search, page), page) for search, page in pages)
+        return prepare_page_scout(
+            self.budget, pages[0][0].action.action_id, queries, capacity=capacity
+        )
+
+    def _page_query(
+        self, search: SearchAction, page: PageResult
+    ) -> V3PageQuery | V2RoundOneSearchQuery:
         if page.action != search.action:
             raise ValueError("page belongs to a different action")
         c = search.compiled
@@ -465,7 +604,7 @@ class RoundCoordinator:
             if search.action.round_number == 1
             else V3PageQuery(query_id=key, compiled_query=c)
         )
-        return prepare_page_scout(self.budget, key, ((query, page),), capacity=capacity)
+        return query
 
     def refill(
         self,
@@ -673,12 +812,14 @@ class RoundCoordinator:
 
     def release(self) -> FinalOrder:
         """Publish only after the entire asynchronous frontier has drained."""
+        from researchassistant.agents.v3_final_run import run_final_stages
         from researchassistant.storage.v3_release import compile_release
 
         b = self.budget
         b.scheduler.check_cancelled()
         if self.reconcile() is None:
             raise ValueError("research has not settled")
+        run_final_stages(b, self.director.provider, self.director.checkpoint)
         order = compile_release(self.director.checkpoint())
         with journal.budget_transaction(b.path, b.run) as (conn, replay):
             b.scheduler.check_cancelled()

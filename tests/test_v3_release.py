@@ -1,6 +1,7 @@
 """Live to terminal to historical parity, with fake transports."""
 
 import sqlite3
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
@@ -29,6 +30,7 @@ from researchassistant.contracts.v3_common import digest
 from researchassistant.contracts.v3_findings import FindingsResponse
 from researchassistant.evidence import brief_export
 from researchassistant.evidence.brief_export import BriefExportFormat, export_released_brief
+from researchassistant.providers.llm import LLMStage, V2CancellationRequested
 from researchassistant.providers.v3_admission import RunBudget
 from researchassistant.runtime.cli import _inspect_run_command
 from researchassistant.storage import v3_transactions
@@ -125,10 +127,13 @@ def test_parity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             with pytest.raises(RuntimeError, match="before commit"):
                 o.release()
         assert read_checkpoint(path, rid).release is None
+        final_calls = roles.calls.copy()
+        assert final_calls == calls + Counter({LLMStage.SYNTHESIZER: 1, LLMStage.REVIEWER: 1})
         start = perf_counter()
         order = o.release()
         print("publication", perf_counter() - start)
-        assert roles.calls == calls
+        assert roles.calls == final_calls  # Reuse the persisted final-stage results.
+        assert order.review_status == "passed"
     assert (
         http.get(
             url, params={"db_path": str(path), "cursor": page["next_cursor"], "limit": 2}
@@ -213,7 +218,7 @@ def test_settled_release_rejects_durable_cancellation(tmp_path: Path) -> None:
             admit(o, next_round(o, n))
         assert o.reconcile().reason == "six_rounds"
         request_run_cancellation(path, rid, requested_at=NOW)
-        with pytest.raises(ValueError, match="cancellation requested"):
+        with pytest.raises(V2CancellationRequested, match="cancellation requested"):
             o.release()
         assert read_checkpoint(path, rid).release is None
 

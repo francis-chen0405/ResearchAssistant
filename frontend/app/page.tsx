@@ -45,7 +45,7 @@ export default function Home() {
   const { settings, setSettings, modelOptions, preferencesStatus, retryPreferences } =
     usePreferences(setNotice);
   const preferencesReady = preferencesStatus === "ready";
-  const { configuration, refreshConfiguration, updateService, changeService } =
+  const { configuration, backendMismatch, refreshConfiguration, updateService, changeService } =
     useConfiguration(settings, setSettings, setOffline, setNotice);
   const research = useResearch(setNotice, setOffline, view === "research" && preferencesReady);
   const history = useHistory(
@@ -119,12 +119,14 @@ export default function Home() {
             usePubmed: uses("pubmed"),
             useBrave: uses("brave"),
             useSerper: uses("serper"),
+            useSerperScholar: uses("serper_scholar"),
           }
         : {}),
     };
     history.invalidateSelection();
     research.setClaim(snapshot.raw_claim);
-    void research.beginResearch(null, frozen, configuration, updateService, snapshot.raw_claim, Boolean(resume && kind === "resume"));
+    void research.beginResearch(null, frozen, configuration, updateService, snapshot.raw_claim,
+      Boolean(resume && kind === "resume"), kind === "resume" && resume ? snapshot : undefined);
   };
   const navigate = (next: MainView) => {
     if (next !== "history") history.invalidateSelection();
@@ -183,6 +185,10 @@ export default function Home() {
           runActive={runActive}
           onRun={() => navigate("research")}
         />
+        {backendMismatch && <p role="alert" className="notice">
+          An older ResearchAssistant backend is running. Stop the backend with Ctrl+C in its Terminal tab,
+          then start it again from the project folder.
+        </p>}
         <AnimatePresence mode="wait">
           {preferencesStatus !== "ready" ? (
             <PreferencesStatus

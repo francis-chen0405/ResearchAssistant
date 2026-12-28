@@ -6,12 +6,15 @@ from uuid import uuid4
 import pytest
 from test_v3_restart import prepare
 
+from researchassistant.api.application_services.v3_live import review_status
 from researchassistant.api.live_progress import snapshot_from_v3_checkpoint
 from researchassistant.api.live_service import LiveResearchController
 from researchassistant.contracts.models import RunStatus
+from researchassistant.contracts.v3_common import digest
+from researchassistant.contracts.v3_evidence import FinalOrder
 from researchassistant.runtime.application_runtime import CLIExitCode
 from researchassistant.storage.store import open_read_only_store
-from researchassistant.storage.v3_transactions import optional_snapshot
+from researchassistant.storage.v3_transactions import optional_snapshot, read_checkpoint
 
 
 def test_saved_v3_status_is_read_only_and_run_scoped(tmp_path: Path) -> None:
@@ -24,6 +27,8 @@ def test_saved_v3_status_is_read_only_and_run_scoped(tmp_path: Path) -> None:
     assert status.v3_metrics is not None
     assert status.v3_metrics.actions > 0
     assert status.v3_metrics.pending_groups == 2
+    assert status.v3_metrics.evidence_status.status == "insufficient"
+    assert status.v3_review_status == "not_requested"
     assert status.final_brief is None
     assert path.read_bytes() == before
     with pytest.raises(KeyError):
@@ -65,8 +70,26 @@ def test_v3_inspection_pages_are_bounded_and_scoped(tmp_path: Path) -> None:
     trail = read_live_sources(str(path), identity.run_id, scope="trail", limit=25)
     assert all_rows is not None and trail is not None
     assert all_rows.family == "researchassistant-v3"
+    assert all_rows.review_status == "not_requested"
     assert all(row.section == "trail" for row in trail.items)
     unchanged = read_live_sources(
         str(path), identity.run_id, scope="all", limit=25, known=all_rows.revision
     )
     assert unchanged is not None and unchanged.unchanged and not unchanged.items
+
+
+@pytest.mark.parametrize("review", [None, "passed", "failed", "unavailable"])
+def test_saved_review_status_is_preserved(tmp_path: Path, review: str | None) -> None:
+    path = tmp_path / "research.sqlite"
+    identity, _, _ = prepare(path)
+    state = read_checkpoint(path, identity.run_id)
+    release = FinalOrder(
+        run=identity.ref,
+        revision=state.live.revision,
+        rankings=(),
+        release_sha256=digest("saved"),
+        review_status=review,
+    )
+    assert review_status(state.model_copy(update={"release": release}), "completed") == (
+        review or "unreviewed"
+    )

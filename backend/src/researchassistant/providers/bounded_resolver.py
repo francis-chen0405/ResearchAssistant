@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from threading import BoundedSemaphore
 
+from researchassistant.platform_support.worker_environment import worker_environment
 from researchassistant.providers.dns_worker import MAX_ADDRESSES, MAX_OUTPUT_BYTES
 
 _RESOLVERS = BoundedSemaphore(4)
@@ -56,6 +57,7 @@ def resolve_host_addresses(hostname: str, *, timeout: float | None = None) -> tu
                 stdin=subprocess.PIPE,
                 stdout=output,
                 stderr=subprocess.DEVNULL,
+                env=worker_environment(),
             )
             if job is not None:
                 job.attach(int(process._handle))

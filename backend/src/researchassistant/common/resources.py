@@ -6,9 +6,15 @@ from importlib.resources.abc import Traversable
 
 PROMPT_NAMES = (
     "v3_analysis_v1.md",
+    "v3_analysis_v2.md",
+    "v3_analysis_v3.md",
     "v3_director_v1.md",
+    "v3_synthesis_v1.md",
+    "v3_review_v1.md",
+    "v3_director_v2.md",
     "v3_search_v1.md",
     "v3_findings_v1.md",
+    "v3_findings_v2.md",
     "v3_source_selection_v1.md",
     "analyst.md",
     "extractor.md",

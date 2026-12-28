@@ -1,0 +1,5109 @@
+{
+  "engineering": {
+    "comparison_fixture": {
+      "acceptance_claims": 36,
+      "baseline_lock": "be3b9f9448f6f2191278ebaa0da3f8e539ee4d727f7feb1bcba97d84255d7bab",
+      "budget_breach": false,
+      "development_claims": 30,
+      "doubling_demonstrated": false,
+      "environment": {
+        "dirty": true,
+        "files": 876,
+        "head": "4cfdbb16d416826665fd12d9f371fed61d45fafa",
+        "machine": "arm64",
+        "packages": {
+          "httpx": "0.28.1",
+          "pydantic": "2.13.4",
+          "pytest": "8.4.2",
+          "sentence-transformers": null,
+          "torch": null
+        },
+        "python": "3.12.14",
+        "source_sha256": "41a497f97a018b5da8a19f0727b392940f27745873f68f89d9c90acf706b615e",
+        "sqlite": "3.53.1",
+        "status_sha256": "61b4ef72cf8458c72d97aac8163e141e70666f0160d17ce99915e1e2e84e214e",
+        "system": "Darwin"
+      },
+      "exposure": [
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ],
+        [
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          },
+          {
+            "estimated_firecrawl_usd": null,
+            "external_usd": "0",
+            "limitations": [],
+            "model_usd": "0.01",
+            "physical_calls": 1,
+            "provider_calls": [
+              [
+                "exa",
+                1
+              ]
+            ],
+            "reservations_usd": null,
+            "service_calls": [],
+            "tokens": 100
+          }
+        ]
+      ],
+      "identities": [
+        {
+          "build": "fixture-build",
+          "code": "fixture-code",
+          "controls_sha256": "ab6a3ee93cae2e428931f77ce085872346d897deb60b266ceb4cf20cfca7a3fc",
+          "name": "v2",
+          "origin": "synthetic",
+          "prompts": "fixture-prompts",
+          "receipts": "893248f838fa254d2c230c64068febd99d8ecd055eeb5f26cfd8a5898aabf4e3",
+          "retrieval": "fixture-retrieval",
+          "round_limit": 4
+        },
+        {
+          "build": "fixture-build",
+          "code": "fixture-code",
+          "controls_sha256": "ab6a3ee93cae2e428931f77ce085872346d897deb60b266ceb4cf20cfca7a3fc",
+          "name": "v3",
+          "origin": "synthetic",
+          "prompts": "fixture-prompts",
+          "receipts": "c32b64ca761ae09cfe42e4694a80b62cbfae3f25a95d46b4abb7e77682903d46",
+          "retrieval": "fixture-retrieval",
+          "round_limit": 6
+        }
+      ],
+      "matched_spend": true,
+      "meter_gaps": false,
+      "origin": "synthetic",
+      "provenance_and_controls_verified": false,
+      "provider_access_verified": false,
+      "provider_breach": false,
+      "quality_axes": [
+        null,
+        null
+      ],
+      "quality_summary": [
+        null,
+        null
+      ],
+      "quality_verdict": "untested",
+      "scores": {
+        "baseline": {
+          "failures": 0,
+          "lower": 36,
+          "missing": 0,
+          "positions": 180,
+          "upper": 36
+        },
+        "baseline_mean_bounds": [
+          1.0,
+          1.0
+        ],
+        "candidate": {
+          "failures": 1,
+          "lower": 35,
+          "missing": 0,
+          "positions": 180,
+          "upper": 35
+        },
+        "candidate_mean_bounds": [
+          0.9722222222222222,
+          0.9722222222222222
+        ],
+        "ceiling_infeasible": false,
+        "ceiling_possibly_infeasible": false,
+        "difference_bounds": [
+          -0.027777777777777776,
+          -0.027777777777777776
+        ],
+        "paired": {
+          "baseline_total": 36,
+          "candidate_total": 35,
+          "ceiling_infeasible": false,
+          "difference_interval": [
+            -0.08333333333333333,
+            0.0
+          ],
+          "mean_difference": -0.027777777777777776,
+          "n": 36,
+          "ratio": 0.9722222222222222,
+          "ratio_interval": [
+            0.9166666666666666,
+            1.0
+          ],
+          "reading_positions_per_arm": 180,
+          "undefined_resamples": 0
+        },
+        "ratio_bounds": [
+          0.9722222222222222,
+          0.9722222222222222
+        ],
+        "rows": [
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 0,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "failed",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 0
+            },
+            "difference_bounds": [
+              -1,
+              -1
+            ],
+            "slot": {
+              "directions": [
+                "support"
+              ],
+              "family": "wetland-restoration",
+              "kind": "quantitative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge"
+              ],
+              "family": "wetland-restoration",
+              "kind": "causal",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support",
+                "challenge"
+              ],
+              "family": "wetland-restoration",
+              "kind": "comparative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support"
+              ],
+              "family": "museum-admission",
+              "kind": "causal",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge"
+              ],
+              "family": "museum-admission",
+              "kind": "comparative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge",
+                "support"
+              ],
+              "family": "museum-admission",
+              "kind": "policy",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support"
+              ],
+              "family": "port-congestion",
+              "kind": "comparative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge"
+              ],
+              "family": "port-congestion",
+              "kind": "policy",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support",
+                "challenge"
+              ],
+              "family": "port-congestion",
+              "kind": "quantitative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support"
+              ],
+              "family": "solar-panel-cleaning",
+              "kind": "policy",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge"
+              ],
+              "family": "solar-panel-cleaning",
+              "kind": "quantitative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge",
+                "support"
+              ],
+              "family": "solar-panel-cleaning",
+              "kind": "causal",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support"
+              ],
+              "family": "urban-tree-survival",
+              "kind": "quantitative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge"
+              ],
+              "family": "urban-tree-survival",
+              "kind": "causal",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support",
+                "challenge"
+              ],
+              "family": "urban-tree-survival",
+              "kind": "comparative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support"
+              ],
+              "family": "textile-recycling",
+              "kind": "causal",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge"
+              ],
+              "family": "textile-recycling",
+              "kind": "comparative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge",
+                "support"
+              ],
+              "family": "textile-recycling",
+              "kind": "policy",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support"
+              ],
+              "family": "broadband-rollout",
+              "kind": "comparative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge"
+              ],
+              "family": "broadband-rollout",
+              "kind": "policy",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support",
+                "challenge"
+              ],
+              "family": "broadband-rollout",
+              "kind": "quantitative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support"
+              ],
+              "family": "fishery-closures",
+              "kind": "policy",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge"
+              ],
+              "family": "fishery-closures",
+              "kind": "quantitative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge",
+                "support"
+              ],
+              "family": "fishery-closures",
+              "kind": "causal",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support"
+              ],
+              "family": "workplace-scheduling",
+              "kind": "quantitative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge"
+              ],
+              "family": "workplace-scheduling",
+              "kind": "causal",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support",
+                "challenge"
+              ],
+              "family": "workplace-scheduling",
+              "kind": "comparative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support"
+              ],
+              "family": "wildlife-crossings",
+              "kind": "causal",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge"
+              ],
+              "family": "wildlife-crossings",
+              "kind": "comparative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge",
+                "support"
+              ],
+              "family": "wildlife-crossings",
+              "kind": "policy",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support"
+              ],
+              "family": "appliance-repair",
+              "kind": "comparative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge"
+              ],
+              "family": "appliance-repair",
+              "kind": "policy",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support",
+                "challenge"
+              ],
+              "family": "appliance-repair",
+              "kind": "quantitative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "support"
+              ],
+              "family": "rainwater-harvesting",
+              "kind": "policy",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 5,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge"
+              ],
+              "family": "rainwater-harvesting",
+              "kind": "quantitative",
+              "split": "held_out"
+            }
+          },
+          {
+            "baseline": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "candidate": {
+              "context": {
+                "mixed": 0,
+                "neutral": 0,
+                "off_direction": 0
+              },
+              "lower": 1,
+              "sources": {
+                "challenge": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                },
+                "support": {
+                  "lower": 0,
+                  "qualifying_sources_unknown_study": 0,
+                  "slots": 5,
+                  "unknown_sources": 0,
+                  "upper": 0,
+                  "verified_studies": 0
+                }
+              },
+              "status": "complete",
+              "study_coverage": {
+                "duplicate_study_works": 0,
+                "duplicate_work_positions": 0,
+                "occupied_positions": 0,
+                "qualifying_works_unknown_lineage": 0,
+                "source_positions": 10,
+                "verified_studies": 0
+              },
+              "upper": 1
+            },
+            "difference_bounds": [
+              0,
+              0
+            ],
+            "slot": {
+              "directions": [
+                "challenge",
+                "support"
+              ],
+              "family": "rainwater-harvesting",
+              "kind": "causal",
+              "split": "held_out"
+            }
+          }
+        ],
+        "study_coverage": {
+          "baseline": {
+            "duplicate_study_works": 0,
+            "duplicate_work_positions": 0,
+            "missing_inventories": 0,
+            "occupied_positions": 0,
+            "qualifying_work_claims_unknown_lineage": 0,
+            "source_positions": 240,
+            "verified_study_claims": 0
+          },
+          "candidate": {
+            "duplicate_study_works": 0,
+            "duplicate_work_positions": 0,
+            "missing_inventories": 0,
+            "occupied_positions": 0,
+            "qualifying_work_claims_unknown_lineage": 0,
+            "source_positions": 240,
+            "verified_study_claims": 0
+          }
+        }
+      },
+      "service_access_mismatch": false,
+      "spend": {
+        "external_usd": {
+          "baseline": "0",
+          "candidate": "0",
+          "matched": true,
+          "pairs": 36,
+          "per_pair": [
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0"
+            ]
+          ]
+        },
+        "model_usd": {
+          "baseline": "0.36",
+          "candidate": "0.36",
+          "matched": true,
+          "pairs": 36,
+          "per_pair": [
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ],
+            [
+              "0.01",
+              "0.01"
+            ]
+          ]
+        }
+      },
+      "timing": {
+        "comparisons": {},
+        "groups": {},
+        "product_goal_status": "untested",
+        "product_goals_minutes": {
+          "quick": [
+            2,
+            3
+          ],
+          "standard": [
+            4,
+            6
+          ],
+          "thorough": [
+            8,
+            12
+          ]
+        },
+        "runs": []
+      },
+      "version": "v3-comparison-2"
+    },
+    "diagnostics": {
+      "limitations": [
+        "Phase 04 synthetic timing is context only.",
+        "Provider recall requires independently judged relevant works and exposure to each provider.",
+        "Missing fees and unmeasured calls prevent realized cost comparisons."
+      ],
+      "phase04_context": {
+        "after_minus_before": {
+          "first_admission_seconds": -0.9804219159996137,
+          "post_transport_drain_seconds": -0.03163562399276998,
+          "wall_seconds": -0.36642883298918605
+        },
+        "origin": "synthetic",
+        "runs": {
+          "after": {
+            "admitted": 4,
+            "completed_sources": 4,
+            "first_admission_seconds": 1.9593569999997271,
+            "peak_transport": 2,
+            "post_transport_drain_seconds": 0.380139542001416,
+            "released": true,
+            "wall_seconds": 3.0251661250076722
+          },
+          "before": {
+            "admitted": 4,
+            "completed_sources": 4,
+            "first_admission_seconds": 2.939778915999341,
+            "peak_transport": 3,
+            "post_transport_drain_seconds": 0.41177516599418595,
+            "released": true,
+            "wall_seconds": 3.3915949579968583
+          }
+        },
+        "status": "inconclusive"
+      },
+      "provider_trials": [],
+      "timing": {
+        "comparisons": {},
+        "groups": {},
+        "product_goal_status": "untested",
+        "product_goals_minutes": {
+          "quick": [
+            2,
+            3
+          ],
+          "standard": [
+            4,
+            6
+          ],
+          "thorough": [
+            8,
+            12
+          ]
+        },
+        "runs": []
+      },
+      "version": "v3-diagnostics-1"
+    },
+    "phase04_historical_synthetic_spans": {
+      "after": {
+        "calls": {
+          "/report-0": 1,
+          "/report-1": 1,
+          "/report-2": 1,
+          "/report-3": 1,
+          "/report-4": 1,
+          "AnalysisResponse": 4,
+          "DirectorDecision": 1,
+          "FindingsResponse": 4,
+          "ScoutBatch": 2,
+          "V2InitialPlannerConceptsOutput": 1,
+          "V2SourceSelectionModelOutput": 1,
+          "capture": 5,
+          "openalex": 1,
+          "page": 1
+        },
+        "setup_seconds": 0.007607791994814761,
+        "timings": {
+          "active_work/executor": {
+            "count": 811,
+            "summed_seconds": 7.991453377282596
+          },
+          "budget_wait/model_slot": {
+            "count": 13,
+            "summed_seconds": 0.0658341649977956
+          },
+          "budget_wait/service_slot": {
+            "count": 7,
+            "summed_seconds": 0.028370665007969365
+          },
+          "journal_transaction": {
+            "count": 130,
+            "summed_seconds": 0.8903045019396814
+          },
+          "local_retrieval": {
+            "count": 5,
+            "summed_seconds": 1.1134559990023263
+          },
+          "passage_scoring": {
+            "count": 4,
+            "summed_seconds": 1.0751031239924487
+          },
+          "provider/AnalysisResponse": {
+            "count": 4,
+            "summed_seconds": 0.12047541799256578
+          },
+          "provider/DirectorDecision": {
+            "count": 1,
+            "summed_seconds": 0.030033207993255928
+          },
+          "provider/FindingsResponse": {
+            "count": 4,
+            "summed_seconds": 0.1197535399987828
+          },
+          "provider/ScoutBatch": {
+            "count": 2,
+            "summed_seconds": 0.05729379200784024
+          },
+          "provider/V2InitialPlannerConceptsOutput": {
+            "count": 1,
+            "summed_seconds": 0.027411750008468516
+          },
+          "provider/V2SourceSelectionModelOutput": {
+            "count": 1,
+            "summed_seconds": 0.027657416998408735
+          },
+          "provider/capture": {
+            "count": 5,
+            "summed_seconds": 0.46113220900588203
+          },
+          "provider/openalex": {
+            "count": 1,
+            "summed_seconds": 0.012640959001146257
+          },
+          "provider/page": {
+            "count": 1,
+            "summed_seconds": 0.08502395899267867
+          },
+          "queue_wait/executor": {
+            "count": 811,
+            "summed_seconds": 0.02200418991560582
+          }
+        }
+      },
+      "before": {
+        "calls": {
+          "/report-0": 1,
+          "/report-1": 1,
+          "/report-2": 1,
+          "/report-3": 1,
+          "/report-4": 1,
+          "AnalysisResponse": 4,
+          "DirectorDecision": 1,
+          "FindingsResponse": 4,
+          "ScoutBatch": 2,
+          "V2InitialPlannerConceptsOutput": 1,
+          "V2SourceSelectionModelOutput": 1,
+          "capture": 5,
+          "openalex": 1,
+          "page": 1
+        },
+        "setup_seconds": 0.008410542010096833,
+        "timings": {
+          "active_work/executor": {
+            "count": 749,
+            "summed_seconds": 5.705538867274299
+          },
+          "budget_wait/model_slot": {
+            "count": 13,
+            "summed_seconds": 0.17720900100539438
+          },
+          "budget_wait/service_slot": {
+            "count": 7,
+            "summed_seconds": 0.012076750004780479
+          },
+          "journal_transaction": {
+            "count": 123,
+            "summed_seconds": 0.8199814159161178
+          },
+          "local_retrieval": {
+            "count": 5,
+            "summed_seconds": 0.8548817510018125
+          },
+          "passage_scoring": {
+            "count": 4,
+            "summed_seconds": 0.8106121659948258
+          },
+          "provider/AnalysisResponse": {
+            "count": 4,
+            "summed_seconds": 0.11483604199020192
+          },
+          "provider/DirectorDecision": {
+            "count": 1,
+            "summed_seconds": 0.03001720800239127
+          },
+          "provider/FindingsResponse": {
+            "count": 4,
+            "summed_seconds": 0.12461058500048239
+          },
+          "provider/ScoutBatch": {
+            "count": 2,
+            "summed_seconds": 0.0598860009922646
+          },
+          "provider/V2InitialPlannerConceptsOutput": {
+            "count": 1,
+            "summed_seconds": 0.029042291003861465
+          },
+          "provider/V2SourceSelectionModelOutput": {
+            "count": 1,
+            "summed_seconds": 0.030017291006515734
+          },
+          "provider/capture": {
+            "count": 5,
+            "summed_seconds": 0.46513499999127816
+          },
+          "provider/openalex": {
+            "count": 1,
+            "summed_seconds": 0.014189708992489614
+          },
+          "provider/page": {
+            "count": 1,
+            "summed_seconds": 0.08504795900080353
+          },
+          "queue_wait/executor": {
+            "count": 749,
+            "summed_seconds": 0.020185503730317578
+          }
+        }
+      }
+    },
+    "production_smoke": {
+      "arms": {
+        "v2": {
+          "budget": {
+            "cost_exposure_usd": "0.00013",
+            "cost_remaining_usd": "0.19987",
+            "physical_calls_remaining": 147,
+            "physical_calls_used": 13,
+            "token_exposure": 195,
+            "tokens_remaining": 999805
+          },
+          "calls": {
+            "capture": 5,
+            "model": 13,
+            "model_receipt_starts": 13,
+            "search": 3,
+            "search_receipt_starts": 3
+          },
+          "first_admission_seconds": null,
+          "model_stage_meter": null,
+          "released": true,
+          "state": "released",
+          "wall_seconds": 1.5676665420032805
+        },
+        "v3": {
+          "budget": {
+            "balances": [
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "160",
+                "remaining": "144",
+                "resource": "model/calls",
+                "spent": "16"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "1000000",
+                "remaining": "996800",
+                "resource": "model/tokens",
+                "spent": "3200"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "0.2",
+                "remaining": "0.1984",
+                "resource": "model/usd",
+                "spent": "0.0016"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "1",
+                "remaining": "0",
+                "resource": "provider/exa/calls",
+                "spent": "1"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "0.18",
+                "remaining": "0.173",
+                "resource": "provider/exa/usd",
+                "spent": "0.007"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "180",
+                "remaining": "180",
+                "resource": "acquisition/ncbi/calls",
+                "spent": "0"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "0",
+                "remaining": "0",
+                "resource": "acquisition/ncbi/usd",
+                "spent": "0"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "120",
+                "remaining": "115",
+                "resource": "acquisition/wigolo/calls",
+                "spent": "5"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "0",
+                "remaining": "0",
+                "resource": "acquisition/wigolo/usd",
+                "spent": "0"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "60",
+                "remaining": "55",
+                "resource": "scout/1",
+                "spent": "5"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "3",
+                "remaining": "3",
+                "resource": "source/d1e8a1be-9490-5e1b-a3d8-240ba568008e/calls",
+                "spent": "0"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "60000",
+                "remaining": "60000",
+                "resource": "source/d1e8a1be-9490-5e1b-a3d8-240ba568008e/tokens",
+                "spent": "0"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "3",
+                "remaining": "1",
+                "resource": "source/53bcaeaa-3473-5acb-bda6-eeb86b23c5ef/calls",
+                "spent": "2"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "60000",
+                "remaining": "59600",
+                "resource": "source/53bcaeaa-3473-5acb-bda6-eeb86b23c5ef/tokens",
+                "spent": "400"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "3",
+                "remaining": "1",
+                "resource": "source/8c8d1289-d129-5c20-a838-0655aab8b91a/calls",
+                "spent": "2"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "60000",
+                "remaining": "59600",
+                "resource": "source/8c8d1289-d129-5c20-a838-0655aab8b91a/tokens",
+                "spent": "400"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "3",
+                "remaining": "1",
+                "resource": "source/26d8421a-ab17-5df4-bd88-9940b7923ad2/calls",
+                "spent": "2"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "60000",
+                "remaining": "59600",
+                "resource": "source/26d8421a-ab17-5df4-bd88-9940b7923ad2/tokens",
+                "spent": "400"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "3",
+                "remaining": "1",
+                "resource": "source/78bdc09b-3f95-52cf-89b7-8a15d7f9a0c9/calls",
+                "spent": "2"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "60000",
+                "remaining": "59600",
+                "resource": "source/78bdc09b-3f95-52cf-89b7-8a15d7f9a0c9/tokens",
+                "spent": "400"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "3",
+                "remaining": "1",
+                "resource": "source/a18ae683-4bff-5be2-ac2e-aa59d6c2239f/calls",
+                "spent": "2"
+              },
+              {
+                "committed": "0",
+                "forecast": "0",
+                "held": "0",
+                "limit": "60000",
+                "remaining": "59600",
+                "resource": "source/a18ae683-4bff-5be2-ac2e-aa59d6c2239f/tokens",
+                "spent": "400"
+              }
+            ],
+            "forecast_errors": [
+              [
+                "9b5b788b-dfd8-4eba-b75a-af338dfb59af",
+                "-0.008251250",
+                -16821
+              ],
+              [
+                "363a0dbd-6c9f-4089-9376-88c126a2dca4",
+                "-0.014688000",
+                -26184
+              ],
+              [
+                "778ce35e-19e7-49c9-a276-d9c953d526eb",
+                "-0.004260500",
+                -9050
+              ],
+              [
+                "1121d780-8ed0-4a44-b111-48110d3bb502",
+                "-0.004559000",
+                -10244
+              ],
+              [
+                "2455b3fd-933a-5d69-90be-6983c7290dec",
+                "-0.007260250",
+                -12857
+              ],
+              [
+                "19823c49-c3b3-5d7e-8fc5-fb0c08ff9f76",
+                "-0.013941250",
+                -23197
+              ],
+              [
+                "3ced6a8c-2052-5169-819a-ed7b65c7db99",
+                "-0.007260250",
+                -12857
+              ],
+              [
+                "e9b7a5e2-0603-54f3-b52e-63b93279cd5c",
+                "-0.013941250",
+                -23197
+              ],
+              [
+                "4d9b9332-b95f-5d14-bf32-95475202c6a9",
+                "-0.007260250",
+                -12857
+              ],
+              [
+                "76f1e0ba-50fe-5880-b881-5bcbde7fea78",
+                "-0.013941250",
+                -23197
+              ],
+              [
+                "21382360-037d-5f71-ab84-6682a02fb133",
+                "-0.007260250",
+                -12857
+              ],
+              [
+                "3a0133a8-ec7f-58a0-ab02-f166c5a3e5f0",
+                "-0.013941250",
+                -23197
+              ],
+              [
+                "24b6dca7-39f0-5a3c-9fdb-2c48537f5f43",
+                "-0.007260250",
+                -12857
+              ],
+              [
+                "e1c18df8-91b1-5d06-b834-fdbbdcb6d8b0",
+                "-0.013941250",
+                -23197
+              ],
+              [
+                "c995d17a-af8a-4011-a176-7b0c798c824f",
+                "-0.015506500",
+                -29458
+              ],
+              [
+                "73576d82-98bb-4dd3-88cf-c3df313fe515",
+                "-0.010229250",
+                -24733
+              ]
+            ],
+            "unmeasured": [],
+            "unresolved": [],
+            "unusable_results": 0
+          },
+          "calls": {
+            "/regional-evaluation-0": 1,
+            "/regional-evaluation-1": 1,
+            "/regional-evaluation-2": 1,
+            "/regional-evaluation-3": 1,
+            "/regional-evaluation-4": 1,
+            "AnalysisResponse": 5,
+            "DirectorDecision": 1,
+            "Draft": 1,
+            "FindingsResponse": 5,
+            "ReviewResponse": 1,
+            "ScoutBatch": 2,
+            "V2InitialPlannerConceptsOutput": 1,
+            "capture": 5,
+            "page": 1
+          },
+          "first_admission_seconds": 1.2004496250010561,
+          "model_stage_meter": {
+            "analyst": {
+              "physical_calls": 5,
+              "tokens": 1000,
+              "usd": "0.0005"
+            },
+            "extractor": {
+              "physical_calls": 5,
+              "tokens": 1000,
+              "usd": "0.0005"
+            },
+            "planner": {
+              "physical_calls": 1,
+              "tokens": 200,
+              "usd": "0.0001"
+            },
+            "reviewer": {
+              "physical_calls": 1,
+              "tokens": 200,
+              "usd": "0.0001"
+            },
+            "scout": {
+              "physical_calls": 2,
+              "tokens": 400,
+              "usd": "0.0002"
+            },
+            "synthesizer": {
+              "physical_calls": 1,
+              "tokens": 200,
+              "usd": "0.0001"
+            }
+          },
+          "released": true,
+          "state": "released",
+          "wall_seconds": 2.971373666994623
+        }
+      },
+      "artifact": "docs/benchmarks/v3-phase06-offline-smoke.json",
+      "corpus_sha256": "8f4951570905ddfcba9a805380c1ce457b294e5b53ce04fd546b5fc3597b9ee3",
+      "origin": "synthetic",
+      "v2_commit": "674101985d4b6cc69135102074d05cdd4368d7d2",
+      "v3_production_identity": "2cac15e03fac56f53e5b61436bcfd5a520ec579de94148122e0cce71112fec96",
+      "verdict": "diagnostic_only_unpaired_non_acceptance"
+    },
+    "review_probe": {
+      "control_issues": 0,
+      "faults": [
+        {
+          "expected_literal_code": "unsupported_number",
+          "fault": "numbers",
+          "literal_codes": [
+            "unsupported_number"
+          ],
+          "literal_detected": true,
+          "oracle_review_detected": true,
+          "oracle_review_status": "failed"
+        },
+        {
+          "expected_literal_code": "citation_or_relationship",
+          "fault": "citation",
+          "literal_codes": [
+            "citation_or_relationship"
+          ],
+          "literal_detected": true,
+          "oracle_review_detected": true,
+          "oracle_review_status": "failed"
+        },
+        {
+          "expected_literal_code": "missing_or_changed_caveat",
+          "fault": "qualification",
+          "literal_codes": [
+            "missing_or_changed_caveat"
+          ],
+          "literal_detected": true,
+          "oracle_review_detected": true,
+          "oracle_review_status": "failed"
+        },
+        {
+          "expected_literal_code": "quote_not_verbatim",
+          "fault": "quotation",
+          "literal_codes": [
+            "quote_not_verbatim"
+          ],
+          "literal_detected": true,
+          "oracle_review_detected": true,
+          "oracle_review_status": "failed"
+        },
+        {
+          "expected_literal_code": null,
+          "fault": "causality",
+          "literal_codes": [],
+          "literal_detected": null,
+          "oracle_review_detected": true,
+          "oracle_review_status": "failed"
+        },
+        {
+          "expected_literal_code": null,
+          "fault": "claim_fit",
+          "literal_codes": [],
+          "literal_detected": null,
+          "oracle_review_detected": true,
+          "oracle_review_status": "failed"
+        },
+        {
+          "expected_literal_code": null,
+          "fault": "conflict",
+          "literal_codes": [],
+          "literal_detected": null,
+          "oracle_review_detected": true,
+          "oracle_review_status": "failed"
+        }
+      ],
+      "independent_human_accuracy": null,
+      "insufficient_conclusion_blocked": true,
+      "missing_review_status": "unavailable",
+      "model_calls": 0,
+      "model_usd": "0",
+      "origin": "synthetic",
+      "review_origin": "authored_oracle"
+    }
+  },
+  "exploratory": {
+    "observations": [],
+    "status": "untested"
+  },
+  "matched": {
+    "doubling_demonstrated": false,
+    "quality_verdict": "untested",
+    "reason": "No independently sealed and reviewed panel or matched arms."
+  },
+  "version": "v3-phase06-1"
+}

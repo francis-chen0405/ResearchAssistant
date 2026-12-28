@@ -124,7 +124,7 @@ def test_run_subprocess_validates_configuration_before_creating_database(tmp_pat
         env=environment,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=60,  # Allow instrumented CLI imports during coverage runs.
         check=False,
     )
 
@@ -143,7 +143,7 @@ def test_run_subprocess_rejects_invalid_input_and_budget(tmp_path: Path) -> None
         env=_environment(db_path, run_id),
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=60,  # Allow instrumented CLI imports during coverage runs.
         check=False,
     )
     excessive = subprocess.run(
@@ -152,7 +152,7 @@ def test_run_subprocess_rejects_invalid_input_and_budget(tmp_path: Path) -> None
         env=_environment(db_path, run_id),
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=60,  # Allow instrumented CLI imports during coverage runs.
         check=False,
     )
 
@@ -184,7 +184,7 @@ def test_budget_failure_is_failed_without_a_physical_call(
         env=_environment(db_path, run_id),
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=60,  # Includes instrumented CLI startup.
         check=False,
     )
 
@@ -254,7 +254,7 @@ def test_inspect_run_reports_authoritative_audit_and_release(tmp_path: Path) -> 
         cwd=ROOT,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=60,  # Allow instrumented CLI imports during coverage runs.
         check=False,
     )
 
@@ -321,7 +321,7 @@ def test_budget_change_requires_new_run_and_never_resets_usage(tmp_path: Path) -
         env=_environment(tmp_path / "mvp4.sqlite3", run_id),
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,  # The resumed CLI validates configuration before execution.
         check=False,
     )
 

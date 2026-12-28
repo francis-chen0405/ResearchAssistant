@@ -24,24 +24,28 @@ from researchassistant.contracts.v3_transition import (
     SearchIntentRecord,
     Stopping,
 )
-from researchassistant.providers.v3_budget import BudgetRelease, BudgetStart
+from researchassistant.providers.v3_budget import BudgetFinish, BudgetRelease, BudgetStart
 
 if TYPE_CHECKING:
     from researchassistant.storage.v3_checkpoint import Checkpoint, Event, Replay
 
 
 def remaining_gaps(cp: Checkpoint) -> tuple[str, ...]:
-    addressed = {
-        gid
-        for s in cp.settlements
-        for i in s.items
-        if isinstance(i, Admission)
-        for gid in i.assessment.addressed_gap_ids
-    }
-    return tuple(g.gap_id for g in cp.history.gaps if g.gap_id not in addressed)
+    if not any(r.stage == "reviewer" for r in cp.identity.settings.routes):
+        addressed = {
+            gid
+            for s in cp.settlements
+            for i in s.items
+            if isinstance(i, Admission)
+            for gid in i.assessment.addressed_gap_ids
+        }
+        return tuple(g.gap_id for g in cp.history.gaps if g.gap_id not in addressed)
+    from researchassistant.storage.v3_evidence_status import evidence_status
+
+    return evidence_status(cp).unresolved_gap_ids
 
 
-def two_misses(rounds: tuple[object, ...]) -> bool:
+def _legacy_two_misses(rounds: tuple[object, ...]) -> bool:
     misses = {
         s.progress.round_number
         for s in rounds
@@ -50,13 +54,51 @@ def two_misses(rounds: tuple[object, ...]) -> bool:
     return any(n + 1 in misses for n in misses)
 
 
+def two_misses(rounds: tuple[object, ...]) -> bool:
+    # An empty start provides no evidence of diminishing returns. Allow the
+    # remaining bounded rounds to seek a usable finding first.
+    progress = [s.progress for s in rounds if isinstance(s, RoundSettled)]
+    improved = {p.round_number for p in progress if p.improved}
+    misses = {p.round_number for p in progress if not p.improved}
+    return any(n + 1 in misses and any(i < n for i in improved) for n in misses)
+
+
 def validate_transition(replay: Replay, event: Event) -> None:
     from researchassistant.storage.v3_progress import freeze_progress, round_progress
 
     events = replay.events
     opens = [e for e in events.values() if isinstance(e, OpenRound)]
     if "FinalSettlement" in events and not isinstance(event, FinalOrder):
-        raise ValueError("research already settled")
+        if isinstance(event, BudgetStart) and event.quote.work.stage in {"synthesizer", "reviewer"}:
+            from researchassistant.providers.llm import LLMStage
+            from researchassistant.providers.v3_final_binding import expected_final_bound
+            from researchassistant.storage.v3_finalization import final_spec
+
+            work = event.quote.work
+            stage = LLMStage(work.stage)
+            spec = final_spec(replay.checkpoint(), stage, work.owner)
+            route = next(r for r in replay.identity.settings.routes if r.stage == work.stage)
+            last_round = max((o.number for o in opens), default=1)
+            if (
+                work.prompt_sha256 != spec.binding
+                or work.round_number != last_round
+                or work.index != 0
+                or work.size != 1
+                or event.attempt is not None
+                or work.bound
+                != expected_final_bound(
+                    replay.identity.run_id, work.owner, stage, spec.artifact, spec.output, route
+                )
+            ):
+                raise ValueError("final dispatch differs from its bound evidence")
+        elif isinstance(event, BudgetFinish):
+            start = replay.budget.starts.get(event.physical_id)
+            if not start or start.quote.work.stage not in {"synthesizer", "reviewer"}:
+                raise ValueError("foreign final-stage receipt")
+        else:
+            raise ValueError("research already settled")
+    elif isinstance(event, BudgetStart) and event.quote.work.stage in {"synthesizer", "reviewer"}:
+        raise ValueError("final stages require a settled frontier")
     if "Stopping" in events and isinstance(
         event, (OpenRound, SearchIntentRecord, ReviewIntent, Action, ExpansionGrant)
     ):
@@ -186,7 +228,8 @@ def validate_transition(replay: Replay, event: Event) -> None:
         event.reason == "six_rounds"
         and len(opens) != 6
         or event.reason == "diminished_returns"
-        and not two_misses(tuple(events.values()))
+        # Older journals could stop after two empty rounds. Preserve replay.
+        and not _legacy_two_misses(tuple(events.values()))
     ):
         raise ValueError("unsupported stopping reason")
     if isinstance(event, Stopping) and event.run != replay.ref:
@@ -200,7 +243,23 @@ def validate_transition(replay: Replay, event: Event) -> None:
             or event.run != replay.ref
             or event.revision != replay.revision
             or event.completed_sources != cp.completed_sources
-            or event.unresolved_gaps != remaining_gaps(cp)
+            or event.unresolved_gaps
+            != (
+                remaining_gaps(cp)
+                if any(r.stage == "reviewer" for r in cp.identity.settings.routes)
+                else tuple(
+                    g.gap_id
+                    for g in cp.history.gaps
+                    if g.gap_id
+                    not in {
+                        gid
+                        for s in cp.settlements
+                        for i in s.items
+                        if isinstance(i, Admission)
+                        for gid in i.assessment.addressed_gap_ids
+                    }
+                )
+            )
             or cp.budget.unresolved
             or cp.budget.holds
             or cp.live.analysis_pending
@@ -208,10 +267,27 @@ def validate_transition(replay: Replay, event: Event) -> None:
             or any(f"settled/{o.number}" not in events for o in opens)
         ):
             raise ValueError("unfinished or inconsistent final settlement")
+    if (
+        isinstance(event, FinalOrder)
+        and any(r.stage == "reviewer" for r in replay.identity.settings.routes)
+        and (not event.publication or event.publication.policy != "researchassistant-v3-release-v2")
+    ):
+        if not event.publication:
+            replay._legacy_ranks(event)
+        raise ValueError("current publications require final review status")
     if isinstance(event, FinalOrder) and event.publication:
         from researchassistant.storage.v3_release import compile_release
 
-        if event != compile_release(replay.checkpoint()):
+        if event.publication.policy == "researchassistant-v3-release-v1" and not any(
+            r.stage == "reviewer" for r in replay.identity.settings.routes
+        ):
+            from researchassistant.storage.v3_release_legacy import (
+                compile_release as legacy_release,
+            )
+
+            if event != legacy_release(replay.checkpoint()):
+                raise ValueError("historical publication differs from settled evidence")
+        elif event != compile_release(replay.checkpoint()):
             raise ValueError("V3 publication differs from settled evidence")
     if isinstance(event, FinalOrder) and opens and "FinalSettlement" not in events:
         raise ValueError("release requires reconciled rounds")
@@ -250,7 +326,7 @@ def validate_transition(replay: Replay, event: Event) -> None:
         w = event.quote.work
         if (
             f"settled/{w.round_number}" in events
-            and w.stage not in {"research_director", "search_agent"}
+            and w.stage not in {"research_director", "search_agent", "synthesizer", "reviewer"}
             or f"done/{w.owner}" in events
         ):
             raise ValueError("dispatch after settlement")

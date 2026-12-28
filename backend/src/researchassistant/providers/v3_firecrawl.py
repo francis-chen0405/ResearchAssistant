@@ -79,7 +79,11 @@ class V3FirecrawlAdapter:
             doc = capture_web(preflight.payload, policy=request.policy, markdown=markdown)
         except NormalizationError as exc:
             raise ScraperProviderError(
-                AcquisitionFailureCode.UNSUPPORTED, str(exc), retryable=exc.retryable
+                "unusable_empty"
+                if exc.code == "empty_content"
+                else AcquisitionFailureCode.UNSUPPORTED,
+                str(exc),
+                retryable=exc.retryable,
             ) from exc
         check_cancelled()
         if monotonic() >= deadline:

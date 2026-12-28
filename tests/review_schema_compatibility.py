@@ -14,6 +14,34 @@ def normalize_approved_additive_fields(
     FastAPI's OpenAPI components (``components/schemas``). Assertions happen
     before removal so an unrelated schema change cannot be normalized away.
     """
+    # The Scholar provider and compiler v4 extend the accepted values. Check
+    # their complete schemas before projecting them onto the historical schema.
+    provider_enums = (
+        ["serpsearch", "exa", "openalex", "arxiv", "pubmed", "serper", "serper_scholar", "brave"],
+        ["openalex", "arxiv", "pubmed", "exa", "serpsearch", "brave", "serper", "serper_scholar"],
+    )
+
+    def verify_enum_additions(value: Any) -> None:
+        if isinstance(value, dict):
+            choices = value.get("enum", [])
+            if "serper_scholar" in choices:
+                assert choices in provider_enums
+                choices.remove("serper_scholar")
+            if "source-query-compiler-v4" in choices:
+                assert choices == [
+                    "source-query-compiler-v1",
+                    "source-query-compiler-v2",
+                    "source-query-compiler-v3",
+                    "source-query-compiler-v4",
+                ]
+                choices.pop()
+            for item in value.values():
+                verify_enum_additions(item)
+        elif isinstance(value, list):
+            for item in value:
+                verify_enum_additions(item)
+
+    verify_enum_additions(document)
     confirmed_location = {
         "additionalProperties": False,
         "properties": {
@@ -145,6 +173,8 @@ def normalize_approved_additive_fields(
             del provider["enum"][-2:]
         if title == "V2DiscoveryBinding":
             providers = properties["providers"]
+            assert providers["maxItems"] == 8
+            providers["maxItems"] = 7
             assert providers["maxItems"] == 7
             providers["maxItems"] = 5
             assert providers["items"]["enum"][-2:] == ["brave", "serper"]
@@ -168,6 +198,22 @@ def normalize_approved_additive_fields(
                 ],
                 "default": None,
                 "title": "Model View Policy",
+            }
+        if title == "SearchDiscoveryMetadata":
+            assert properties.pop("alternate_urls") == {
+                "default": [],
+                "items": {"type": "string"},
+                "maxItems": 10,
+                "title": "Alternate Urls",
+                "type": "array",
+            }
+            citation = properties.pop("citation_url")
+            if reference_root == "components/schemas":
+                citation = {**citation, "default": None}
+            assert citation == {
+                "anyOf": [{"type": "string"}, {"type": "null"}],
+                "default": None,
+                "title": "Citation Url",
             }
         elif title == "V2SourceSelectionQueueResult":
             assert properties.pop("selection_skip_reason") == {

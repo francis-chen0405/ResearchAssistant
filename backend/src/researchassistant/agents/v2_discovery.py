@@ -70,6 +70,7 @@ from researchassistant.contracts.models import (
     V2RoundOneSearchQuery,
     V2ScoutRequest,
 )
+from researchassistant.contracts.query_compiler import RANKED_QUERY_COMPILER_IDS
 from researchassistant.contracts.research_discovery import (
     V2ClaimScoutRequest,
     V2LateDiscoveryMirror,
@@ -114,7 +115,9 @@ from researchassistant.research.metadata_ranking import (
     fair_ranked_ids,
     rank_metadata,
 )
-from researchassistant.research.metadata_ranking import RANKING_IDENTITY as RANKING_IDENTITY
+from researchassistant.research.metadata_ranking import (
+    RANKING_IDENTITY as RANKING_IDENTITY,
+)
 from researchassistant.storage.discovery_store import read_discovery_binding
 from researchassistant.storage.sqlite_policy import overlapping_database_writes
 from researchassistant.storage.store import (
@@ -347,6 +350,7 @@ def cluster_discovery_items(
     include_provider_locations: bool = False,
     require_identity: bool = False,
     ignore_placeholder_titles: bool = False,
+    strong_bibliographic: bool = False,
 ) -> tuple[SourceCluster, ...]:
     """Group discovery locations, with verified anchors required by current ranking."""
     if not items:
@@ -359,13 +363,46 @@ def cluster_discovery_items(
         _normalized_doi(item.doi, exact_identifiers=True) if require_identity else item.doi
         for item in items
     ]
+    if strong_bibliographic:
+        from researchassistant.contracts.v3_pursuit import Target
+
+        for index, item in enumerate(items):
+            if not dois[index]:
+                try:
+                    dois[index] = Target(url=item.source_url).doi
+                except ValueError:
+                    pass
     root_dois = [{doi} if doi else set() for doi in dois]
-    root_provider_ids = [
-        _provider_identity_anchors(item)
-        if include_provider_locations or require_identity
-        else set()
-        for item in items
-    ]
+
+    def anchors_for(item: NormalizedDiscoveryItem) -> set[tuple[str, str]]:
+        anchors = (
+            _provider_identity_anchors(item)
+            if include_provider_locations or require_identity
+            else set()
+        )
+        if strong_bibliographic:
+            from researchassistant.contracts.v3_pursuit import Target
+
+            for url in (item.source_url, item.canonical_url):
+                try:
+                    target = Target(url=url)
+                except ValueError:
+                    continue
+                anchors.update(
+                    (name, value)
+                    for name in ("openalex", "pmid", "pmcid")
+                    if (value := getattr(target, name))
+                )
+            for owner, value in tuple(anchors):
+                if owner == "pubmed" and value.isdigit():
+                    anchors.discard((owner, value))
+                    anchors.add(("pmid", value))
+                elif owner == "openalex":
+                    anchors.discard((owner, value))
+                    anchors.add((owner, value.split("/")[-1]))
+        return anchors
+
+    root_provider_ids = [anchors_for(item) for item in items]
     root_titles = [
         {title}
         if require_identity
@@ -398,7 +435,7 @@ def cluster_discovery_items(
             shared_doi = bool(root_dois[left_root] & root_dois[right_root])
             if (
                 (include_provider_locations or require_identity)
-                and not shared_doi
+                and (strong_bibliographic or not shared_doi)
                 and any(
                     len({identifier for provider, identifier in combined_ids if provider == owner})
                     > 1
@@ -431,6 +468,20 @@ def cluster_discovery_items(
             # Keep one representative per component, preserving linear behavior
             # for duplicate-heavy historical pools and avoiding repeated unions.
             identity_buckets[key] = list(dict.fromkeys(find(member) for member in prior_members))
+        if strong_bibliographic:
+            title = _title_key(item.title)
+            author = _title_key(item.authors[0]) if item.authors else ""
+            year = _year(item.publication_date)
+            # A title alone is insufficient to establish a shared work.
+            if len(title.split()) >= 5 and author and year:
+                key = ("bibliographic", f"{title}|{author}|{year}")
+                prior_members = identity_buckets.setdefault(key, [])
+                for prior in prior_members:
+                    union(index, prior, key[0])
+                prior_members.append(index)
+                identity_buckets[key] = list(
+                    dict.fromkeys(find(member) for member in prior_members)
+                )
     groups: dict[int, list[NormalizedDiscoveryItem]] = {}
     for index, item in enumerate(items):
         groups.setdefault(find(index), []).append(item)
@@ -1089,7 +1140,7 @@ def _fresh_ranked_binding(db_path: str | Path, run_id: UUID) -> V2DiscoveryBindi
         binding = read_discovery_binding(str(db_path), run_id)
     except KeyError:
         return None
-    if binding.compiler_identity == "source-query-compiler-v3":
+    if binding.compiler_identity in RANKED_QUERY_COMPILER_IDS:
         if binding.ranking_identity not in RANKING_IDENTITIES:
             raise ValueError("compiler v3 binding requires recognized metadata ranking")
         if not isinstance(binding.policy, V2MetadataDiscoveryPolicy):

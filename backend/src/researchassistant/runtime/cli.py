@@ -118,6 +118,7 @@ _TEXT_PROVIDER_FIELDS = {
     "arxiv": "useArxiv",
     "pubmed": "usePubmed",
     "serper": "useSerper",
+    "serper_scholar": "useSerperScholar",
     "serpsearch": "useSerpSearch",
     "brave": "useBrave",
 }
@@ -234,6 +235,13 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Metadata search depth (default 30), subject to provider budgets.",
     )
     live_run.add_argument(
+        "--sources-per-direction",
+        type=int,
+        choices=(5, 7, 10, 15, 20, 30),
+        default=10,
+        help="Target sources per research direction per round (default 10).",
+    )
+    live_run.add_argument(
         "--seed-expansion",
         action=argparse.BooleanOptionalAction,
         default=None,
@@ -261,7 +269,7 @@ def _build_parser() -> argparse.ArgumentParser:
     live_run.add_argument(
         "--firecrawl-max-cost-usd",
         default=None,
-        help="Opt into one Firecrawl fallback request with this estimated maximum USD cost.",
+        help="Estimated USD budget for up to 10 Firecrawl fallbacks per run. Zero disables them.",
     )
     live_run.add_argument("--depth", type=ResearchDepth, default=ResearchDepth.STANDARD)
     live_run.add_argument("--length", type=ReportLength, default=ReportLength.REPORT)
@@ -453,7 +461,7 @@ def _execute_live_command(
             raise ValueError("per-stage model choices are available only for fresh v2 runs")
         firecrawl_cost = Decimal(args.firecrawl_max_cost_usd or "0")
         if not firecrawl_cost.is_finite() or not 0 <= firecrawl_cost <= 20:
-            raise ValueError("Firecrawl estimated request cost must be between 0 and 20 USD")
+            raise ValueError("Firecrawl estimated run budget must be between 0 and 20 USD")
         if not use_v3 and (
             args.semantic_retrieval is not None
             or args.text_provider
@@ -483,7 +491,7 @@ def _execute_live_command(
             raise ValueError("discovery settings are available only for fresh v2 runs")
         controls = ResearchControls(
             metadata_depth=(args.metadata_depth or 30) if legacy_runner is None else None,
-            sources_per_stance_per_round=10,
+            sources_per_stance_per_round=args.sources_per_direction,
             seed_expansion_enabled=(
                 args.seed_expansion if args.seed_expansion is not None else True
             )
@@ -798,7 +806,11 @@ def _print_v2_launch_summary(
     print("model routes:")
     for stage, route in config.routing.preflight().routing:
         print(f"- {stage.value}: {route.logical_alias.value} ({route.physical_model})")
-    print("synthesis: deterministic Python assembly")
+    print(
+        "synthesis: evidence-bound model draft and independent review"
+        if use_v3
+        else "synthesis: deterministic Python assembly"
+    )
     print(f"token budget: {config.ceilings.max_total_tokens}")
     print(f"cost budget usd: {config.ceilings.max_total_cost_usd}")
     print(f"physical llm call budget: {config.ceilings.max_physical_calls}")

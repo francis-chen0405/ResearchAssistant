@@ -19,6 +19,7 @@ export function enabledProviders(settings: Settings): string[] {
     ["serpsearch", settings.useSerpSearch],
     ["brave", settings.useBrave],
     ["serper", settings.useSerper],
+    ["serper_scholar", settings.useSerperScholar],
     ["exa", settings.useExa],
     ["openalex", settings.useOpenAlex],
     ["arxiv", settings.useArxiv],

@@ -94,6 +94,7 @@ export function readableProvider(provider: string): string {
         arxiv: "arXiv",
         pubmed: "PubMed",
         serper: "Serper",
+        serper_scholar: "Serper Scholar",
       } as Record<string, string>
     )[provider] ?? readableStage(provider)
   );
@@ -188,7 +189,12 @@ export function understandableAttemptMessage(attempt: NonNullable<RunSnapshot["a
       ? "The latest resume attempt could not use the requested settings. Resume with the original settings or start a new run."
       : "The latest attempt could not use the requested settings. Check the research settings and try again.";
   }
-  if (attempt.classification === "configuration_error") return "The latest attempt could not use the provider configuration. Check Provider setup and try again.";
+  if (attempt.classification === "configuration_error") {
+    if (attempt.message.includes("run family, claim or executable settings changed")) {
+      return "The running backend rejected the saved execution settings. Your saved progress is preserved.";
+    }
+    return "The latest attempt could not use the provider configuration. Check Provider setup and try again.";
+  }
   return plannerFailureMessage(attempt.message) ?? "The latest attempt did not finish. See the research trail for details.";
 }
 

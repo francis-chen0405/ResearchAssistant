@@ -430,6 +430,166 @@ def test_pubmed_journals_both_requests_and_replays(tmp_path: Path) -> None:
         assert calls[1].url.params["id"] == "123"
 
 
+@pytest.mark.parametrize("failure", ["timeout", "oversize"])
+def test_free_arxiv_failure_allows_other_provider_to_continue(tmp_path: Path, failure: str) -> None:
+    from researchassistant.contracts.v3_settings import V3ProviderBudget, V3ProviderPermission
+    from researchassistant.providers.arxiv import ArxivSearchAdapter
+    from researchassistant.providers.config import ArxivConfig
+    from researchassistant.providers.search import SearchFailureCode, SearchProviderError
+
+    config = settings()
+    config = config.model_copy(
+        update={
+            "providers": tuple(
+                sorted(
+                    (
+                        *config.providers,
+                        V3ProviderPermission(
+                            provider="arxiv",
+                            enabled=True,
+                            mode="lexical",
+                            request_limit=3,
+                            configuration=config.providers[0].configuration,
+                        ),
+                    ),
+                    key=lambda item: item.provider,
+                )
+            ),
+            "budgets": config.budgets.model_copy(
+                update={
+                    "provider_budgets": tuple(
+                        sorted(
+                            (
+                                *config.budgets.provider_budgets,
+                                V3ProviderBudget(
+                                    provider="arxiv",
+                                    max_cost_usd=Decimal(0),
+                                    max_requests=3,
+                                ),
+                            ),
+                            key=lambda item: item.provider,
+                        )
+                    )
+                }
+            ),
+        }
+    )
+    routing = V2RoutingConfig.from_environment(
+        {"LUNA_API_KEY": "fake"},
+        repository_revision="fixture",
+        stage_models=V3StageModelSelections(),
+    )
+    with _v3_budget_scope(
+        tmp_path / "free-search.sqlite", uuid4(), "Exact Claim", config, lambda: NOW, routing
+    ) as budget:
+
+        def search(provider: DiscoveryProvider) -> tuple[Action, SearchRequest]:
+            key = provider.value
+            conceptual = V2ConceptualQuery(
+                run_id=budget.run.run_id,
+                artifact_id=discovery_id(budget.run.run_id, "V2ConceptualQuery", key),
+                identity_key=key,
+                required_concepts=(V2ConceptGroup(concept="camera enforcement"),),
+                purpose="broad",
+                direction=ResearchDirection.SUPPORT,
+                provider=provider,
+                round_number=1,
+            )
+            compiled = compile_query(
+                conceptual,
+                mode="lexical" if provider == DiscoveryProvider.ARXIV else "provider_default",
+                requested_depth=10,
+                policy=V2MetadataDiscoveryPolicy(),
+            )
+            action = Action(
+                run=budget.run.ref,
+                action_id=uuid4(),
+                kind="search",
+                round_number=1,
+                direction=ResearchDirection.SUPPORT,
+                input_sha256=fingerprint(compiled),
+                proposal=Proposal(gap_ids=(), rationale="fixture"),
+                authorized_by="planner",
+                reason="initial",
+            )
+            append(budget.path, budget.run, action, NOW)
+            return action, SearchRequest(
+                run_id=budget.run.run_id,
+                provider=provider,
+                intent=SearchIntent.ACADEMIC_STUDY,
+                query_text=compiled.query_text,
+                limit=10,
+                compiled_query=compiled,
+            )
+
+        arxiv_action, arxiv_request = search(DiscoveryProvider.ARXIV)
+        exa_action, exa_request = search(DiscoveryProvider.EXA)
+        extraction, analysis = pair(budget)
+        capture = service("capture").model_copy(
+            update={
+                "bound": ServiceBound(
+                    provider="fixture",
+                    request_sha256=digest("capture"),
+                    max_cost_usd=0,
+                    basis="documented_free",
+                )
+            }
+        )
+        steps = (
+            page_work(budget, arxiv_action, arxiv_request),
+            page_work(budget, exa_action, exa_request),
+            work(budget, LLMStage.SCOUT),
+            capture,
+            extraction,
+            analysis,
+        )
+        steps = tuple(item.model_copy(update={"round_number": 1}) for item in steps)
+        assert budget.choose((Plan(priority="targeted", steps=steps),), plan_id=uuid4()).hold
+
+        def fail_arxiv(_: httpx.Request) -> httpx.Response:
+            if failure == "timeout":
+                raise httpx.ReadTimeout("synthetic timeout")
+            return httpx.Response(200, headers={"content-length": "999999999"})
+
+        with httpx.Client(
+            base_url="https://export.arxiv.org", transport=httpx.MockTransport(fail_arxiv)
+        ) as client:
+            adapter = ArxivSearchAdapter(ArxivConfig(), client=client)
+            with pytest.raises(SearchProviderError):
+                execute_page(budget, arxiv_action, arxiv_request, adapter)
+        ledger = read_checkpoint(budget.path, budget.run.run_id).budget
+        assert not ledger.unresolved
+        assert ledger.finishes[0].state == "failed"
+        assert ledger.finishes[0].service_cost_usd == 0
+        expected = (
+            SearchFailureCode.TIMEOUT
+            if failure == "timeout"
+            else SearchFailureCode.MALFORMED_RESPONSE
+        )
+        assert json.loads(ledger.finishes[0].result_json)["code"] == expected.value
+
+        with httpx.Client(
+            base_url="https://api.exa.ai",
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200,
+                    json={
+                        "costDollars": {"total": 0.007},
+                        "results": [{"url": "https://example.org/a", "title": "Study"}],
+                    },
+                )
+            ),
+        ) as client:
+            result = execute_page(
+                budget,
+                exa_action,
+                exa_request,
+                ExaSearchAdapter(ExaConfig(api_key=SecretStr("fake")), client=client),
+            )
+        assert result.response.results[0].title == "Study"
+        assert not read_checkpoint(budget.path, budget.run.run_id).budget.unresolved
+
+
 def test_ordered_pages_visits_first_pages_before_deeper_pages() -> None:
     from test_v2_metadata_pages import _action, _request
 

@@ -35,6 +35,8 @@ Status = Literal[
 
 class Target(V3Model):
     url: Text | None = Field(default=None, max_length=4096)
+    alternate_urls: tuple[Text, ...] = Field(default=(), max_length=100, exclude_if=lambda v: not v)
+    origins: tuple[Text, ...] = Field(default=(), max_length=100, exclude_if=lambda v: not v)
     doi: Text | None = Field(default=None, max_length=512)
     openalex: str | None = Field(default=None, pattern=r"^W[1-9]\d{0,19}$")
     pmid: str | None = Field(default=None, pattern=r"^[1-9]\d{0,11}$")
@@ -56,6 +58,9 @@ class Target(V3Model):
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
+        if self.alternate_urls:
+            if len(set(self.alternate_urls)) != len(self.alternate_urls):
+                raise ValueError("duplicate alternate locations")
         if self.url:
             p = urlsplit(safe_location(self.url))
             if (
@@ -81,6 +86,12 @@ class Target(V3Model):
                     if getattr(self, name) not in (None, m[1]):
                         raise ValueError("conflicting provider URL")
                     object.__setattr__(self, name, m[1])
+        for url in self.alternate_urls:
+            alternate = Target(url=url)
+            for name in ("doi", "openalex", "pmid", "pmcid"):
+                known, found = getattr(self, name), getattr(alternate, name)
+                if known and found and known != found:
+                    raise ValueError("conflicting alternate identifier")
         return self
 
     @property
@@ -90,13 +101,15 @@ class Target(V3Model):
             for k in ("doi", "openalex", "pmid", "pmcid", "semantic_scholar")
             if getattr(self, k)
         ]
-        if self.url:
-            p = urlsplit(self.url)
+        for url in (self.url, *self.alternate_urls):
+            if not url:
+                continue
+            p = urlsplit(url)
             ids.append(
                 "url:"
                 + p._replace(netloc=p.netloc.lower(), fragment="", path=p.path or "/").geturl()
             )
-        return tuple(ids)
+        return tuple(dict.fromkeys(ids))
 
     @property
     def location(self) -> str | None:

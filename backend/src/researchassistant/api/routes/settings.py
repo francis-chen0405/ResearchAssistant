@@ -55,6 +55,7 @@ def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRoute
         use_pubmed: bool = False,
         use_brave: bool = False,
         use_serper: bool = False,
+        use_serper_scholar: bool = False,
     ) -> ConfigurationResponse:
         return configuration_service.configuration(
             runtime,
@@ -67,6 +68,7 @@ def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRoute
             use_pubmed=use_pubmed,
             use_brave=use_brave,
             use_serper=use_serper,
+            use_serper_scholar=use_serper_scholar,
         )
 
     @router.post("/api/configuration/check", response_model=ConfigurationResponse)

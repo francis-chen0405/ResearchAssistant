@@ -9,7 +9,7 @@ import {
 import type { Settings } from "@/features/preferences/settings";
 import { StatusPill } from "./workspace";
 
-type ToggleKey = "useSerpSearch" | "useExa" | "useOpenAlex" | "useArxiv" | "usePubmed" | "useBrave" | "useSerper";
+type ToggleKey = "useSerpSearch" | "useExa" | "useOpenAlex" | "useArxiv" | "usePubmed" | "useBrave" | "useSerper" | "useSerperScholar";
 type ProviderRow = {
   id: string;
   field?: string;
@@ -44,6 +44,7 @@ const groups: { title: string; note: string; rows: ProviderRow[] }[] = [
     title: "Scholarly search",
     note: "Academic papers and preprints.",
     rows: [
+      { id: "serper_scholar", name: "Google Scholar (Serper)", description: "Academic results using your saved Serper API key.", toggle: "useSerperScholar", limit: ["serper_scholar", 6] },
       { id: "openalex", field: "openalex_api_key", vault: "OPENALEX_API_KEY", name: "OpenAlex", description: "Academic papers across disciplines.", toggle: "useOpenAlex", limit: ["openalex", 10] },
       { id: "arxiv", name: "arXiv", description: "Preprints in computing, maths and physics. No key needed.", toggle: "useArxiv", limit: ["arxiv", 6] },
       { id: "pubmed", field: "pubmed_api_key", vault: "PUBMED_API_KEY", name: "PubMed", description: "Biomedical and public-health literature. A key is optional and raises the request limit.", toggle: "usePubmed", limit: ["pubmed", 6], keyOptional: true },
@@ -248,10 +249,11 @@ export function ProviderSetup({
             <legend>{group.title}</legend>
             <p className="subtle">{group.note}</p>
             {group.rows.map((row) => {
-              const saved = Boolean(configuration?.saved_credentials.includes(row.id));
+              const credentialId = row.id === "serper_scholar" ? "serper" : row.id;
+              const saved = Boolean(configuration?.saved_credentials.includes(credentialId));
               const enabled = row.toggle ? Boolean(settings?.[row.toggle]) : undefined;
               const description = providerDescriptions[row.id] ?? row.description;
-              const needsKey = row.field && !saved && !row.keyOptional &&
+              const needsKey = (row.field || row.id === "serper_scholar") && !saved && !row.keyOptional &&
                 (row.toggle ? enabled : required[row.id]);
               return (
                 <section className={`provider-row ${enabled === false ? "is-off" : ""}`} key={row.id}>
@@ -261,7 +263,7 @@ export function ProviderSetup({
                       <p className="subtle" id={`provider-description-${row.id}`}>{description}</p>
                     </div>
                     <div className="provider-row-status">
-                      {row.field && (
+                      {(row.field || row.id === "serper_scholar") && (
                         <StatusPill tone={saved ? "support" : "neutral"}>
                           {saved ? "Key saved" : "No key"}
                         </StatusPill>
@@ -285,7 +287,7 @@ export function ProviderSetup({
                   </div>
                   {needsKey && (
                     <p className="provider-warning" role="note">
-                      {row.toggle ? "Turned on without a key. Add a key below or turn it off." : "Required by your chosen models. Add a key below."}
+                      {row.id === "serper_scholar" ? "Save a Serper API key in Web search or turn this off." : row.toggle ? "Turned on without a key. Add a key below or turn it off." : "Required by your chosen models. Add a key below."}
                     </p>
                   )}
                   {row.field && (

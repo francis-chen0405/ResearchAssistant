@@ -161,7 +161,11 @@ class V2RoutingPreflight(StrictModel):
         stages = tuple(stage for stage, _ in self.routing)
         if len(stages) != len(set(stages)):
             raise ValueError("v2 routing preflight cannot contain duplicate stages")
-        if set(stages) not in (set(LLMStage), set(ACTIVE_MODEL_STAGES)):
+        if set(stages) not in (
+            set(LLMStage),
+            set(ACTIVE_MODEL_STAGES),
+            set(ACTIVE_MODEL_STAGES) | {LLMStage.SYNTHESIZER, LLMStage.REVIEWER},
+        ):
             raise ValueError("v2 routing preflight must cover every enabled v2 stage")
         return self
 
@@ -346,8 +350,15 @@ class V2RoutingConfig(StrictModel):
     def preflight(self) -> V2RoutingPreflight:
         """Verify all enabled target stages resolve before any provider work starts."""
         if self.stage_models is not None:
+            stages = (
+                (*ACTIVE_MODEL_STAGES, LLMStage.SYNTHESIZER, LLMStage.REVIEWER)
+                if isinstance(self.stage_models, V3StageModelSelections)
+                else ACTIVE_MODEL_STAGES
+            )
             return V2RoutingPreflight(
-                routing=tuple((item.stage, item.route) for item in self.stage_configurations)
+                routing=tuple(
+                    (stage, self.configuration_for_stage(stage).route) for stage in stages
+                )
             )
         routes = tuple(
             (stage, self.route_for_alias(V2_LLM_ROUTING.for_stage(stage))) for stage in LLMStage
@@ -403,6 +414,20 @@ class V2RoutingConfig(StrictModel):
         for item in self.stage_configurations:
             if item.stage is stage:
                 return item
+        if isinstance(self.stage_models, V3StageModelSelections) and stage in {
+            LLMStage.SYNTHESIZER,
+            LLMStage.REVIEWER,
+        }:
+            # Freeze synthesis to the Analyst choice and review to the Director
+            # choice. Both get their own stage allowance and request identity.
+            source = LLMStage.ANALYST if stage is LLMStage.SYNTHESIZER else LLMStage.GAP_ANALYSIS
+            base = self.configuration_for_stage(source)
+            allowance = completion_limit_for(stage)
+            return V2StageConfiguration(
+                stage=stage,
+                route=base.route.model_copy(update={"max_completion_tokens": allowance}),
+                config=base.config.model_copy(update={"max_completion_tokens": allowance}),
+            )
         raise ProviderConfigurationError(f"no selected adapter for {stage.value}")
 
     def fingerprint_payload(self, *, legacy_query_planning: bool = False) -> dict[str, str]:

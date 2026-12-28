@@ -106,8 +106,30 @@ class Occurrences:
         )
 
     def verify(self, c: Candidate) -> None:
-        if not c.key or c.material and not any(q.role == "contextual" for q in c.quotes):
+        if (
+            not c.key
+            or c.material
+            and not (any(q.role == "contextual" for q in c.quotes) or c.contextual_in_primary)
+        ):
             raise ValueError("missing_qualification")
+        if c.contextual_in_primary:
+            q = c.contextual_in_primary
+            primary = next(p for p in c.quotes if p.role == "primary")
+            if (
+                not q.location
+                or not primary.location
+                or q
+                != self.bind(
+                    "contextual",
+                    Range(sentence_id=q.sentence_id, end_id=q.location.end_id),
+                )
+                or not primary.location.start
+                <= q.location.start
+                < q.location.end
+                <= primary.location.end
+                or any(p.role == "contextual" for p in c.quotes)
+            ):
+                raise ValueError("unsafe_occurrence")
         previous = -1
         for q in c.quotes:
             loc = q.location

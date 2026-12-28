@@ -17,7 +17,7 @@ from researchassistant.contracts.v3_actions import (
     Gap,
     MaterialChange,
 )
-from researchassistant.contracts.v3_capture import MappedSnapshot
+from researchassistant.contracts.v3_capture import MappedSnapshot, UnusableCapture
 from researchassistant.contracts.v3_common import V3Model, digest, fingerprint
 from researchassistant.contracts.v3_director import (
     Invalidation,
@@ -27,6 +27,7 @@ from researchassistant.contracts.v3_director import (
 )
 from researchassistant.contracts.v3_discovery import (
     DiscoveryPlan,
+    DiscoveryWindow,
     LinkedDiscoveryPlan,
     NormalizedPage,
 )
@@ -105,6 +106,7 @@ Event: TypeAlias = (
     | LinkedDiscoveryPlan
     | Pursuit
     | DiscoveryPlan
+    | DiscoveryWindow
     | NormalizedPage
     | Gap
     | Action
@@ -144,6 +146,7 @@ EVENT_TYPES = {
         LinkedDiscoveryPlan,
         Pursuit,
         DiscoveryPlan,
+        DiscoveryWindow,
         NormalizedPage,
         Gap,
         Action,
@@ -203,6 +206,8 @@ def event_key(event: Event) -> str:
             return f"page/{event.owner}/{event.number}"
         case DiscoveryPlan():
             return f"discovery/{event.owner}"
+        case DiscoveryWindow():
+            return f"discovery-window/{event.round_number}/{event.direction.value}"
         case Gap():
             return f"gap/{event.gap_id}"
         case MaterialChange():
@@ -238,6 +243,7 @@ class Checkpoint(V3Model):
     pursuits: tuple[Pursuit, ...] = ()
     linked: tuple[LinkedDiscoveryPlan, ...] = ()
     pages: tuple[NormalizedPage, ...] = Field(default=(), exclude_if=lambda v: not v)
+    windows: tuple[DiscoveryWindow, ...] = Field(default=(), exclude_if=lambda v: not v)
     discovery: tuple[DiscoveryPlan, ...]
     assignments: tuple[Assignment, ...]
     extractions: tuple[Extraction, ...]
@@ -313,6 +319,7 @@ class Replay:
             pursuits=tuple(e for e in self.events.values() if isinstance(e, Pursuit)),
             linked=tuple(e for e in self.events.values() if isinstance(e, LinkedDiscoveryPlan)),
             pages=tuple(e for e in self.events.values() if isinstance(e, NormalizedPage)),
+            windows=tuple(e for e in self.events.values() if isinstance(e, DiscoveryWindow)),
             discovery=tuple(e for e in self.events.values() if isinstance(e, DiscoveryPlan)),
             assignments=tuple(self.assigned.values()),
             extractions=tuple(self.extracted.values()),
@@ -438,6 +445,41 @@ class Replay:
                 self._capacity(event.round_number)
             case NormalizedPage():
                 self._normalized_page(event)
+            case DiscoveryWindow():
+                opened = next(
+                    (
+                        e
+                        for e in self.events.values()
+                        if isinstance(e, OpenRound) and e.number == event.round_number
+                    ),
+                    None,
+                )
+                planned = (
+                    tuple(
+                        s.action.action_id
+                        for s in opened.searches
+                        if s.action.direction == event.direction
+                    )
+                    if opened
+                    else ()
+                )
+                included, late = set(event.included), set(event.late)
+                pages = {
+                    e.owner
+                    for e in self.events.values()
+                    if isinstance(e, NormalizedPage) and e.number == 1
+                }
+                if (
+                    event.run != self.ref
+                    or not planned
+                    or included & late
+                    or not included | late <= set(planned)
+                    or not included <= pages
+                    or event.included != tuple(k for k in planned if k in included)
+                    or event.late != tuple(k for k in planned if k in late)
+                    or any(f"done/{k}" in self.events for k in planned)
+                ):
+                    raise ValueError("invalid discovery collection window")
             case DiscoveryPlan():
                 if (
                     event.run != self.ref
@@ -528,6 +570,14 @@ class Replay:
                 ):
                     raise ValueError("changed assigned work alias")
                 self.visits.remember(target, work, 0)
+                if isinstance(event.snapshot, MappedSnapshot) and (
+                    doc := event.snapshot.mapping.document
+                ):
+                    identifiers = Target(
+                        doi=doc.doi, pmid=doc.pmid, pmcid=doc.pmcid, openalex=doc.openalex
+                    )
+                    if identifiers.aliases:
+                        self.visits.remember(identifiers, work, 0)
                 self.visits.aliases["source:" + str(source.source_id)] = work
                 self.visits.aliases[source.work_id] = work
                 self.assigned[source.source_id] = event
@@ -580,9 +630,15 @@ class Replay:
             case Extraction() | Settlement():
                 # No transport is needed to explain an unserved or failed item.
                 if isinstance(event, Extraction):
-                    if not event.failure:
+                    if not event.failure and not any(
+                        o.partial == event for o in self.outcomes.values() if o.partial is not None
+                    ):
                         raise ValueError("extraction requires a completed attempt")
-                elif any(isinstance(item, Admission) for item in event.items):
+                elif any(isinstance(item, Admission) for item in event.items) and not any(
+                    o.partial_settlement == event
+                    for o in self.outcomes.values()
+                    if o.partial_settlement is not None
+                ):
                     raise ValueError("admission requires a completed attempt")
                 source = event.source if isinstance(event, Extraction) else event.group.source
                 group_id = None if isinstance(event, Extraction) else event.group.group_id
@@ -699,6 +755,67 @@ class Replay:
             raise ValueError("cannot mix unpriced source attempts and budgeted work")
         if isinstance(event, BudgetHold):
             Plan(priority=event.priority, steps=tuple(q.work for q in event.quotes))
+        if isinstance(event, BudgetRelease) and event.reason == "no_passage":
+            plan = self.budget.plans.get(event.plan_id)
+            capture = next(
+                (
+                    f.capture
+                    for f in self.budget.finishes.values()
+                    if f.state == "completed"
+                    and f.capture
+                    and fingerprint(f) == event.evidence_sha256
+                ),
+                None,
+            )
+            if not plan or not capture or capture.snapshot.snapshot_id not in self.captures:
+                raise ValueError("no-passage release lacks a registered capture")
+            capture_work = next(
+                (
+                    q.work
+                    for q in plan.quotes
+                    if q.work.stage == "capture"
+                    and capture.work_key
+                    in {
+                        q.work.key,
+                        q.work.key.removesuffix("/1") + "/2",
+                    }
+                ),
+                None,
+            )
+            if not capture_work:
+                raise ValueError("no-passage capture belongs to another plan")
+            discovery = self.events.get(f"discovery/{capture_work.owner}")
+            work_ids = (
+                {
+                    target.aliases[0]
+                    for item, target in discovery.targets
+                    if target.aliases
+                    and any(item in batch for batch in discovery.batches)
+                    and target.url == capture.request.url
+                }
+                if isinstance(discovery, DiscoveryPlan)
+                else set()
+            )
+            work_ids.update(
+                pursuit.work_id
+                for pursuit in self.events.values()
+                if isinstance(pursuit, Pursuit)
+                and pursuit.action
+                and pursuit.action.action_id == capture_work.owner
+                and pursuit.target.location == capture.request.url
+            )
+            sources = {
+                q.work.owner for q in plan.quotes if q.work.stage in {"extractor", "analyst"}
+            }
+            expected = (
+                {uuid5(self.identity.run_id, f"source/{work_id}") for work_id in work_ids}
+                if plan.priority == "capture"
+                else {uuid5(event.plan_id, "source")}
+                if work_ids
+                else set()
+            )
+            if len(work_ids) != 1 or len(sources) != 1 or sources != expected:
+                raise ValueError("no-passage downstream source differs from captured target")
         if isinstance(event, BudgetRebind):
             Plan(
                 priority=event.hold.priority,
@@ -800,8 +917,22 @@ class Replay:
                     if assigned.retrieval and (
                         not isinstance(schedule, GroupSchedule)
                         or w.index >= len(schedule.work)
-                        or schedule.work[w.index] != w
-                        or schedule.attempts[w.index] != attempt
+                        or schedule.work[w.index] != w.model_copy(update={"number": 1})
+                        or (
+                            schedule.attempts[w.index] != attempt
+                            if w.number == 1
+                            else (
+                                attempt.physical_id
+                                != uuid5(attempt.source.source_id, f"{attempt.group_id}/2")
+                                or schedule.attempts[w.index].model_copy(
+                                    update={
+                                        "number": 2,
+                                        "physical_id": attempt.physical_id,
+                                    }
+                                )
+                                != attempt
+                            )
+                        )
                     ):
                         raise ValueError("changed scheduled request")
                     extracted = self.extracted.get(w.owner)
@@ -817,6 +948,20 @@ class Replay:
             start = self.budget.starts.get(event.physical_id)
             if not start or start.attempt != (event.outcome.attempt if event.outcome else None):
                 raise ValueError("outcome does not own the reservation")
+            if (
+                start.quote.work.stage == "capture"
+                and event.state == "failed"
+                and event.result_json
+            ):
+                try:
+                    unusable = UnusableCapture.model_validate_json(event.result_json)
+                except ValueError:
+                    unusable = None
+                if unusable and (
+                    start.quote.work.bound.request_sha256 != fingerprint(unusable.request)
+                    or start.quote.work.bound.provider != unusable.request.provider
+                ):
+                    raise ValueError("foreign unusable capture diagnostic")
             if start.quote.work.stage == "citation" and event.state in (
                 "completed",
                 "failed",
@@ -859,7 +1004,7 @@ class Replay:
                 saved = event.capture
                 snapshot = saved.snapshot
                 if (
-                    w.stage != "capture"
+                    w.stage not in {"capture", "resolve"}
                     or event.state != "completed"
                     or w.key != saved.work_key
                     or not any(
@@ -908,10 +1053,22 @@ class Replay:
                 raise ValueError("invalid extraction sequence")
         else:
             group = self.groups.get(attempt.group_id)
+            group_prior = [a for a in prior if a.group_id == attempt.group_id]
+            previous = self.outcomes.get(group_prior[-1].physical_id) if group_prior else None
             if (
                 not group
                 or group.source != attempt.source
-                or attempt.number != 1
+                or (
+                    attempt.number == 1
+                    and bool(group_prior)
+                    or attempt.number == 2
+                    and (
+                        len(group_prior) != 1
+                        or not previous
+                        or previous.state != "invalid_output"
+                        or not previous.partial_settlement
+                    )
+                )
                 or attempt.input_sha256 != fingerprint(group)
                 or attempt.group_id in self.settled
             ):
@@ -1000,14 +1157,21 @@ class Replay:
             self.rows["v3_completions"].append((self.owner, str(sid), self.revision))
 
     def _release(self, order: FinalOrder) -> None:
+        from researchassistant.storage.v3_finalization import final_unresolved_allowed
         from researchassistant.storage.v3_projection import validated
 
-        checked = validated(self.checkpoint(), releasing=True)
+        cp = self.checkpoint()
+        checked = validated(cp)
+        historical = (
+            order.publication is not None
+            and order.publication.policy == "researchassistant-v3-release-v1"
+            and not any(r.stage == "reviewer" for r in self.identity.settings.routes)
+        )
         if (
             order.run != self.ref
             or order.revision != self.revision - 1
             or self.budget.holds
-            or self.budget.unknown
+            or (self.budget.unknown and not final_unresolved_allowed(cp))
             or self.budget.inflight
             or len(self.completed) != len(self.assigned)
             or self.intents.keys() != self.outcomes.keys()
@@ -1016,7 +1180,9 @@ class Replay:
             raise ValueError("foreign, stale or unfinished release")
         # Mapped V3 evidence must reproduce every contributor, position, score,
         # axis, warning and combined entry. Legacy contract-only runs predate ranking.
-        if (
+        if historical:
+            self._legacy_ranks(order)
+        elif (
             order.recommendations is not None
             or not self.assigned
             or any(a.retrieval for a in self.assigned.values())

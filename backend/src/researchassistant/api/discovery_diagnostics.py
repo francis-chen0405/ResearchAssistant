@@ -19,6 +19,7 @@ from researchassistant.contracts.discovery_v2 import (
 from researchassistant.contracts.model_evidence import V2RunDiagnostics
 from researchassistant.contracts.model_research import V2AcquisitionProbeOutput
 from researchassistant.contracts.paper_identity import V2PaperIdentityAudit
+from researchassistant.contracts.query_compiler import RANKED_QUERY_COMPILER_IDS
 from researchassistant.contracts.query_retrieval import V2QueryRetrievalResult
 from researchassistant.contracts.research_gaps import V2GapAnalysisOutput
 from researchassistant.contracts.source_recovery import V2SavedSourceSuggestions
@@ -76,7 +77,7 @@ def enrich_discovery_diagnostics(
     audit = provider_attempt_audit(connection, run_id)
     counters = compute_discovery_audit_counters(connection, run_id)
     deduplicated_work_candidates = counters.unique_work_candidates
-    if binding.compiler_identity == "source-query-compiler-v3":
+    if binding.compiler_identity in RANKED_QUERY_COMPILER_IDS:
         deduplicated_work_candidates = discovery_pipeline_counters(
             connection, run_id
         ).deduplicated_works

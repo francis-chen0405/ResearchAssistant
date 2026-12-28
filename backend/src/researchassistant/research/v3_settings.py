@@ -9,7 +9,10 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from researchassistant.common.resources import PROMPT_NAMES, prompt_resource
-from researchassistant.contracts.model_contracts import ResearchControls
+from researchassistant.contracts.model_contracts import (
+    DiscoveryProvider,
+    ResearchControls,
+)
 from researchassistant.contracts.research_directions import ResearchDirections
 from researchassistant.contracts.v3_rounds import V3RoundLimits
 from researchassistant.contracts.v3_settings import (
@@ -150,6 +153,7 @@ def compose_production_v3_settings(
     from researchassistant.contracts.v3_analysis import AnalysisResponse
     from researchassistant.contracts.v3_director import DirectorDecision
     from researchassistant.contracts.v3_findings import FindingsResponse
+    from researchassistant.contracts.v3_synthesis import CorrectionInput, Draft, ReviewResponse
     from researchassistant.contracts.v3_transition import SearchAnswer
     from researchassistant.providers.v3_citations import METHODS
     from researchassistant.runtime.application_runtime import repository_identity
@@ -206,6 +210,9 @@ def compose_production_v3_settings(
                     V2SourceSelectionModelOutput,
                     FindingsResponse,
                     AnalysisResponse,
+                    Draft,
+                    ReviewResponse,
+                    CorrectionInput,
                 )
             ),
             key=lambda item: item.name,
@@ -232,6 +239,18 @@ def compose_production_v3_settings(
             V3Setting(name=f"discovery.{provider}.normalized_v1", value=True)
             for provider in discovery
         )
+        # Freeze the new collection and Exa request policy only for new executions.
+        flags += (V3Setting(name="discovery.collection_v1", value=True),)
+        if DiscoveryProvider.EXA.value in discovery:
+            flags += tuple(
+                V3Setting(name=f"discovery.exa.{field}", value=True)
+                for field in (
+                    "extras",
+                    "capability_verified",
+                    "price_verified",
+                    "exclusions_v1",
+                )
+            )
     ranking = tuple(
         sorted(
             (*flags, V3Setting(name="ranking.top_three_weights", value="60,25,15")),
@@ -280,7 +299,7 @@ def compose_production_v3_settings(
 
 
 def resolved_stage_routes(routing: V2RoutingConfig) -> tuple[V3StageRoute, ...]:
-    """Freeze seven actual V3 routes and prices without adapter credentials."""
+    """Freeze actual V3 routes and prices without adapter credentials."""
     if not isinstance(routing.stage_models, V3StageModelSelections):
         raise ValueError("V3 execution requires fresh V3 stage selections")
     result = []

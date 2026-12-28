@@ -764,6 +764,9 @@ class _PhysicalExecution:
                     return min(len(ids), request.limit)
                 records = body.get("result", {})
                 return sum(item in records for item in self.pubmed_ids)
+            if request.provider is DiscoveryProvider.SERPER_SCHOLAR:
+                records = body.get("organic")
+                return min(len(records), request.limit) if isinstance(records, list) else 0
             if request.provider in {DiscoveryProvider.BRAVE, DiscoveryProvider.SERPER}:
                 return min(len(web_result_records(request.provider, body) or []), request.limit)
             records = (
@@ -977,7 +980,7 @@ def _search_metadata_page(
             }
             if request.provider is DiscoveryProvider.BRAVE:
                 body = {"web": {"results": body["results"]}}
-            elif request.provider is DiscoveryProvider.SERPER:
+            elif request.provider in {DiscoveryProvider.SERPER, DiscoveryProvider.SERPER_SCHOLAR}:
                 body = {"organic": body["results"]}
             if result.cost_usd is not None:
                 if request.provider is DiscoveryProvider.EXA:

@@ -120,6 +120,7 @@ _PROVIDER_TOTAL_CEILINGS = {
     DiscoveryProvider.ARXIV: 6,
     DiscoveryProvider.PUBMED: 6,
     DiscoveryProvider.SERPER: 6,
+    DiscoveryProvider.SERPER_SCHOLAR: 6,
     DiscoveryProvider.BRAVE: 6,
 }
 
@@ -131,6 +132,7 @@ _ROUND_TWO_PER_DIRECTION_CAPS = {
     DiscoveryProvider.ARXIV: 1,
     DiscoveryProvider.PUBMED: 1,
     DiscoveryProvider.SERPER: 1,
+    DiscoveryProvider.SERPER_SCHOLAR: 1,
     DiscoveryProvider.BRAVE: 1,
 }
 

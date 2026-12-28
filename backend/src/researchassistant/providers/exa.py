@@ -91,7 +91,7 @@ class ExaSearchAdapter:
     def search(self, request: SearchRequest) -> SearchResponse:
         parameters = compiled_parameters(
             request,
-            allowed_names=frozenset({"query", "type", "numResults"}),
+            allowed_names=frozenset({"query", "type", "numResults", "category"}),
             required_names=frozenset({"query", "type", "numResults"}),
         )
         if parameters is None:
@@ -103,6 +103,7 @@ class ExaSearchAdapter:
                 or not query.strip()
                 or parameters.get("type") != "auto"
                 or parameters.get("numResults") != request.limit
+                or parameters.get("category") not in (None, "publication")
             ):
                 raise SearchProviderError(
                     SearchFailureCode.PERMANENT_FAILURE,

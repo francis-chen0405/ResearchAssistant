@@ -10,7 +10,7 @@ const groups: { label: string; stages: Stage[] }[] = [
   { label: "Searching for sources", stages: ["page", "citation"] },
   { label: "Scouting results", stages: ["scout"] },
   { label: "Selecting sources", stages: ["source_selection"] },
-  { label: "Reading sources", stages: ["capture"] },
+  { label: "Reading sources", stages: ["capture", "resolve"] },
   { label: "Extracting evidence", stages: ["extractor"] },
   { label: "Analyzing evidence", stages: ["analyst"] },
   { label: "Research Director", stages: ["research_director"] },

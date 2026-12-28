@@ -63,14 +63,27 @@ def round_progress(checkpoint: Checkpoint, number: int, baseline: Baseline) -> P
         ):
             new.append(fid)
             seen.add(key)
+    judgments = {
+        g.gap_id: g.judgment
+        for g in projection.evidence_status.gaps
+        if g.judgment and g.judgment.coverage in {"partial", "covered"}
+    }
     narrowed = set()
     qualifications = set()
+    legacy = not any(r.stage == "reviewer" for r in checkpoint.identity.settings.routes)
     for change in checkpoint.changes:
         row = owned.get(change.evidence_id)
         if not row or fingerprint(change) in baseline.change_ids:
             continue
         a = row.item.assessment
-        if change.kind == "gap_narrowed" and change.gap_id and change.gap_id in a.addressed_gap_ids:
+        judgment = judgments.get(change.gap_id)
+        if legacy and change.kind == "gap_narrowed" and change.gap_id in a.addressed_gap_ids:
+            narrowed.add(change.gap_id)
+        elif (
+            change.kind == "gap_narrowed"
+            and judgment
+            and change.evidence_id in judgment.finding_ids
+        ):
             narrowed.add(change.gap_id)
         if change.kind == "qualification" and (a.limitations or a.relationship == "qualifies"):
             qualifications.add(change.evidence_id)
@@ -80,7 +93,13 @@ def round_progress(checkpoint: Checkpoint, number: int, baseline: Baseline) -> P
         if row.item.finding_id in set(baseline.finding_ids) | set(owned)
     )
     snapshots = {a.source.source_id: a.snapshot for a in checkpoint.assignments}
-    _, ranks = rank_evidence(
+    if legacy:
+        from researchassistant.evidence.v3_ranking_legacy import rank_evidence as rank_legacy
+
+        ranker = rank_legacy
+    else:
+        ranker = rank_evidence
+    _, ranks = ranker(
         subset, checkpoint.identity.settings.directions, snapshots, projection.lineage
     )
     before = {s.direction: Fraction(s.numerator, s.denominator) for s in baseline.scores}

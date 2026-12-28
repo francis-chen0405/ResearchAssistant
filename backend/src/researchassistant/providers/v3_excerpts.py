@@ -9,7 +9,11 @@ import re
 from html.parser import HTMLParser
 from typing import Any
 
-from researchassistant.contracts.v3_excerpts import DiscoveryExcerpt, ExcerptReceipt, ExcerptStatus
+from researchassistant.contracts.v3_excerpts import (
+    DiscoveryExcerpt,
+    ExcerptReceipt,
+    ExcerptStatus,
+)
 
 
 class _Text(HTMLParser):
@@ -142,7 +146,7 @@ def parse_excerpts(
             if isinstance(web, dict)
             else ([] if body.get("type") == "search" else None)
         )
-    elif provider == "serper":
+    elif provider in {"serper", "serper_scholar"}:
         items = body.get("organic", [] if isinstance(body.get("searchParameters"), dict) else None)
     elif provider == "serpsearch":
         items = body.get("organic_results")
@@ -177,7 +181,9 @@ def parse_excerpts(
             continue
         identities.add(identity)
         description = sanitize_excerpt(
-            item.get("snippet") if provider == "serper" else item.get("description")
+            item.get("snippet")
+            if provider in {"serper", "serper_scholar"}
+            else item.get("description")
         )
         abstract = (
             _abstract(item.get("abstract_inverted_index"))
@@ -205,7 +211,10 @@ def parse_excerpts(
             extras = [sanitize_excerpt(" ".join(extras), 500) or ""]
         records.append(
             DiscoveryExcerpt(
-                identity=identity, description=description, abstract=abstract, extras=tuple(extras)
+                identity=identity,
+                description=description,
+                abstract=abstract,
+                extras=tuple(extras),
             )
         )
     return receipt("ok" if records else "malformed" if items else "empty", tuple(records))

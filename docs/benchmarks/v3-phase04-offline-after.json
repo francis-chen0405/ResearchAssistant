@@ -1,0 +1,109 @@
+{
+  "settings": {
+    "delays_seconds": {
+      "model": 0.025,
+      "page": 0.08,
+      "openalex": 0.01,
+      "capture": 0.035,
+      "slow_capture": 0.3
+    },
+    "workers": "SchedulingPolicy(scout=StagePolicy(initial=4, maximum=6, expansion_seconds=25, downstream_threshold=8), capture=StagePolicy(initial=4, maximum=6, expansion_seconds=5, downstream_threshold=8), extraction=StagePolicy(initial=4, maximum=6, expansion_seconds=7, downstream_threshold=10), analysis=StagePolicy(initial=5, maximum=8, expansion_seconds=13, downstream_threshold=None), model_capacity=10, transport_capacity=6, scout_batch_size=6, tick_seconds=2, shrink_seconds=30, provider_cooldown_seconds=30)",
+    "polling": "none",
+    "metadata_depth": 10,
+    "providers": [
+      "exa",
+      "openalex"
+    ]
+  },
+  "setup_seconds": 0.007607791994814761,
+  "wall_seconds": 3.0251661250076722,
+  "calls": {
+    "V2InitialPlannerConceptsOutput": 1,
+    "openalex": 1,
+    "DirectorDecision": 1,
+    "page": 1,
+    "ScoutBatch": 2,
+    "V2SourceSelectionModelOutput": 1,
+    "capture": 5,
+    "/report-1": 1,
+    "/report-2": 1,
+    "/report-3": 1,
+    "/report-4": 1,
+    "/report-0": 1,
+    "FindingsResponse": 4,
+    "AnalysisResponse": 4
+  },
+  "post_transport_drain_seconds": 0.380139542001416,
+  "first_admission_seconds": 1.9593569999997271,
+  "peak_transport": 2,
+  "timings": {
+    "active_work/executor": {
+      "count": 811,
+      "summed_seconds": 7.991453377282596
+    },
+    "budget_wait/model_slot": {
+      "count": 13,
+      "summed_seconds": 0.0658341649977956
+    },
+    "budget_wait/service_slot": {
+      "count": 7,
+      "summed_seconds": 0.028370665007969365
+    },
+    "journal_transaction": {
+      "count": 130,
+      "summed_seconds": 0.8903045019396814
+    },
+    "local_retrieval": {
+      "count": 5,
+      "summed_seconds": 1.1134559990023263
+    },
+    "passage_scoring": {
+      "count": 4,
+      "summed_seconds": 1.0751031239924487
+    },
+    "provider/AnalysisResponse": {
+      "count": 4,
+      "summed_seconds": 0.12047541799256578
+    },
+    "provider/DirectorDecision": {
+      "count": 1,
+      "summed_seconds": 0.030033207993255928
+    },
+    "provider/FindingsResponse": {
+      "count": 4,
+      "summed_seconds": 0.1197535399987828
+    },
+    "provider/ScoutBatch": {
+      "count": 2,
+      "summed_seconds": 0.05729379200784024
+    },
+    "provider/V2InitialPlannerConceptsOutput": {
+      "count": 1,
+      "summed_seconds": 0.027411750008468516
+    },
+    "provider/V2SourceSelectionModelOutput": {
+      "count": 1,
+      "summed_seconds": 0.027657416998408735
+    },
+    "provider/capture": {
+      "count": 5,
+      "summed_seconds": 0.46113220900588203
+    },
+    "provider/openalex": {
+      "count": 1,
+      "summed_seconds": 0.012640959001146257
+    },
+    "provider/page": {
+      "count": 1,
+      "summed_seconds": 0.08502395899267867
+    },
+    "queue_wait/executor": {
+      "count": 811,
+      "summed_seconds": 0.02200418991560582
+    }
+  },
+  "admitted": 4,
+  "completed_sources": 4,
+  "linked": 0,
+  "released": true
+}

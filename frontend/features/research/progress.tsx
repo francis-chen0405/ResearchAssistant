@@ -10,6 +10,7 @@ import { LiveSourceShortlist } from "./live-sources";
 import { formatCost, readableStage } from "../shared/presentation";
 import { activitySentence, formatElapsed, phaseOf, phases } from "./phases";
 import { ModelUsageDisclosure } from "../shared/model-usage";
+import { V3EvidenceStatus } from "../results/v3-status";
 
 function useElapsed(startedAt: number | null): string | null {
   const [now, setNow] = useState(() => Date.now());
@@ -58,7 +59,9 @@ export function ProgressView({
     : !live ? "Waiting for the research worker"
     : stopping ? "Work already in progress may finish"
     : snapshot.classification === "starting" ? "Waiting for the first activity"
-    : (metrics && currentActivity(metrics)) ?? `Latest activity · ${latest}`;
+    : snapshot.v3_waiting_for_capacity
+      ? `Waiting for capacity · ${(metrics && currentActivity(metrics)) ?? latest}`
+      : (metrics && currentActivity(metrics)) ?? `Latest activity · ${latest}`;
   return (
     <motion.section className="page progress-page" data-live={live} data-v3={v3} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <ResearchRecovery {...recovery} />
@@ -93,6 +96,7 @@ export function ProgressView({
         </div>
       </header>
 
+      {v3 && <V3EvidenceStatus evidence={metrics?.evidence_status} reviewStatus={snapshot.v3_review_status} reviewIssues={snapshot.v3_review_issues} />}
       {v3 ? <ResearchTimeline metrics={metrics} live={live && !stopping} /> : <ol className="phases" aria-label="Research phases">
         {phases.map((label, index) => (
           <li
@@ -122,6 +126,8 @@ export function ProgressView({
             {[
               ["Actions", metrics.actions], ["Searches", metrics.logical_searches],
               ["Attempts", metrics.physical_attempts], ["Source captures", metrics.captures],
+              ["Capture attempts", metrics.capture_attempts], ["Unusable captures", metrics.unusable_captures],
+              ["Sources with candidates", metrics.sources_with_valid_candidates], ["Withheld findings", metrics.withheld_findings],
               ["Pending evidence groups", metrics.pending_groups], ["References screened", metrics.screened_references],
               ["Quotes", metrics.quotes], ["Confirmed studies", metrics.confirmed_studies],
               ["Unresolved calls", metrics.budget.unresolved.length], ["Calls without usage data", metrics.budget.unmeasured.length],

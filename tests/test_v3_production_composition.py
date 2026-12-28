@@ -5,7 +5,7 @@ from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -13,12 +13,14 @@ from test_v3_coordinator import concepts
 from test_v3_grouped import judgment
 from test_v3_handoffs import NOW
 
+from researchassistant.agents.v3_director_view import assessed_sources, build_director_view
 from researchassistant.api import live_service
 from researchassistant.api.live_contracts import LiveRunRequest
 from researchassistant.contracts.model_contracts import DiscoveryProvider, ResearchControls
 from researchassistant.contracts.research_directions import ResearchDirections
 from researchassistant.contracts.v3_common import IncompatibleRun
 from researchassistant.contracts.v3_settings import V3ProviderBudget
+from researchassistant.contracts.v3_synthesis import Draft, Interpretation, Statement
 from researchassistant.contracts.v3_transition import Stopping, StopReason
 from researchassistant.evidence.brief_export import BriefExportFormat, export_released_brief
 from researchassistant.platform_support.desktop_settings import V3InterfaceSettings
@@ -140,6 +142,40 @@ def test_factory_to_offline_release(
                 # The page is still in flight. A measured schema failure must
                 # not cancel it or publish an invalid decision.
                 del answer["priorities"]
+        elif kind == "Draft":
+            findings = data["findings"] if "findings" in data else data["evidence"]["findings"]
+            evidence = data if "findings" in data else data["evidence"]
+            answer = Draft(
+                statements=tuple(
+                    Statement(
+                        finding_id=f["finding_id"],
+                        ledger_id=UUID(f["ledger_id"]),
+                        source_id=UUID(f["source_id"]),
+                        passage_indexes=(0,),
+                        relationship=f["relationship"],
+                        text=f["passages"][0]["text"][:1000],
+                        qualifiers=tuple(f["qualifiers"]),
+                    )
+                    for f in findings
+                ),
+                gap_ids=tuple(evidence["evidence_status"]["unresolved_gap_ids"]),
+                interpretation=Interpretation(
+                    finding_ids=tuple(f["finding_id"] for f in findings),
+                    text="The findings describe the measured effect within the study scope.",
+                )
+                if evidence["evidence_status"]["status"] != "insufficient"
+                else None,
+            ).model_dump(mode="json")
+        elif kind == "ReviewResponse":
+            answer = dict(
+                draft_sha256=data["draft_sha256"],
+                statements=[
+                    dict(statement_id=sid, failed=[], reason="Checked against the passages")
+                    for sid in data["statement_ids"]
+                ],
+                global_failures=[],
+                reason="Checked the complete draft",
+            )
         else:
             raise AssertionError(kind)
         return httpx.Response(
@@ -333,6 +369,17 @@ def test_factory_to_offline_release(
             assert not path.exists() and not calls
             del kwargs["retention_allowlist"], kwargs["acquisition_budgets"]
             result = run_v3_production_pipeline("Exact Claim", **kwargs)
+            expected_budgets = [
+                V3ProviderBudget(provider="ncbi", max_cost_usd=Decimal(0), max_requests=180),
+            ]
+            if multi:
+                expected_budgets.append(
+                    V3ProviderBudget(provider="openalex", max_cost_usd=Decimal(0), max_requests=60)
+                )
+            expected_budgets.append(
+                V3ProviderBudget(provider="wigolo", max_cost_usd=Decimal(0), max_requests=120)
+            )
+            assert result.identity.settings.budgets.acquisition_budgets == tuple(expected_budgets)
         assert len(result.pages) == 1
         assert all(
             "body" not in json.loads(f.result_json)
@@ -349,6 +396,16 @@ def test_factory_to_offline_release(
             result.reviews,
         )
         assert result == read_checkpoint(path, rid)
+        director_view = build_director_view(result)
+        assert director_view.observations
+        assert all(o.new for o in director_view.observations)
+        assert (
+            director_view.assessed_sources
+            == assessed_sources(result)
+            == tuple(sorted(result.completed_sources, key=str))
+        )
+        previous_view = build_director_view(result, previous_sources=director_view.assessed_sources)
+        assert previous_view.observations and all(not o.new for o in previous_view.observations)
         assert not result.budget.holds and not result.budget.unresolved
         expected = 1 + int(linked)
         if expansion and stop:
@@ -367,6 +424,8 @@ def test_factory_to_offline_release(
         assert calls["V2InitialPlannerConceptsOutput"] == 1
         assert calls["ScoutBatch"] == expected
         assert calls["FindingsResponse"] == calls["AnalysisResponse"] == expected
+        assert calls["Draft"] == calls["ReviewResponse"] == 1
+        assert result.release.review_status == "passed"
         assert result.budget.balance("model/usd").spent <= Decimal("0.20")
         assert result.budget.balance("provider/exa/usd").spent == Decimal("0.007")
         before = calls.copy()

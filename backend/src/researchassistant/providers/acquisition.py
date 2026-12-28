@@ -161,6 +161,17 @@ class CaptureControls:
 _CAPTURE_CONTROLS: ContextVar[CaptureControls | None] = ContextVar(
     "source_capture_controls", default=None
 )
+_STRUCTURED_NCBI_ONLY: ContextVar[bool] = ContextVar("structured_ncbi_only", default=False)
+
+
+@contextmanager
+def structured_ncbi_only() -> Iterator[None]:
+    """Prevent web scraping of NCBI article pages, including redirect hops."""
+    token = _STRUCTURED_NCBI_ONLY.set(True)
+    try:
+        yield
+    finally:
+        _STRUCTURED_NCBI_ONLY.reset(token)
 
 
 @contextmanager
@@ -287,7 +298,9 @@ class WigoloAcquisitionAdapter:
                 raise ScraperTimeoutError("timeout", "capture deadline exceeded", retryable=True)
         except NormalizationError as exc:
             raise ScraperProviderError(
-                AcquisitionFailureCode.UNSUPPORTED,
+                "unusable_empty"
+                if exc.code == "empty_content"
+                else AcquisitionFailureCode.UNSUPPORTED,
                 str(exc),
                 retryable=exc.retryable,
                 verified_preflight=preflight.verified_context(request.url),
@@ -413,6 +426,17 @@ class WigoloAcquisitionAdapter:
             redirects_followed = 0
             while True:
                 remaining_timeout(None)
+                parsed = urlsplit(current_url)
+                if _STRUCTURED_NCBI_ONLY.get() and (
+                    parsed.hostname in {"pmc.ncbi.nlm.nih.gov", "pubmed.ncbi.nlm.nih.gov"}
+                    or (
+                        parsed.hostname == "www.ncbi.nlm.nih.gov"
+                        and parsed.path.startswith(("/pmc/", "/pubmed/"))
+                    )
+                ):
+                    raise ScraperProviderError(
+                        "access_denied", "NCBI articles require structured retrieval"
+                    )
                 _validate_public_url(current_url, resolver=self._host_resolver)
                 remaining_timeout(None)
                 # Injected native clients must retain the same destination

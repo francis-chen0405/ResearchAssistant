@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal, localcontext
 from typing import Literal, Self
 from uuid import UUID, uuid5
 
@@ -27,6 +27,7 @@ from researchassistant.contracts.v3_common import (
 )
 from researchassistant.contracts.v3_evidence import Attempt, Extraction, Outcome
 from researchassistant.contracts.v3_run import V3Run
+from researchassistant.contracts.v3_settings import V3ProviderBudget
 from researchassistant.providers.pricing import v3_cache_prices_for_route, v3_price_cap
 from researchassistant.providers.query_prices import COSTS, PROVIDER_CAPS, request_cost
 from researchassistant.providers.v3_forecast import (
@@ -45,9 +46,12 @@ Stage = Literal[
     "page",
     "scout",
     "capture",
+    "resolve",
     "source_selection",
     "extractor",
     "analyst",
+    "synthesizer",
+    "reviewer",
     "citation",
 ]
 Priority = Literal["analysis", "extraction", "capture", "screen", "citation", "targeted", "broad"]
@@ -63,6 +67,16 @@ PRIORITIES = (
 ZERO = Decimal(0)
 
 
+def firecrawl_request_bound(budget: V3ProviderBudget) -> Decimal:
+    """Split the run estimate across its frozen allowance, including legacy single calls."""
+    if not budget.max_requests:
+        return ZERO
+    with localcontext() as context:
+        context.prec = max(50, len(budget.max_cost_usd.as_tuple().digits))
+        context.rounding = ROUND_CEILING
+        return budget.max_cost_usd / budget.max_requests
+
+
 class ServiceBound(V3Model):
     """A single physical page, subrequest, citation lookup or capture."""
 
@@ -71,6 +85,7 @@ class ServiceBound(V3Model):
     max_cost_usd: ExactUSD
     basis: Literal["documented_free", "configured_upper_bound"]
     depth: int = Field(default=50, ge=1, le=50)
+    route: Text | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def priced(self) -> Self:
@@ -107,9 +122,11 @@ class Work(V3Model):
         if isinstance(self.bound, RequestBound):
             if self.stage != self.bound.route.stage or not self.prompt_sha256:
                 raise ValueError("model stage or prompt mismatch")
-        elif self.stage not in {"page", "citation", "capture"} or self.prompt_sha256:
+        elif self.stage not in {"page", "citation", "capture", "resolve"} or self.prompt_sha256:
             raise ValueError("wrong service stage")
-        if self.stage == "analyst" and (self.index > 1 or self.size > 4 or self.number != 1):
+        if self.stage == "resolve" and self.number != 1:
+            raise ValueError("academic requests cannot be retried")
+        if self.stage == "analyst" and (self.index > 1 or self.size > 4):
             raise ValueError("invalid Analyst group")
         if self.stage == "extractor" and self.index:
             raise ValueError("only one extraction per source")
@@ -120,7 +137,7 @@ class Work(V3Model):
     def resources(self, estimate: StageForecast | None = None) -> dict[str, Decimal]:
         cost = estimate.cost_usd if estimate else self.bound.max_cost_usd
         if isinstance(self.bound, ServiceBound):
-            pool = "acquisition" if self.stage == "capture" else "provider"
+            pool = "acquisition" if self.stage in {"capture", "resolve"} else "provider"
             name = f"{pool}/{self.bound.provider}"
             return {f"{name}/calls": Decimal(1), f"{name}/usd": cost}
         tokens = Decimal(
@@ -201,10 +218,13 @@ class Plan(V3Model):
             raise ValueError("invalid source queue")
         if self.priority == "capture" and not stages <= {
             "capture",
+            "resolve",
             "extractor",
             "analyst",
         }:
             raise ValueError("invalid capture queue")
+        if "resolve" in stages and (self.priority != "capture" or len(self.steps) != 1):
+            raise ValueError("academic request requires an individual capture plan")
         if self.priority == "screen":
             if (
                 len(self.steps) != 4
@@ -304,7 +324,10 @@ class BudgetRelease(BudgetEvent):
     reason: Literal[
         "empty_page",
         "no_candidate",
+        "no_passage",
         "capture_failed",
+        "capture_replaced",
+        "capture_unavailable",
         "cancelled",
         "planning_failed",
         "planned",
@@ -313,6 +336,15 @@ class BudgetRelease(BudgetEvent):
     ]
     keys: tuple[Text, ...] = Field(min_length=1)
     evidence_sha256: Digest
+    detail: Literal["no_useful_passage", "no_complete_passage_fits"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
+    @model_validator(mode="after")
+    def valid_detail(self) -> Self:
+        if self.detail is not None and self.reason != "no_passage":
+            raise ValueError("release detail requires no-passage reason")
+        return self
 
 
 BudgetRecord = BudgetHold | BudgetRebind | BudgetStart | BudgetFinish | BudgetRelease
@@ -351,6 +383,7 @@ class BudgetSnapshot(BudgetProgress):
     holds: tuple[BudgetHold, ...]
     starts: tuple[BudgetStart, ...]
     finishes: tuple[BudgetFinish, ...]
+    no_passage_releases: tuple[BudgetRelease, ...] = Field(default=(), exclude_if=lambda v: not v)
 
     def progress(self) -> BudgetProgress:
         return BudgetProgress.model_validate(
@@ -452,6 +485,7 @@ class BudgetLedger:
         self.inflight: set[UUID] = set()
         self.unknown: set[UUID] = set()
         self.unmeasured: set[UUID] = set()
+        self.no_passage_releases: list[BudgetRelease] = []
 
     def validate(self, w: Work) -> None:
         settings = self.run.settings
@@ -477,7 +511,38 @@ class BudgetLedger:
             ):
                 raise ValueError("underpriced citation")
         else:
-            if b.provider == "firecrawl" and w.number != 2:
+            if w.stage == "resolve":
+                allowed = {
+                    "ncbi",
+                    "openalex",
+                    "unpaywall",
+                    "openalex_content",
+                    "wigolo",
+                    "firecrawl",
+                }
+                primary = self.holds.get(f"{w.owner}/capture/{w.index // 16}/1")
+                if primary and isinstance(primary[1].work.bound, ServiceBound):
+                    allowed.add(primary[1].work.bound.provider)
+                expected_cost = Decimal("0.01") if b.provider == "openalex_content" else ZERO
+                if b.provider == "firecrawl":
+                    configured = next(
+                        (
+                            x
+                            for x in settings.budgets.acquisition_budgets
+                            if x.provider == "firecrawl"
+                        ),
+                        None,
+                    )
+                    expected_cost = (
+                        firecrawl_request_bound(configured)
+                        if configured and configured.max_cost_usd
+                        else ZERO
+                    )
+                    if not expected_cost or not configured.max_requests:
+                        raise ValueError("disabled academic Firecrawl fallback")
+                if b.provider not in allowed or b.max_cost_usd != expected_cost:
+                    raise ValueError("invalid academic request price or provider")
+            if b.provider == "firecrawl" and w.number != 2 and w.stage != "resolve":
                 raise ValueError("Firecrawl requires an eligible primary capture failure")
             budget = next(
                 (x for x in settings.budgets.acquisition_budgets if x.provider == b.provider),
@@ -634,6 +699,63 @@ class BudgetLedger:
             ):
                 if start:
                     raise ValueError("missing downstream protection")
+            if w.stage == "resolve":
+                # Every academic request belongs to a protected capture.
+                capture_index, step = divmod(w.index, 16)
+                primary_key = f"{w.owner}/capture/{capture_index}/1"
+                primary = self.holds.get(primary_key)
+                if not primary or primary[1].work.round_number != w.round_number:
+                    raise ValueError("academic request lacks its owned capture hold")
+                if step:
+                    previous = self.by_work.get(f"{w.owner}/resolve/{w.index - 1}/1")
+                    finish = self.finishes.get(previous.physical_id) if previous else None
+                    if (
+                        not finish
+                        or finish.state == "unknown"
+                        or (
+                            finish.capture
+                            and (
+                                not finish.capture.snapshot.mapping.document
+                                or finish.capture.snapshot.mapping.document.access == "full_text"
+                            )
+                        )
+                    ):
+                        raise ValueError("academic step requires a settled prior step")
+                if w.bound.provider == "firecrawl":
+                    previous = (
+                        self.by_work.get(f"{w.owner}/resolve/{w.index - 1}/1") if step else None
+                    )
+                    finish = self.finishes.get(previous.physical_id) if previous else None
+                    if not finish or finish.state != "failed" or not finish.result_json:
+                        raise ValueError("academic Firecrawl requires an eligible failure")
+                    failure = CaptureFailure.model_validate_json(finish.result_json)
+                    if (
+                        failure.code
+                        in {
+                            "authentication_failure",
+                            "paywalled",
+                            "challenge_blocked",
+                            "unusable_browser_check",
+                            "unusable_login",
+                        }
+                        or previous.quote.work.bound.provider != primary[1].work.bound.provider
+                        or previous.quote.work.bound.request_sha256 != fingerprint(failure.request)
+                        or w.bound.request_sha256 != fingerprint(failure.firecrawl_input())
+                    ):
+                        raise ValueError("changed academic Firecrawl fallback")
+                if any(
+                    s.quote.work.owner == w.owner
+                    and s.quote.work.stage == "resolve"
+                    and s.quote.work.index // 16 == capture_index
+                    and (f := self.finishes.get(s.physical_id))
+                    and f.capture
+                    and (
+                        not f.capture.snapshot.mapping.document
+                        or f.capture.snapshot.mapping.document.access == "full_text"
+                    )
+                    for s in self.starts.values()
+                ):
+                    raise ValueError("academic capture already settled")
             if w.number == 2 and w.stage == "capture":
                 previous = self.by_work.get(w.key.removesuffix("/2") + "/1")
                 finish = self.finishes.get(previous.physical_id) if previous else None
@@ -660,14 +782,9 @@ class BudgetLedger:
                     or previous.quote.work.bound.provider != failure.request.provider
                     or w.bound.request_sha256 != fingerprint(failure.firecrawl_input())
                     or not configured
-                    or configured.max_requests != 1
+                    or not configured.max_requests
                     or configured.max_cost_usd <= 0
-                    or w.bound.max_cost_usd != configured.max_cost_usd
-                    or any(
-                        s.quote.work.stage == "capture"
-                        and s.quote.work.bound.provider == "firecrawl"
-                        for s in self.starts.values()
-                    )
+                    or w.bound.max_cost_usd != firecrawl_request_bound(configured)
                     or (start and w.key not in self.holds)
                 ):
                     raise ValueError("changed or exhausted Firecrawl fallback")
@@ -829,7 +946,9 @@ class BudgetLedger:
 
     def release(self, event: BudgetRelease) -> None:
         remaining = {key for key, (pid, _) in self.holds.items() if pid == event.plan_id}
-        if remaining != set(event.keys) or len(remaining) != len(event.keys):
+        if event.reason != "capture_replaced" and (
+            remaining != set(event.keys) or len(remaining) != len(event.keys)
+        ):
             raise ValueError("release requires exactly the unused owned holds")
         plan = self.plans[event.plan_id]
         # Never strip the downstream protection of a live request. A cancellation
@@ -845,7 +964,102 @@ class BudgetLedger:
                 if not finish or finish.state == "unknown":
                     raise ValueError("cannot retire unresolved work")
                 receipts.append((q.work.stage, finish))
-        if event.reason == "round_drained":
+        if event.reason == "capture_replaced":
+            captures = [q.work for q in plan.quotes if q.work.stage == "capture"]
+            if (
+                len(captures) != 1
+                or event.keys != (captures[0].key,)
+                or captures[0].key not in remaining
+                or len(remaining) < 2
+                or not any(
+                    s.quote.work.stage == "resolve"
+                    and s.quote.work.owner == captures[0].owner
+                    and s.quote.work.index // 16 == captures[0].index
+                    and (f := self.finishes.get(s.physical_id))
+                    and f.state == "completed"
+                    and f.capture
+                    and fingerprint(f) == event.evidence_sha256
+                    for s in self.starts.values()
+                )
+            ):
+                raise ValueError("replacement requires an owned completed academic capture")
+            self._retire(captures[0].key)
+            return
+        if event.reason == "capture_unavailable":
+            captures = [q.work for q in plan.quotes if q.work.stage == "capture"]
+            if (
+                plan.priority != "capture"
+                or len(captures) != 1
+                or captures[0].key in self.by_work
+                or fingerprint(plan) != event.evidence_sha256
+                or any(
+                    s.quote.work.stage == "resolve"
+                    and s.quote.work.owner == captures[0].owner
+                    and s.quote.work.index // 16 == captures[0].index
+                    and (
+                        not (f := self.finishes.get(s.physical_id))
+                        or f.state == "unknown"
+                        or f.capture
+                    )
+                    for s in self.starts.values()
+                )
+            ):
+                raise ValueError("unavailable capture has unsettled or usable work")
+            for key in event.keys:
+                self._retire(key)
+            return
+        if event.reason == "no_passage":
+            pages = tuple(q.work for q in plan.quotes if q.work.stage == "page")
+            captures = tuple(q.work for q in plan.quotes if q.work.stage == "capture")
+            downstream = tuple(
+                q.work for q in plan.quotes if q.work.stage in {"extractor", "analyst"}
+            )
+            source = downstream[0].owner if downstream else None
+            expected = {f"{source}/extractor/0/1", f"{source}/analyst/0/1"}
+            round_owned = (
+                plan.priority in {"targeted", "broad"}
+                and source == uuid5(event.plan_id, "source")
+                and bool(pages)
+                and len(captures) == 1
+                and captures[0].owner == pages[0].owner
+            )
+            capture_owned = (
+                plan.priority == "capture"
+                and len(captures) == 1
+                and event.plan_id == uuid5(captures[0].owner, f"capture/{captures[0].index}")
+                and source != captures[0].owner
+                and len(downstream) == 2
+                and all(
+                    w.owner == source and w.round_number == captures[0].round_number
+                    for w in downstream
+                )
+            )
+            capture_keys = {w.key for w in captures}
+            capture_keys.update(w.key.removesuffix("/1") + "/2" for w in captures if w.number == 1)
+            capture_keys.update(
+                s.quote.work.key
+                for s in self.starts.values()
+                if s.quote.work.stage == "resolve"
+                and any(
+                    s.quote.work.owner == w.owner and s.quote.work.index // 16 == w.index
+                    for w in captures
+                )
+            )
+            if (
+                not (round_owned or capture_owned)
+                or remaining != expected
+                or not any(
+                    f.state == "completed"
+                    and f.capture is not None
+                    and f.capture.work_key in capture_keys
+                    and fingerprint(f) == event.evidence_sha256
+                    for key in capture_keys
+                    if (start := self.by_work.get(key))
+                    and (f := self.finishes.get(start.physical_id))
+                )
+            ):
+                raise ValueError("no-passage release requires its owned completed capture")
+        elif event.reason == "round_drained":
             if event.evidence_sha256 != fingerprint(plan) or not any(
                 q.work.stage == "page" for q in plan.quotes
             ):
@@ -893,6 +1107,8 @@ class BudgetLedger:
         for key in remaining:
             self._retire(key)
             self.closed.add(key)
+        if event.reason == "no_passage":
+            self.no_passage_releases.append(event)
 
     def snapshot(self) -> BudgetSnapshot:
         return BudgetSnapshot(
@@ -906,6 +1122,7 @@ class BudgetLedger:
             ),
             starts=tuple(self.starts.values()),
             finishes=tuple(self.finishes.values()),
+            no_passage_releases=tuple(self.no_passage_releases),
             unresolved=tuple(sorted(self.inflight | self.unknown)),
             unmeasured=tuple(sorted(self.unmeasured)),
             unusable_results=sum(x.unusable_results for x in self.finishes.values()),

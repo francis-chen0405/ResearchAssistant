@@ -1038,11 +1038,24 @@ def _v3_resume_settings(settings: V3Settings) -> V3ResumeSettings | None:
             and controls.scholarly_search_mode is not None
             and controls.sources_per_stance_per_round in (5, 10, 15, 20, 30)
         ):
+            choices = {route.stage: route.choice for route in settings.routes}
+            # Final stages inherit the Analyst and Director selections. Resume
+            # only when the start API can reproduce those frozen routes.
+            if choices.get("synthesizer", choices.get("analyst")) != choices.get(
+                "analyst"
+            ) or choices.get("reviewer", choices.get("research_director")) != choices.get(
+                "research_director"
+            ):
+                return None
             return V3ResumeSettings(
                 controls=controls,
                 directions=directions,
                 stage_models=V3StageModelSelections.model_validate(
-                    {route.stage: route.choice for route in settings.routes}
+                    {
+                        stage: choice
+                        for stage, choice in choices.items()
+                        if stage in V3StageModelSelections.model_fields
+                    }
                 ),
                 semantic_retrieval=settings.local_retrieval.embedding_enabled,
                 citation_providers=tuple(
@@ -1079,6 +1092,8 @@ def snapshot_from_v3_checkpoint(
     db_path: str, manifest: RunManifest, saved: JournalSnapshot | ActiveSnapshot
 ) -> LiveRunSnapshot:
     """Project one validated checkpoint without executing or mutating research."""
+    from researchassistant.api.application_services.v3_live import review_status
+    from researchassistant.providers.run_scheduler import waiting_for_capacity
     from researchassistant.providers.v3_budget import ServiceBound
     from researchassistant.storage.v3_metrics import metrics, terminal_status
     from researchassistant.storage.v3_projection import validated
@@ -1157,5 +1172,8 @@ def snapshot_from_v3_checkpoint(
         rendered_brief_hash=state.release.release_sha256 if released and state.release else None,
         research_controls=controls or DEFAULT_RESEARCH_CONTROLS,
         v3_metrics=values,
+        v3_review_status=review_status(state, status.value),
+        v3_review_issues=state.release.review_issues if state.release else (),
+        v3_waiting_for_capacity=waiting_for_capacity(Path(db_path), run_id),
         v3_resume_settings=resume_settings,
     )

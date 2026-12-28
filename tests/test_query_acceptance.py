@@ -118,6 +118,28 @@ def test_biomedical_aliases_compile_to_pubmed_title_abstract_terms() -> None:
     assert query.parameters[0].name == "term"
 
 
+def test_lexical_compilation_preserves_distinguishing_trailing_qualifiers() -> None:
+    run_id = uuid4()
+    queries = [
+        compile_query(
+            _concept(
+                run_id,
+                DiscoveryProvider.OPENALEX,
+                (
+                    V2ConceptGroup(
+                        concept=f"independent replication course completion round 2 lane {n}"
+                    ),
+                ),
+                identity=f"long-lane-{n}",
+            )
+        )
+        for n in (0, 1)
+    ]
+    assert queries[0].query_text != queries[1].query_text
+    assert "lane 0" in queries[0].query_text
+    assert "lane 1" in queries[1].query_text
+
+
 def test_normative_nonacademic_concepts_stay_natural_for_exa_and_serp() -> None:
     run_id = uuid4()
     groups = (

@@ -1,5 +1,6 @@
 """Mapped evidence through the real scheduler and journal with fake model output."""
 
+import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime
@@ -27,7 +28,12 @@ from researchassistant.contracts.v3_evidence import (
     Withheld,
 )
 from researchassistant.contracts.v3_findings import FindingsResponse
-from researchassistant.evidence.v3_admission import FindingPolicy
+from researchassistant.evidence.v3_admission import (
+    FindingPolicy,
+    contextual_text,
+    normalize_limitations,
+    unsafe,
+)
 from researchassistant.providers.llm import LLMRequest, LLMStage
 from researchassistant.storage.v3_projection import validated
 from researchassistant.storage.v3_transactions import append, read_checkpoint
@@ -45,6 +51,114 @@ def judgment(fid: str) -> dict[str, Any]:
         ),
         review=dict(claim_fit=4, basis="outcome", methodology=["Comparable baseline groups."]),
     )
+
+
+def current_prompts(monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_v3_execution_settings import settings
+
+    from researchassistant.research.v3_settings import packaged_prompt_identities
+
+    monkeypatch.setattr(
+        "test_v3_findings.settings",
+        lambda: settings().model_copy(update={"prompts": packaged_prompt_identities()}),
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("qualification", None),
+        ("second_qualification", None),
+        ("attribution", "unverified_attribution"),
+        ("causation", "unsupported_causation"),
+        ("changed_number", "numeric_mismatch"),
+    ],
+)
+def test_contextual_quote_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, expected: str | None
+) -> None:
+    with report(tmp_path / "context.db", monkeypatch, uuid4()) as (_, a):
+        item = proposals(a)[0]
+        item.update(material=True, contextual=item["primary"])
+        if case == "attribution":
+            item["pointers"] = [
+                {
+                    "sentence_id": item["primary"]["sentence_id"],
+                    "literal": "Exact Claim",
+                    "kind": "title",
+                }
+            ]
+        extraction = outcome(a, [item]).result
+        candidate = extraction.candidates[0]
+        quote = contextual_text(candidate)
+        assert quote
+        data = judgment(extraction.finding_ids[0])
+        data["statement"] = "The study may indicate a change across sites."
+        if case == "causation":
+            data["statement"] = "The study may cause a change across sites."
+        if case == "changed_number":
+            data["statement"] = "The study may indicate a change of 999% across sites."
+        wrapper = (
+            f"Context: “{quote}”" if case == "second_qualification" else f'Limitation: "{quote}"'
+        )
+        data["limitations"] = [wrapper]
+        assessment = Assessment.model_validate_json(json.dumps(data))
+        assessment = assessment.model_copy(
+            update={
+                "verification": "v2",
+                "limitations": normalize_limitations(candidate, assessment.limitations),
+            }
+        )
+        assert unsafe(candidate, assessment) == expected
+        changed = normalize_limitations(candidate, (f'Context: "{quote}" is incorrect.',))
+        assert (
+            unsafe(candidate, assessment.model_copy(update={"limitations": changed}))
+            == "missing_qualification"
+        )
+
+
+@pytest.mark.parametrize("case", ["attribution", "causal_denial", "scope"])
+def test_explicit_source_contradictions_are_withheld(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    with report(tmp_path / "contradiction.db", monkeypatch, uuid4()) as (_, a):
+        extraction = outcome(a, proposals(a)[:1]).result
+        candidate = extraction.candidates[0]
+        primary = next(q for q in candidate.quotes if q.role == "primary")
+        text = {
+            "attribution": "Smith reported that exposure increased mortality.",
+            "causal_denial": "The study did not demonstrate that exposure caused mortality.",
+            "scope": "The study included only adults and was limited to one country.",
+        }[case]
+        primary = primary.model_copy(
+            update={"location": primary.location.model_copy(update={"text": text})}
+        )
+        candidate = candidate.model_copy(
+            update={
+                "quotes": (primary,),
+                "key": candidate.key.model_copy(update={"kind": "causal"}),
+            }
+        )
+        data = judgment(extraction.finding_ids[0])
+        data.update(
+            verification="v2",
+            statement={
+                "attribution": "According to Jones, exposure increased mortality.",
+                "causal_denial": "Exposure caused mortality.",
+                "scope": "The effect applies to all populations.",
+            }[case],
+        )
+        if case == "attribution":
+            data["review"]["basis"] = "attributed"
+        assessment = Assessment.model_validate_json(json.dumps(data))
+        assert (
+            unsafe(candidate, assessment)
+            == {
+                "attribution": "unverified_attribution",
+                "causal_denial": "unsupported_causation",
+                "scope": "scope_mismatch",
+            }[case]
+        )
 
 
 class Analyst(Responses):
@@ -115,9 +229,10 @@ def test_bad_neighbors_and_release(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         first, second, third, fourth = map(judgment, e.finding_ids)
         third["axes"]["entailment"] = 6
         fourth["review"]["claim_fit"] = 1
-        model.outputs.append(
-            AnalysisResponse(assessments=[first, second, second, third, fourth, judgment("a" * 64)])
+        response = AnalysisResponse(
+            assessments=[first, second, second, third, fourth, judgment("a" * 64)]
         )
+        model.outputs.extend([response, response])
         result = run_group(b, task, model)
         assert [i.reason for i in result.items if isinstance(i, Withheld)] == [
             "duplicate_id",
@@ -143,6 +258,57 @@ def test_bad_neighbors_and_release(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         )
         with pytest.raises(ValueError, match="unadmitted"):
             append(path, b.run, order, NOW)
+
+
+def test_analyst_mixed_correction_preserves_siblings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current_prompts(monkeypatch)
+    path = tmp_path / "analyst-repair.db"
+    with report(path, monkeypatch, uuid4()) as (b, a):
+        model = Responses([FindingsResponse(candidates=proposals(a)[:2])])
+        e = extract(b, a, model)
+        (task,) = prepare_groups(b, a, e)
+        first, second = map(judgment, e.finding_ids)
+        broken = {**second, "axes": {**second["axes"], "entailment": 6}}
+        changed = {**first, "statement": "A changed statement on retry."}
+        model.outputs.extend(
+            [
+                AnalysisResponse(assessments=[first, broken]),
+                AnalysisResponse(assessments=[changed, second]),
+            ]
+        )
+        result = run_group(b, task, model)
+        assert all(isinstance(item, Admission) for item in result.items), result
+        assert result.items[0].assessment.statement == first["statement"]
+        assert len(model.requests) == 3
+        assert run_group(b, task, model) == result
+        assert len(model.requests) == 3
+
+
+def test_analyst_retry_denied_keeps_admitted_sibling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current_prompts(monkeypatch)
+    with report(tmp_path / "analyst-cap.db", monkeypatch, uuid4()) as (b, a):
+        model = Responses(
+            [
+                FindingsResponse(candidates=[None]),
+                FindingsResponse(candidates=proposals(a)[:2]),
+            ]
+        )
+        e = extract(b, a, model)
+        (task,) = prepare_groups(b, a, e)
+        first, second = map(judgment, e.finding_ids)
+        second["axes"]["entailment"] = 6
+        model.outputs.append(AnalysisResponse(assessments=[first, second]))
+        result = run_group(b, task, model)
+        assert isinstance(result.items[0], Admission)
+        assert isinstance(result.items[1], Withheld)
+        assert result.items[1].reason == "invalid_assessment"
+        assert len(model.requests) == 3
+        assert run_group(b, task, model) == result
+        assert len(model.requests) == 3
 
 
 def test_item_policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -365,9 +531,14 @@ def test_mixed_and_lost_qualification(tmp_path: Path, monkeypatch: pytest.Monkey
         items = proposals(a)
         items[0]["contextual"] = items[2]["primary"]
         items[0]["material"] = True
-        model = Analyst([FindingsResponse(candidates=[None, *items[:2]])])
+        model = Analyst(
+            [
+                FindingsResponse(candidates=[None, *items[:2]]),
+                FindingsResponse(candidates=[None, *items[:2]]),
+            ]
+        )
         state = analyze_v3_sources(b, (a,), lambda: model)
-        assert len(model.requests) == 2
+        assert len(model.requests) == 3
         result = validated(state)
         assert len(result.evidence) == 1
         assert result.withheld[0].reason == "qualification_required"

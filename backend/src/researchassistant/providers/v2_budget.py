@@ -335,9 +335,10 @@ class RoutedV2LLMProvider:
             LLMStage.EXTRACTOR,
             LLMStage.ANALYST,
         }
-        if set(providers) not in (required, selected_stages):
+        final_stages = selected_stages | {LLMStage.SYNTHESIZER, LLMStage.REVIEWER}
+        if set(providers) not in (required, selected_stages, final_stages):
             raise ValueError("v2 routed provider requires complete alias or stage coverage")
-        self._by_stage = set(providers) == selected_stages
+        self._by_stage = set(providers) in (selected_stages, final_stages)
         self._providers = dict(providers)
         self._thread_state = local()
 

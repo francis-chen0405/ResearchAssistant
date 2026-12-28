@@ -48,6 +48,7 @@ class InterfaceSettings(StrictModel):
     usePubmed: bool = False
     useBrave: bool = False
     useSerper: bool = False
+    useSerperScholar: bool = False
     useCrossref: bool = True
 
     @field_validator("maxCost")
@@ -180,7 +181,7 @@ class V3InterfaceSettings(InterfaceSettings):
     @classmethod
     def validate_firecrawl_cost(cls, value: str) -> str:
         if Decimal(value) > Decimal("20"):
-            raise ValueError("Firecrawl estimated request cost must be at most $20")
+            raise ValueError("Firecrawl estimated run budget must be at most $20")
         return value
 
     citationProviders: tuple[CitationProvider, ...] = ()

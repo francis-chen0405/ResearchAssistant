@@ -92,6 +92,7 @@ def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRoute
         use_pubmed: bool = False,
         use_brave: bool = False,
         use_serper: bool = False,
+        use_serper_scholar: bool = False,
     ) -> CredentialSetupResponse:
         with runtime.lifecycle.idle_change(
             runtime.controller.has_active_runs, message="Wait for active research to finish."
@@ -187,6 +188,7 @@ def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRoute
             use_pubmed=use_pubmed,
             use_brave=use_brave,
             use_serper=use_serper,
+            use_serper_scholar=use_serper_scholar,
         )
         config_message = runtime.controller.configuration_message(
             discovery_providers=discovery_providers,

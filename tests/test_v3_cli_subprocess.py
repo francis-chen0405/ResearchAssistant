@@ -145,7 +145,7 @@ def test_v3_cli_resumes_interrupted_run_and_rejects_completed_resume(tmp_path: P
         env=environment(path, run_id, "interrupt"),
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=120,  # Includes instrumented CLI startup under concurrent coverage.
         check=False,
     )
     assert interrupted.returncode == CLIExitCode.FAILED, interrupted.stderr
@@ -158,7 +158,7 @@ def test_v3_cli_resumes_interrupted_run_and_rejects_completed_resume(tmp_path: P
         env=environment(path, run_id, "released"),
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=120,  # Includes instrumented CLI startup under concurrent coverage.
         check=False,
     )
     assert resumed.returncode == CLIExitCode.RELEASED, resumed.stdout + resumed.stderr
@@ -170,7 +170,7 @@ def test_v3_cli_resumes_interrupted_run_and_rejects_completed_resume(tmp_path: P
         env=environment(path, run_id, "released"),
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=120,  # Includes instrumented CLI startup under concurrent coverage.
         check=False,
     )
     assert retry.returncode == CLIExitCode.CONFIGURATION_ERROR

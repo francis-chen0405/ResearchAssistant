@@ -3,13 +3,18 @@
 import json
 from uuid import uuid5
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from researchassistant.agents.v3_model_attempt import dispatch_attempt
 from researchassistant.agents.v3_passages import frozen_request
 from researchassistant.contracts.v3_actions import Assignment
 from researchassistant.contracts.v3_common import fingerprint
-from researchassistant.contracts.v3_evidence import Attempt, Candidate, Extraction, Outcome
+from researchassistant.contracts.v3_evidence import (
+    Attempt,
+    Candidate,
+    Extraction,
+    Outcome,
+)
 from researchassistant.contracts.v3_findings import (
     FindingsResponse,
     Issue,
@@ -41,6 +46,7 @@ def parse_findings(a: Assignment, attempt: Attempt, output: BaseModel) -> Outcom
             sid = None
         try:
             optional = {}
+            contextual_in_primary = None
             for role in ("supporting", "contextual"):
                 value = data.pop(role, None)
                 if value is not None:
@@ -54,6 +60,13 @@ def parse_findings(a: Assignment, attempt: Attempt, output: BaseModel) -> Outcom
             item = Proposal.model_validate_json(json.dumps(data))
             quotes = [view.bind("primary", item.primary)]
             for q in optional.values():
+                primary_loc = quotes[0].location
+                if (
+                    q.role == "contextual"
+                    and primary_loc.start <= q.location.start < q.location.end <= primary_loc.end
+                ):
+                    contextual_in_primary = q
+                    continue
                 if any(
                     q.location.start < p.location.end and p.location.start < q.location.end
                     for p in quotes
@@ -69,6 +82,7 @@ def parse_findings(a: Assignment, attempt: Attempt, output: BaseModel) -> Outcom
                 proposition=item.proposition,
                 material=item.material,
                 pointers=item.pointers,
+                contextual_in_primary=contextual_in_primary,
                 quotes=tuple(sorted(quotes, key=lambda q: q.location.start)),
             )
             view.verify(candidate)
@@ -83,7 +97,11 @@ def parse_findings(a: Assignment, attempt: Attempt, output: BaseModel) -> Outcom
                     "outside_selection",
                     "invalid_range",
                 }
-                else "invalid_primary_or_item"
+                else (
+                    "invalid_child_schema"
+                    if isinstance(exc, ValidationError)
+                    else "unsafe_occurrence"
+                )
             )
             issues.append(Issue(index=index, reason=reason, sentence_id=sid))
             continue
@@ -119,7 +137,9 @@ def parse_findings(a: Assignment, attempt: Attempt, output: BaseModel) -> Outcom
     if (
         output.candidates
         and not accepted
-        and not any(e.reason == "missing_qualification" for e in issues)
+        and any(
+            e.reason in {"invalid_child", "invalid_range", "invalid_child_schema"} for e in issues
+        )
     ):
         return Outcome(attempt=attempt, state="invalid_output", issues=tuple(issues))
     result = Extraction(
@@ -151,7 +171,68 @@ def extract(budget: RunBudget, a: Assignment, provider: LLMProvider) -> Extracti
         )
 
         def assess(output: BaseModel, owned: Attempt = attempt) -> Outcome:
-            return parse_findings(a, owned, output)
+            outcome = parse_findings(a, owned, output)
+            child_issues = (
+                outcome.result.issues if isinstance(outcome.result, Extraction) else outcome.issues
+            )
+            repairable = any(
+                issue.reason in {"invalid_child", "invalid_range", "invalid_child_schema"}
+                for issue in child_issues
+            )
+            if owned.number == 1 and repairable and isinstance(outcome.result, Extraction):
+                return Outcome(
+                    attempt=owned,
+                    state="invalid_output",
+                    partial=outcome.result,
+                    issues=outcome.issues or outcome.result.issues,
+                )
+            if owned.number == 2:
+                prior = next(
+                    (
+                        o.partial
+                        for o in journal.read_checkpoint(budget.path, budget.run.run_id).outcomes
+                        if o.attempt.source == a.source
+                        and not o.attempt.group_id
+                        and o.attempt.number == 1
+                    ),
+                    None,
+                )
+                if prior:
+                    candidates = list(prior.candidates)
+                    ids = set(prior.finding_ids)
+                    repaired_issues = []
+                    repair_indices = {
+                        issue.index
+                        for issue in prior.issues
+                        if issue.reason
+                        in {"invalid_child", "invalid_range", "invalid_child_schema"}
+                    }
+                    if isinstance(output, FindingsResponse):
+                        for index in sorted(repair_indices):
+                            if index >= len(output.candidates):
+                                continue
+                            child = FindingsResponse(candidates=(output.candidates[index],))
+                            correction = parse_findings(a, owned, child)
+                            if isinstance(correction.result, Extraction):
+                                repaired_issues.extend(correction.result.issues)
+                                for fid, candidate in zip(
+                                    correction.result.finding_ids,
+                                    correction.result.candidates,
+                                    strict=True,
+                                ):
+                                    if fid not in ids and len(candidates) < a.finding_limit:
+                                        candidates.append(candidate)
+                                        ids.add(fid)
+                            else:
+                                repaired_issues.extend(correction.issues)
+                    merged = prior.model_copy(
+                        update={
+                            "candidates": tuple(candidates),
+                            "issues": prior.issues + tuple(repaired_issues),
+                        }
+                    )
+                    return Outcome(attempt=owned, state="completed", result=merged)
+            return outcome
 
         while True:
             try:
@@ -182,6 +263,17 @@ def extract(budget: RunBudget, a: Assignment, provider: LLMProvider) -> Extracti
             in journal.read_checkpoint(budget.path, budget.run.run_id).budget.unmeasured
         ):
             break
+    partial = next(
+        (
+            o.partial
+            for o in journal.read_checkpoint(budget.path, budget.run.run_id).outcomes
+            if o.attempt.source == a.source and not o.attempt.group_id and o.partial
+        ),
+        None,
+    )
+    if partial:
+        journal.append(budget.path, budget.run, partial, budget.clock())
+        return partial
     result = Extraction(
         source=a.source,
         assignment_sha256=fingerprint(a),

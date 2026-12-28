@@ -1,6 +1,7 @@
 """Strict product-to-V3 settings boundary; does not authorize or start work."""
 
-from decimal import Decimal
+from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from researchassistant.contracts.model_contracts import ResearchControls
@@ -26,6 +27,7 @@ from researchassistant.research.v3_settings import (
 
 # Six nominated seeds, each with up to three graph relations or resolutions.
 CITATION_REQUEST_LIMIT = 18
+FIRECRAWL_REQUEST_LIMIT = 10
 
 
 def capture_settings(config: CaptureConfig) -> tuple[V3Setting, ...]:
@@ -64,6 +66,46 @@ def firecrawl_settings(config: FirecrawlConfig) -> tuple[V3Setting, ...]:
     )
 
 
+ACADEMIC_PROVIDERS = frozenset({"ncbi", "openalex", "unpaywall", "openalex_content"})
+
+
+def academic_budgets(
+    credentials: Mapping[str, str], max_sources: int
+) -> tuple[V3ProviderBudget, ...]:
+    """Freeze free lookup limits and any explicitly authorized content allowance."""
+    budgets = [
+        V3ProviderBudget(provider="ncbi", max_requests=3 * max_sources, max_cost_usd=Decimal(0))
+    ]
+    if credentials.get("OPENALEX_API_KEY", "").strip():
+        budgets.append(
+            V3ProviderBudget(provider="openalex", max_requests=max_sources, max_cost_usd=Decimal(0))
+        )
+        raw = credentials.get("OPENALEX_CONTENT_MAX_COST_USD", "").strip()
+        if raw:
+            try:
+                cost = Decimal(raw)
+            except InvalidOperation as exc:
+                raise ValueError("Invalid OpenAlex content budget") from exc
+            if not cost.is_finite() or cost < 0:
+                raise ValueError("Invalid OpenAlex content budget")
+            count = int(min(Decimal(max_sources * 2) * Decimal("0.01"), cost) / Decimal("0.01"))
+            if count:
+                budgets.append(
+                    V3ProviderBudget(
+                        provider="openalex_content",
+                        max_requests=count,
+                        max_cost_usd=Decimal("0.01") * count,
+                    )
+                )
+    if credentials.get("UNPAYWALL_EMAIL", "").strip():
+        budgets.append(
+            V3ProviderBudget(
+                provider="unpaywall", max_requests=max_sources, max_cost_usd=Decimal(0)
+            )
+        )
+    return tuple(sorted(budgets, key=lambda b: b.provider))
+
+
 def compose_product_v3_settings(
     *,
     directions: ResearchDirections,
@@ -96,8 +138,18 @@ def compose_product_v3_settings(
         mode="json"
     ):
         raise ValueError("saved stage models differ from factory routes")
-    if {budget.provider for budget in acquisition_budgets} != {capture.provider_name}:
-        raise ValueError("acquisition budget must cover exactly the capture provider")
+    names = {budget.provider for budget in acquisition_budgets}
+    if capture.provider_name not in names or names - {capture.provider_name} - ACADEMIC_PROVIDERS:
+        raise ValueError("unsupported acquisition budget")
+    for budget in acquisition_budgets:
+        if budget.provider in ACADEMIC_PROVIDERS:
+            expected = (
+                Decimal("0.01") * budget.max_requests
+                if budget.provider == "openalex_content"
+                else Decimal(0)
+            )
+            if budget.max_cost_usd != expected:
+                raise ValueError("academic acquisition budget differs from its request price")
     permissions, citation_flags = citation_permissions(preferences, allow_storage=frozenset())
     if any(not METHODS[name].available for name in permissions.citation_providers):
         raise ValueError("citation provider is unavailable")
@@ -124,7 +176,11 @@ def compose_product_v3_settings(
         ):
             raise ValueError("Firecrawl budget requires its configured acquisition adapter")
         acquisition_budgets += (
-            V3ProviderBudget(provider="firecrawl", max_requests=1, max_cost_usd=firecrawl_cost),
+            V3ProviderBudget(
+                provider="firecrawl",
+                max_requests=FIRECRAWL_REQUEST_LIMIT,
+                max_cost_usd=firecrawl_cost,
+            ),
         )
         extra_settings = firecrawl_settings(firecrawl)
     elif firecrawl is not None or bundle.firecrawl is not None:

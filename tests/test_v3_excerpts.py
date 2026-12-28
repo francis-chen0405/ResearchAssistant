@@ -35,6 +35,7 @@ def test_brave_untrusted_html_dedup_and_receipt() -> None:
     ("provider", "body", "text"),
     [
         ("serper", {"organic": [{"link": "u", "snippet": "text"}]}, "text"),
+        ("serper_scholar", {"organic": [{"link": "u", "snippet": "text"}]}, "text"),
         ("serpsearch", {"organic_results": [{"url": "u", "description": "text"}]}, "text"),
         ("exa", {"results": [{"url": "u", "highlights": ["x" * 600]}]}, "x" * 500),
         ("openalex", {"results": [{"id": "u", "abstract_inverted_index": {"text": [0]}}]}, "text"),
@@ -98,3 +99,75 @@ def test_bounded_unicode_and_unavailable_fields() -> None:
     assert missing.description is None and missing.abstract is None and missing.extras == ()
     ordinary = parse("brave", raw, include_extras=False).records[0]
     assert ordinary.description == "ordinary" and ordinary.extras == ()
+
+
+def test_exa_publication_highlights_and_metadata_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    from researchassistant.contracts.search import SearchRequest
+    from researchassistant.providers import exa
+    from researchassistant.providers.config import ExaConfig
+
+    sent: list[dict[str, object]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "url": "https://example.org/paper",
+                        "title": "Study",
+                        "highlights": ["<b>Findings</b> from a trial", "Findings from a trial"],
+                    }
+                ],
+                "costDollars": {"total": 0.007},
+            },
+        )
+
+    monkeypatch.setattr(
+        exa,
+        "compiled_parameters",
+        lambda *args, **kwargs: {
+            "query": "trial evidence",
+            "type": "auto",
+            "numResults": 10,
+            "category": "publication",
+        },
+    )
+    adapter = exa.ExaSearchAdapter(
+        ExaConfig(api_key="test"),
+        client=httpx.Client(base_url="https://api.exa.ai", transport=httpx.MockTransport(handle)),
+    )
+    request = SearchRequest(query_text="trial evidence", limit=10)
+    monkeypatch.setattr(
+        exa,
+        "scoped_optional_fields",
+        lambda _: optional_request_fields(
+            "exa", enabled=True, capability_verified=True, price_verified=True
+        ),
+    )
+    adapter.search(request)
+    assert sent[0]["category"] == "publication"
+    assert sent[0]["contents"] == {"highlights": {"maxCharacters": 500}}
+    receipt = parse_excerpts(
+        "exa",
+        json.dumps(
+            {
+                "results": [
+                    {
+                        "url": "https://example.org/paper",
+                        "highlights": ["<b>Findings</b> from a trial", "Findings from a trial"],
+                    }
+                ]
+            }
+        ).encode(),
+        query="trial evidence",
+        lane="support",
+        depth=10,
+    )
+    assert receipt.records[0].extras == ("Findings from a trial",)
+    monkeypatch.setattr(exa, "scoped_optional_fields", lambda _: {})
+    adapter.search(request)
+    assert sent[1]["category"] == "publication" and "contents" not in sent[1]

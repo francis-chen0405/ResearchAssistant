@@ -39,11 +39,14 @@ def build_director_view(
     previous_sources: tuple[UUID, ...] = (),
     max_bytes: int = MAX_VIEW_BYTES,
 ) -> DirectorView:
+    from researchassistant.storage.v3_projection import validated
+
+    verified = {r.item.finding_id for r in validated(checkpoint).evidence}
     observations = []
     failures = []
     for settlement in checkpoint.settlements:
         for item in settlement.items:
-            if isinstance(item, Admission):
+            if isinstance(item, Admission) and item.finding_id in verified:
                 a = item.assessment
                 observations.append(
                     DirectorObservation(
@@ -53,6 +56,10 @@ def build_director_view(
                         relationship=a.relationship,
                         limitations=a.limitations,
                         score=a.axes.relevance,
+                        claim_fit=a.review.claim_fit if a.review else None,
+                        quality=a.axes.evidence_quality,
+                        directness=a.axes.directness,
+                        entailment=a.axes.entailment,
                         new=settlement.group.source.source_id not in previous_sources,
                     )
                 )

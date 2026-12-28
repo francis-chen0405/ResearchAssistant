@@ -12,14 +12,20 @@ from researchassistant.agents.v3_passages import extraction_request
 from researchassistant.agents.v3_search import Capacity, providers
 from researchassistant.contracts.v3_actions import SourceRef
 from researchassistant.contracts.v3_common import digest
-from researchassistant.contracts.v3_director import Opportunities
+from researchassistant.contracts.v3_director import (
+    Invalidation,
+    Opportunities,
+    ReviewIntent,
+    ReviewResult,
+)
 from researchassistant.contracts.v3_transition import (
     ActionDone,
     OpenRound,
     RoundSettled,
+    SearchIntentRecord,
 )
 from researchassistant.providers.v3_admission import Estimates, RunBudget
-from researchassistant.providers.v3_budget import ServiceBound, Work
+from researchassistant.providers.v3_budget import BudgetHold, ServiceBound, Work
 from researchassistant.providers.v3_forecast import RequestBound
 from researchassistant.storage.v3_checkpoint import Checkpoint
 from researchassistant.storage.v3_transitions import remaining_gaps
@@ -258,6 +264,86 @@ def downstream_path_available(budget: RunBudget, cp: Checkpoint, minimum: Capaci
     return downstream_blocker(budget, cp, minimum) is None
 
 
+def authorized_path_hold(cp: Checkpoint, n: int) -> BudgetHold | None:
+    """Find only the complete next-round path belonging to the live authorization."""
+    latest = next(
+        (r for r in reversed(cp.reviews) if isinstance(r, ReviewIntent | ReviewResult)),
+        None,
+    )
+    if not isinstance(latest, ReviewResult) or not latest.authorization:
+        return None
+    auth = latest.authorization
+    if (
+        auth.run != cp.identity.ref
+        or auth.origin_round + 1 != n
+        or auth.decision.intent not in {"broad", "targeted"}
+        or any(isinstance(r, Invalidation) and r.review_id == auth.review_id for r in cp.reviews)
+    ):
+        return None
+    owner = uuid5(auth.review_id, "search")
+    intent = next(
+        (
+            e
+            for e in cp.rounds
+            if isinstance(e, SearchIntentRecord)
+            and e.review_id == auth.review_id
+            and e.owner == owner
+            and e.brief.round_number == n
+        ),
+        None,
+    )
+    if intent is None:
+        return None
+    final_id = uuid5(cp.identity.run_id, f"round/{n}")
+    provisional_id = uuid5(owner, "minimum")
+    for hold in cp.budget.holds:
+        if hold.run != cp.identity.ref or hold.plan_id not in {
+            final_id,
+            provisional_id,
+        }:
+            continue
+        works = tuple(q.work for q in hold.quotes)
+        if any(w.round_number != n for w in works):
+            continue
+        pages = tuple(w for w in works if w.stage == "page")
+        scouts = tuple(w for w in works if w.stage == "scout")
+        captures = tuple(w for w in works if w.stage == "capture")
+        extraction = tuple(w for w in works if w.stage == "extractor")
+        analysis = tuple(w for w in works if w.stage == "analyst")
+        page_owners = tuple(dict.fromkeys(w.owner for w in pages))
+        source = uuid5(hold.plan_id, "source")
+        if (
+            not page_owners
+            or (hold.plan_id == provisional_id and page_owners != (provisional_id,))
+            or tuple(w.owner for w in scouts) != page_owners
+            or len(captures) != 1
+            or captures[0].owner != page_owners[0]
+            or len(extraction) != 1
+            or extraction[0].owner != source
+            or len(analysis) != 1
+            or analysis[0].owner != source
+            or any(
+                w.stage
+                not in {
+                    "page",
+                    "scout",
+                    "capture",
+                    "extractor",
+                    "analyst",
+                    "search_agent",
+                }
+                for w in works
+            )
+            or any(
+                w.stage == "search_agent" and (hold.plan_id != provisional_id or w.owner != owner)
+                for w in works
+            )
+        ):
+            continue
+        return hold
+    return None
+
+
 def downstream_blocker(budget: RunBudget, cp: Checkpoint, minimum: Capacity) -> str | None:
     """Non-authorizing minimum-path check against the serialized live ledger.
 
@@ -272,8 +358,20 @@ def downstream_blocker(budget: RunBudget, cp: Checkpoint, minimum: Capacity) -> 
     blocker = "search providers"
     n = minimum.scout.round_number
     with budget._transaction() as (conn, replay):
+        live = replay.checkpoint()
+        if replay.budget.unknown:
+            return "unresolved transport"
+        hold = authorized_path_hold(live, n)
+        if hold:
+            # The actual path is already protected. Check its remaining slots
+            # with exactly those slots credited once, without adding a second
+            # hypothetical path. Converted slots remain committed or spent.
+            shortfall = replay.budget.check(
+                hold.quotes, converting=tuple(q.work.key for q in hold.quotes)
+            )
+            return shortfall.resource if shortfall else None
         estimates = Estimates(conn)
-        for provider in providers(replay.checkpoint()):
+        for provider in providers(live):
             owner = uuid5(budget.run.run_id, f"capacity/{n}/page/{provider.value}")
             cost = request_cost(provider, 1)
             bound = ServiceBound(
@@ -287,7 +385,13 @@ def downstream_blocker(budget: RunBudget, cp: Checkpoint, minimum: Capacity) -> 
                 Work(owner=owner, round_number=n, stage="page", index=i, bound=bound)
                 for i in range(2 if provider == DiscoveryProvider.PUBMED else 1)
             )
-            steps = (*pages, minimum.scout, minimum.capture, minimum.extraction, minimum.analysis)
+            steps = (
+                *pages,
+                minimum.scout,
+                minimum.capture,
+                minimum.extraction,
+                minimum.analysis,
+            )
             for work in steps:
                 replay.budget.validate(work)
             shortfall = replay.budget.check(tuple(estimates.quote(work) for work in steps))

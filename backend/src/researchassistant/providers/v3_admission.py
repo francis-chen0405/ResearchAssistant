@@ -22,7 +22,7 @@ from researchassistant.contracts.v3_common import IncompatibleRun, V3Model, dige
 from researchassistant.contracts.v3_evidence import Attempt, Outcome
 from researchassistant.contracts.v3_run import V3Run
 from researchassistant.providers.acquisition import CaptureControls, capture_controls
-from researchassistant.providers.llm import LLMProvider, LLMRequest
+from researchassistant.providers.llm import LLMProvider, LLMRequest, LLMStage
 from researchassistant.providers.mimo import MimoFailureCode, MimoProviderError
 from researchassistant.providers.model_choices import v3_option_for, v3_stage_key
 from researchassistant.providers.run_scheduler import RunScheduler
@@ -40,6 +40,7 @@ from researchassistant.providers.v3_budget import (
     Shortfall,
     Work,
 )
+from researchassistant.providers.v3_final_binding import request_final_binding
 from researchassistant.providers.v3_forecast import (
     ForecastIdentity,
     ForecastObservation,
@@ -85,9 +86,20 @@ class AdmissionDenied(RuntimeError):
         )
 
 
+def _explicit_rejection(exc: Exception) -> bool:
+    return isinstance(exc, MimoProviderError) and (
+        (exc.code == MimoFailureCode.RATE_LIMIT and exc.http_status == 429)
+        or (exc.code == MimoFailureCode.AUTHENTICATION and exc.http_status in {401, 403})
+    )
+
+
 def _failure_state(
     exc: Exception, has_usage: bool
 ) -> Literal["invalid_output", "pre_dispatch_failure", "unknown"]:
+    # An explicit rejection is terminal, but its full reservation is retained.
+    # It must never be treated as proof of an unbilled transport.
+    if _explicit_rejection(exc):
+        return "pre_dispatch_failure"
     # Only a measured, repairable response can open an identical-input retry.
     if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)) or (
         isinstance(exc, MimoProviderError)
@@ -103,7 +115,6 @@ def _failure_state(
     if (
         isinstance(exc, MimoProviderError)
         and exc.retryable
-        and has_usage
         and exc.code
         in {
             MimoFailureCode.MALFORMED_JSON,
@@ -193,7 +204,9 @@ class RunBudget:
             round_number=round_number,
             index=index,
             number=number,
-            prompt_sha256=digest(
+            prompt_sha256=request_final_binding(request)
+            if request.stage in {LLMStage.SYNTHESIZER, LLMStage.REVIEWER}
+            else digest(
                 f"{request.prompt.version}/{request.prompt.sha256}/"
                 f"{request.requested_output_type.__name__}"
             ),
@@ -468,7 +481,9 @@ class RunBudget:
                             if state == "invalid_output"
                             else None,
                             no_dispatch_charge=True
-                            if state == "pre_dispatch_failure" and usage is None
+                            if state == "pre_dispatch_failure"
+                            and usage is None
+                            and not _explicit_rejection(exc)
                             else None,
                             usage=usage,
                             outcome=Outcome(attempt=attempt, state=state) if attempt else None,
@@ -516,7 +531,7 @@ class RunBudget:
         """Reprice one actual request after service and transport capacity are available."""
         if not isinstance(work.bound, ServiceBound):
             raise ValueError("expected service request")
-        prefix = "capture" if work.stage == "capture" else "provider"
+        prefix = "capture" if work.stage in {"capture", "resolve"} else "provider"
         key = f"{prefix}:{work.bound.provider}"
         with self.scheduler.service_slot(key, lambda: None):
             # Explicit acquisition is important: Semaphore.__enter__ bypasses
@@ -526,10 +541,12 @@ class RunBudget:
                 transport_slots=self.scheduler.transport_slots,
                 browser_slots=self._browser_slots,
                 check_cancelled=self.scheduler.check_cancelled,
-                browser_waiting=lambda _: self.scheduler.notify(),
+                browser_waiting=self.scheduler.browser_waiting,
             )
             with (
-                capture_controls(controls) if work.stage == "capture" else controls.transport_slot()
+                capture_controls(controls)
+                if work.stage in {"capture", "resolve"}
+                else controls.transport_slot()
             ):
                 self.scheduler.check_cancelled()
                 bound = ServiceBound.model_validate(concrete())

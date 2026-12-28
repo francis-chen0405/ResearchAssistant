@@ -79,6 +79,7 @@ class ConfigurationCheckInput(StrictModel):
     use_pubmed: bool = False
     use_brave: bool = False
     use_serper: bool = False
+    use_serper_scholar: bool = False
 
 
 class ConnectionCheckInput(StrictModel):
@@ -168,6 +169,7 @@ class ResearchStartInput(StrictModel):
     use_pubmed: bool = False
     use_brave: bool = False
     use_serper: bool = False
+    use_serper_scholar: bool = False
     use_crossref: bool = False
     provider_request_limits: ProviderRequestLimits = Field(default_factory=dict)
     metadata_depth: Literal[10, 20, 30, 50] = 30

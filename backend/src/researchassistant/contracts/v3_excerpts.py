@@ -10,7 +10,7 @@ from pydantic import Field, model_validator
 from researchassistant.contracts.v3_common import Digest, V3Model
 
 ExcerptStatus = Literal["ok", "empty", "malformed", "failure"]
-Provider = Literal["exa", "brave", "serper", "serpsearch", "pubmed", "openalex"]
+Provider = Literal["exa", "brave", "serper", "serper_scholar", "serpsearch", "pubmed", "openalex"]
 BoundedText = Annotated[str, Field(min_length=1, max_length=2000)]
 
 

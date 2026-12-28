@@ -97,7 +97,8 @@ def trigger(
     ):
         return None
     changed = not previous or previous.material != material
-    if previous and not changed and previous.opportunity == fingerprint(current):
+    first_five = len(sources) >= 5 and (not previous or len(previous.sources) < 5)
+    if previous and not changed and previous.opportunity == fingerprint(current) and not first_five:
         return None
     if current.ambiguous and not valid:
         return "ambiguity"
@@ -116,7 +117,10 @@ def trigger(
         return "depletion"
     if invoked and (now - invoked).total_seconds() < 20:
         return None
-    if not previous and len(sources) >= 5:
+    # An earlier depletion or ambiguity review must not hide the first
+    # five-source milestone. Subsequent routine reviews use the eight-source
+    # increment from the latest review.
+    if first_five:
         return "five"
     if previous and changed and len(set(sources) - set(previous.sources)) >= 8:
         return "eight_material"
@@ -126,10 +130,8 @@ def trigger(
 def rejection(
     cp: Checkpoint, current: Opportunities, authorization: Authorization
 ) -> Failure | None:
-    if not current.affordable or any(
-        cp.budget.balance("model/" + key).remaining + cp.budget.balance("model/" + key).held <= 0
-        for key in ("calls", "usd", "tokens")
-    ):
+    # The frontier owner checks the complete path, including its own reservation.
+    if not current.affordable:
         return "budget"
     decision = authorization.decision
     if (
@@ -292,6 +294,7 @@ class Director:
                 # unsuccessful review or occupying a model slot.
                 return None
             intent = ReviewIntent(
+                policy="researchassistant-director-v2",
                 review_id=review_id,
                 sequence=len(intents) + 1,
                 queued_at=self.budget.clock(),
@@ -306,14 +309,14 @@ class Director:
         self.running.add_done_callback(lambda _: self.budget.scheduler.notify())
         return self.running
 
-    def request(self, owner: UUID, data: Briefing) -> LLMRequest:
+    def request(self, owner: UUID, data: Briefing, *, legacy: bool = False) -> LLMRequest:
         return strategy_request(
             self.budget,
             owner,
             data,
             DirectorDecision,
             LLMStage.GAP_ANALYSIS,
-            "v3_director_v1.md",
+            "v3_director_v1.md" if legacy else "v3_director_v2.md",
         )
 
     def _review(self, intent: ReviewIntent, start: float) -> ReviewResult:
@@ -325,15 +328,13 @@ class Director:
             cp = self.checkpoint()
             current = self.opportunities(cp)
             if not current.affordable:
-                raise UnaffordableReview
+                raise UnaffordableReview(current.blocked_resource)
             if (
                 any(isinstance(e, Stopping) for e in cp.rounds)
                 or not current.productive
                 or current.round_number != data.round_number
-                or (
-                    data.gap_ids
-                    and not set(data.gap_ids).intersection(set(open_gaps(cp)) - set(current.closed))
-                )
+                or material_key(cp) != intent.material
+                or not set(data.gap_ids) <= set(open_gaps(cp)) - set(current.closed)
             ):
                 raise StaleReview
             if not any(isinstance(e, Invocation) and e.review_id == rid for e in cp.reviews):
@@ -355,6 +356,15 @@ class Director:
                 decision.override_id and decision.override_id not in data.eligible_ids
             ):
                 raise ValueError("unsupplied objective or override")
+            observations = {o.finding_id for o in data.view.observations}
+            gaps = {g.gap_id: g for g in data.view.gaps}
+            if any(
+                j.gap_id not in gaps
+                or j.component != gaps[j.gap_id].unsupported_component
+                or not set(j.finding_ids) <= observations
+                for j in decision.gap_judgments
+            ):
+                raise ValueError("unsupplied gap judgment or finding")
             if decision.extension and not decision.override_id:
                 raise ValueError("extension requires an eligible action")
             extension_kind = next(
@@ -373,7 +383,9 @@ class Director:
             decision = DirectorDecision.model_validate(
                 strategy_attempt(
                     self.budget,
-                    self.request(rid, data),
+                    self.request(
+                        rid, data, legacy=intent.policy == "researchassistant-director-v1"
+                    ),
                     self.provider,
                     owner=rid,
                     round_number=data.round_number,
@@ -401,9 +413,12 @@ class Director:
                 priority=choice,
             )
             reason = rejection(cp, current, auth)
+            if reason == "budget":
+                self.blocked_resource = current.blocked_resource
         except V2CancellationRequested:
             reason = "cancelled"
-        except UnaffordableReview:
+        except UnaffordableReview as exc:
+            self.blocked_resource = exc.resource
             reason = "budget"
         except StaleReview:
             reason = "stale"
@@ -427,4 +442,6 @@ class StaleReview(Exception):
 
 
 class UnaffordableReview(Exception):
-    pass
+    def __init__(self, resource: str | None) -> None:
+        self.resource = resource
+        super().__init__(resource)

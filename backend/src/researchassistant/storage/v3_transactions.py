@@ -413,7 +413,7 @@ def _publish(
             "SELECT 1 FROM run_cancellations WHERE run_id=?", (replay.owner,)
         ).fetchone()
     ):
-        raise V2CancellationRequested("cancelled before V3 admission")
+        raise V2CancellationRequested("cancellation requested before V3 admission")
     _require_aware_datetime(created_at, "created_at")
     contract = EVENT_TYPES.get(type(event).__name__)
     if type(event) is not contract:
@@ -429,6 +429,14 @@ def _publish(
         if row["payload_json"] != payload:
             raise ValueError("contradictory V3 checkpoint")
         return Receipt(revision=row["revision"], inserted=False)
+    from researchassistant.contracts.v3_evidence import FinalOrder
+
+    if (
+        isinstance(value, FinalOrder)
+        and value.publication
+        and value.publication.policy == "researchassistant-v3-release-v1"
+    ):
+        raise ValueError("historical publications are read-only")
     counts = {table: len(replay.rows[table]) for table in _PROJECTIONS}
     replay.apply(value)
     conn.execute(

@@ -32,7 +32,7 @@ export function RetrievalOptions({
         ? "Use local semantic and keyword retrieval when available."
         : "Use local keyword retrieval."}</small>
       <label>
-        <span>Firecrawl maximum estimated cost (USD)</span>
+        <span>Firecrawl estimated budget per run (USD)</span>
         <input
           type="text"
           inputMode="decimal"
@@ -41,8 +41,8 @@ export function RetrievalOptions({
           onChange={(event) => onSettings({ ...settings, firecrawlMaxCostUsd: event.target.value })}
         />
       </label>
-      <small>Zero disables paid fallback. A positive amount permits one fallback request
-        using your saved Firecrawl key. Enter a conservative estimate of its maximum charge.</small>
+      <small>Zero disables paid fallback. A positive budget allows up to 10 requests per run.
+        Each request reserves one tenth of your estimate. Actual charges may vary.</small>
       <fieldset disabled={disabled || !settings.seedExpansionEnabled}>
         <legend>Citation providers</legend>
         {!settings.seedExpansionEnabled && <p>Enable citation expansion to change these permissions.</p>}

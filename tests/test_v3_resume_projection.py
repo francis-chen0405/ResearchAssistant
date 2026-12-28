@@ -33,9 +33,18 @@ def test_resume_projection_preserves_saved_inputs() -> None:
     assert resume.max_tokens == saved.round_limits.model_tokens_per_run
     assert resume.max_llm_calls == saved.round_limits.physical_calls_per_run
     assert resume.max_cost_usd == saved.budgets.max_model_cost_usd
-    assert {route.stage: route.choice for route in saved.routes} == resume.stage_models.model_dump(
-        mode="json"
+    choices = {route.stage: route.choice for route in saved.routes}
+    selected = resume.stage_models.model_dump(mode="json")
+    assert {stage: choices[stage] for stage in selected} == selected
+    assert choices["synthesizer"] == selected["analyst"]
+    assert choices["reviewer"] == selected["research_director"]
+    changed = tuple(
+        route.model_copy(update={"choice": selected["scout"]})
+        if route.stage == "synthesizer"
+        else route
+        for route in saved.routes
     )
+    assert _v3_resume_settings(saved.model_copy(update={"routes": changed})) is None
 
 
 def test_resume_projection_does_not_invent_missing_or_unsupported_settings() -> None:

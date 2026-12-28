@@ -4,7 +4,8 @@ from typing import Literal
 from uuid import UUID
 
 from researchassistant.contracts.research_discovery import ScoutBatch
-from researchassistant.contracts.v3_common import V3Model
+from researchassistant.contracts.v3_capture import UnusableCapture
+from researchassistant.contracts.v3_common import V3Model, fingerprint
 from researchassistant.contracts.v3_evidence import display_ratio
 from researchassistant.contracts.v3_pursuit import Target
 from researchassistant.contracts.v3_transition import ActionDone
@@ -76,6 +77,46 @@ def _safe_url(value: str) -> str | None:
         return Target(url=value).location
     except ValueError:
         return None
+
+
+def unusable_captures(state: Checkpoint) -> tuple[UnusableCapture, ...]:
+    """Read only typed, settled capture diagnostics from the journal."""
+    capture_ids = {s.physical_id for s in state.budget.starts if s.quote.work.stage == "capture"}
+    receipts = []
+    for finish in state.budget.finishes:
+        if (
+            finish.physical_id not in capture_ids
+            or finish.state != "failed"
+            or not finish.result_json
+        ):
+            continue
+        try:
+            receipts.append(UnusableCapture.model_validate_json(finish.result_json))
+        except ValueError:
+            continue
+    return tuple(receipts)
+
+
+def capture_diagnostics(state: Checkpoint) -> dict[str, str]:
+    successful = {
+        url
+        for f in state.budget.finishes
+        if f.capture and (url := _safe_url(f.capture.request.url))
+    }
+    reasons = {
+        url: receipt.code
+        for receipt in unusable_captures(state)
+        if (url := _safe_url(receipt.request.url)) and url not in successful
+    }
+    releases = {
+        r.evidence_sha256: r.detail or "no_useful_passage" for r in state.budget.no_passage_releases
+    }
+    if releases:
+        for finish in state.budget.finishes:
+            if finish.capture and fingerprint(finish) in releases:
+                if url := _safe_url(finish.capture.request.url):
+                    reasons[url] = releases[fingerprint(finish)]
+    return reasons
 
 
 def screening(state: Checkpoint) -> dict[UUID, str]:
@@ -217,6 +258,7 @@ def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
         )
     targets = [target for plan in state.discovery for _, target in plan.targets]
     targets.extend(p.target for p in state.pursuits)
+    capture_reasons = capture_diagnostics(state)
 
     # Redirects retain their original discovery identity and bibliographic metadata.
     origins = {
@@ -279,13 +321,15 @@ def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
                     if pursuit.target.location in captured
                     else "capture_pending"
                 )
+            capture_reason = capture_reasons.get(pursuit.target.location)
             result.append(
                 V3Row(
-                    section="trail" if inactive else "promising",
+                    section="trail" if inactive or capture_reason else "promising",
                     work_id=pursuit.work_id,
                     title=pursuit.target.title,
                     url=pursuit.target.location,
                     status=status,
+                    reason=capture_reason,
                 )
             )
         elif pursuit.status != "accepted":
@@ -326,14 +370,16 @@ def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
                     status = "extraction_pending" if url and url in captured else "capture_pending"
             elif decision == "retrieve":
                 status = dispositions.get(plan.owner, "not_selected")
+            capture_reason = capture_reasons.get(url) if url else None
             result.append(
                 V3Row(
-                    section="promising" if active else "trail",
+                    section="promising" if active and not capture_reason else "trail",
                     work_id=rank.work_key,
                     title=target.title if target else None,
                     date=str(target.year) if target and target.year else None,
                     url=url,
                     status=status,
+                    reason=capture_reason,
                 )
             )
     for settlement in state.settlements:

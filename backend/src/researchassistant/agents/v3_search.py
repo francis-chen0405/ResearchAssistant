@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
+from collections import Counter, defaultdict
+from decimal import Decimal
 from uuid import UUID, uuid5
 
 from pydantic import BaseModel, Field
@@ -45,9 +46,15 @@ from researchassistant.contracts.search import (
     metadata_page_size,
 )
 from researchassistant.contracts.v3_actions import Action, Gap, Proposal
-from researchassistant.contracts.v3_common import IncompatibleRun, V3Model, digest, fingerprint
+from researchassistant.contracts.v3_common import (
+    IncompatibleRun,
+    V3Model,
+    digest,
+    fingerprint,
+)
 from researchassistant.contracts.v3_director import Authorization
 from researchassistant.contracts.v3_transition import (
+    DiscoveryQuotaSkip,
     OpenRound,
     SearchAction,
     SearchAnswer,
@@ -132,7 +139,8 @@ def _bounded_initial_focus(
     if len(claim) <= 500 or any(
         item.dimension == effect
         and re.search(
-            r"(?<!\w)" + re.escape(item.claim_component.casefold()) + r"(?!\w)", claim.casefold()
+            r"(?<!\w)" + re.escape(item.claim_component.casefold()) + r"(?!\w)",
+            claim.casefold(),
         )
         for item in response.claim_coverage_focus
     ):
@@ -251,6 +259,73 @@ def mode(b: RunBudget, p: DiscoveryProvider) -> str:
     return next(s.mode for s in b.run.settings.providers if s.provider == p.value)
 
 
+def _joint_discovery(cp: Checkpoint) -> bool:
+    return any(
+        s.name == "discovery.collection_v1" and s.value is True
+        for s in cp.identity.settings.ranking
+    )
+
+
+def _initial_discovery_order(
+    plans: tuple[V2CompiledQueryAction, ...], claim: str
+) -> tuple[V2CompiledQueryAction, ...]:
+    """Order distinct first-pass jobs per direction, with fallback providers last."""
+    biomedical = bool(
+        re.search(
+            r"\b(clinical|patient|disease|health|medical|medicine|drug|treatment|therapy|"
+            r"cancer|biolog\w*|infection|vaccine|mortality|epidemiolog\w*)\b",
+            claim,
+            re.I,
+        )
+    )
+    technical = bool(
+        re.search(
+            r"\b(ai|artificial intelligence|machine learning|comput\w*|algorithm\w*|"
+            r"cyber\w*|neural|software|quantum|robot\w*|model\w*)\b",
+            claim,
+            re.I,
+        )
+    )
+    lanes: dict[ResearchDirection, list[tuple[int, int, V2CompiledQueryAction]]] = {}
+    for index, compiled in enumerate(plans):
+        q = compiled.conceptual_query
+        provider = q.provider
+        if provider is DiscoveryProvider.EXA:
+            priority = 0 if q.identity_key.endswith("/direct_evidence") else 2
+        elif provider is DiscoveryProvider.OPENALEX:
+            priority = 1
+        elif provider is DiscoveryProvider.SERPER_SCHOLAR:
+            priority = 3
+        elif provider is DiscoveryProvider.PUBMED:
+            if not biomedical and len({p.conceptual_query.provider for p in plans}) > 1:
+                continue
+            priority = 3
+        elif provider is DiscoveryProvider.ARXIV:
+            if not technical and len({p.conceptual_query.provider for p in plans}) > 1:
+                continue
+            priority = 3
+        else:
+            priority = 4
+        lanes.setdefault(q.direction, []).append((priority, index, compiled))
+    selected = {}
+    for direction, candidates in lanes.items():
+        counts: Counter[DiscoveryProvider] = Counter()
+        jobs = []
+        for _, _, compiled in sorted(candidates, key=lambda x: x[:2]):
+            p = compiled.conceptual_query.provider
+            if counts[p] >= (2 if p is DiscoveryProvider.EXA else 1):
+                continue
+            counts[p] += 1
+            jobs.append(compiled)
+        selected[direction] = jobs
+    return tuple(
+        jobs[i]
+        for i in range(max(map(len, selected.values()), default=0))
+        for jobs in selected.values()
+        if i < len(jobs)
+    )
+
+
 def page_request(s: SearchAction) -> SearchRequest:
     c = s.compiled
     p = c.conceptual_query.provider
@@ -263,6 +338,7 @@ def page_request(s: SearchAction) -> SearchRequest:
             DiscoveryProvider.OPENALEX,
             DiscoveryProvider.ARXIV,
             DiscoveryProvider.PUBMED,
+            DiscoveryProvider.SERPER_SCHOLAR,
         }
         else SearchIntent.BROAD_WEB,
         semantic=c.mode == "semantic",
@@ -517,11 +593,16 @@ def transition(
     cp = d.checkpoint()
     prior = [s.compiled for o in opened for s in o.searches]
 
+    joint = _joint_discovery(cp)
+
     def keys(c: V2CompiledQueryAction) -> tuple[object, ...]:
         q = c.conceptual_query
+        category = (
+            tuple((p.name, p.value) for p in c.parameters if p.name == "category") if joint else ()
+        )
         return (
-            (q.provider, c.query_text.casefold()),
-            (q.provider, conceptual_signature(q, c.mode)),
+            (q.provider, c.query_text.casefold(), category),
+            (q.provider, conceptual_signature(q, c.mode), category),
         )
 
     seen = {k for c in prior for k in keys(c)}
@@ -529,6 +610,12 @@ def transition(
     searches = []
     pages = []
     limits = b.run.settings.round_limits
+    if n == 1 and joint:
+        plans = _initial_discovery_order(plans, b.run.raw_claim)
+    planned_calls: Counter[DiscoveryProvider] = Counter()
+    planned_usd: dict[DiscoveryProvider, Decimal] = defaultdict(Decimal)
+    quota_skips: dict[tuple[DiscoveryProvider, ResearchDirection], DiscoveryQuotaSkip] = {}
+    holding = any(h.plan_id == plan_id for h in cp.budget.holds)
     remaining = min(
         limits.raw_per_round,
         limits.raw_per_run - sum(s.limit for o in opened for s in o.searches),
@@ -538,6 +625,14 @@ def transition(
         lane = q.direction, q.provider
         if not remaining or seen.intersection(keys(c)):
             continue
+        if n == 1 and joint:
+            if (
+                sum(count for (direction, _), count in lanes.items() if direction == q.direction)
+                >= 4
+            ):
+                continue
+            if lanes[lane] >= (2 if q.provider is DiscoveryProvider.EXA else 1):
+                continue
         if n >= 4 and (
             lanes[lane] >= 2 or (not lanes[lane] and sum(k[0] == q.direction for k in lanes) >= 2)
         ):
@@ -545,6 +640,8 @@ def transition(
         if q.provider not in providers(cp) and not any(
             h.plan_id == plan_id for h in cp.budget.holds
         ):
+            if joint:
+                quota_skips[lane] = DiscoveryQuotaSkip(provider=q.provider, direction=q.direction)
             continue
         limit = min(
             remaining,
@@ -552,6 +649,18 @@ def transition(
             metadata_page_size(c),
             25 if q.provider == DiscoveryProvider.EXA else 50,
         )
+        if n == 1 and joint:
+            limit = min(limit, 10)
+        calls = 2 if q.provider is DiscoveryProvider.PUBMED else 1
+        if joint and not holding:
+            if (
+                planned_calls[q.provider] + calls
+                > cp.budget.balance(f"provider/{q.provider.value}/calls").remaining
+                or planned_usd[q.provider] + request_cost(q.provider, limit)
+                > cp.budget.balance(f"provider/{q.provider.value}/usd").remaining
+            ):
+                quota_skips[lane] = DiscoveryQuotaSkip(provider=q.provider, direction=q.direction)
+                continue
         # A smaller first page may be the only useful choice at the current provider balance.
         if q.provider == DiscoveryProvider.EXA and not any(
             h.plan_id == plan_id for h in cp.budget.holds
@@ -581,6 +690,8 @@ def transition(
         searches.append(search)
         remaining -= limit
         lanes[lane] += 1
+        planned_calls[q.provider] += calls
+        planned_usd[q.provider] += request_cost(q.provider, limit)
         seen.update(keys(c))
     if not searches:
         raise Unavailable("no_path")
@@ -603,6 +714,7 @@ def transition(
             review_id=auth.review_id if auth else None,
             plan_id=plan_id,
             searches=tuple(s for s in searches if s.action.action_id in accepted),
+            quota_skips=tuple(quota_skips.values()),
         )
         journal.publish(conn, replay, result, b.clock())
         for s in result.searches:

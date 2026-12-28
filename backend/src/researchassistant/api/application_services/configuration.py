@@ -50,6 +50,7 @@ def _selected_discovery_providers(
     use_pubmed: bool,
     use_brave: bool = False,
     use_serper: bool = False,
+    use_serper_scholar: bool = False,
 ) -> tuple[DiscoveryProvider, ...]:
     """Resolve website provider switches in the canonical provider order."""
     return tuple(
@@ -61,6 +62,7 @@ def _selected_discovery_providers(
             (DiscoveryProvider.ARXIV, use_arxiv),
             (DiscoveryProvider.PUBMED, use_pubmed),
             (DiscoveryProvider.SERPER, use_serper),
+            (DiscoveryProvider.SERPER_SCHOLAR, use_serper_scholar),
             (DiscoveryProvider.BRAVE, use_brave),
         )
         if enabled
@@ -134,6 +136,7 @@ def configuration(
     use_pubmed: bool = False,
     use_brave: bool = False,
     use_serper: bool = False,
+    use_serper_scholar: bool = False,
 ) -> ConfigurationResponse:
     discovery_providers = _selected_discovery_providers(
         use_serpsearch=use_serpsearch,
@@ -143,6 +146,7 @@ def configuration(
         use_pubmed=use_pubmed,
         use_brave=use_brave,
         use_serper=use_serper,
+        use_serper_scholar=use_serper_scholar,
     )
     selected_profile = model_profile
     current_stage_models = DEFAULT_STAGE_MODELS
@@ -205,6 +209,7 @@ def configuration_check(
         use_pubmed=payload.use_pubmed,
         use_brave=payload.use_brave,
         use_serper=payload.use_serper,
+        use_serper_scholar=payload.use_serper_scholar,
     )
     selected_stage_models = (
         payload.stage_models if payload.model_profile == CONFIGURABLE_PROFILE_ID else None
@@ -301,6 +306,7 @@ def v3_configuration_check(
                     use_pubmed=payload.use_pubmed,
                     use_brave=payload.use_brave,
                     use_serper=payload.use_serper,
+                    use_serper_scholar=payload.use_serper_scholar,
                 ),
                 stage_models=V3StageModelSelections.model_validate(
                     payload.stage_models.model_dump()

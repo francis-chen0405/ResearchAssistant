@@ -36,6 +36,10 @@ from researchassistant.providers.model_choices import (
 from researchassistant.providers.model_profiles import ProfileId
 from researchassistant.storage.v3_metrics import V3Metrics
 
+V3ReviewStatus = Literal[
+    "not_requested", "pending", "passed", "failed", "unavailable", "unreviewed"
+]
+
 LEGACY_LIVE_RESEARCH_CONTROLS = ResearchControls(
     discovery_providers=(DiscoveryProvider.EXA, DiscoveryProvider.OPENALEX)
 )
@@ -191,6 +195,13 @@ class LiveRunSnapshot(StrictModel):
     research_controls: ResearchControls = DEFAULT_RESEARCH_CONTROLS
     v2_diagnostics: V2RunDiagnostics | None = None
     v3_metrics: V3Metrics | None = Field(default=None, exclude_if=lambda value: value is None)
+    v3_review_status: V3ReviewStatus | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    v3_review_issues: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
+    v3_waiting_for_capacity: bool | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     v3_resume_settings: V3ResumeSettings | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

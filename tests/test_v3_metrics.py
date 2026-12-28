@@ -45,6 +45,12 @@ def test_partial_evidence_and_budget(tmp_path: Path, monkeypatch: pytest.MonkeyP
         state = read_checkpoint(path, rid)
         result = metrics(state, validated(state))
         assert result.admitted_findings == 3
+        assert result.sources_with_valid_candidates == 1
+        assert result.withheld_findings == 0
+        assert result.capture_attempts == sum(
+            s.quote.work.stage == "capture" for s in state.budget.starts
+        )
+        assert result.unusable_captures == 0
         assert result.analyzed_sources == 1
         assert result.pending_groups == 1
         assert result.quotes > 0
@@ -96,6 +102,8 @@ def test_analyzed_sources_include_valid_withheld_assessments(
         result = metrics(state, validated(state))
         assert result.admitted_findings == 0
         assert result.analyzed_sources == int(assessed)
+        assert result.sources_with_valid_candidates == 1
+        assert result.withheld_findings == 3
 
 
 def test_timeline_rounds_resume_and_settlement(tmp_path: Path) -> None:
@@ -127,4 +135,8 @@ def test_timeline_rounds_resume_and_settlement(tmp_path: Path) -> None:
         cp = owner.director.checkpoint()
         assert all(r.settled for r in timeline(cp, evidence=False).rounds)
         assert not timeline(cp, evidence=False).finalizing
+        assert not timeline(cp, evidence=True).finalizing
+        owner.stop("no_path", "No productive action remains")
+        assert owner.reconcile()
+        cp = owner.director.checkpoint()
         assert timeline(cp, evidence=True).finalizing

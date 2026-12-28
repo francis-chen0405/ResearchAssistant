@@ -6,7 +6,7 @@ cd "$SCRIPT_DIR"
 
 WEB_URL="http://127.0.0.1:3000/"
 API_URL="http://127.0.0.1:8765/api/health"
-EXPECTED_API_VERSION="mlp-5-v2-phase13-analyzer-admission"
+EXPECTED_API_VERSION="v3-reliability-2"
 
 if [[ ! -x ".venv/bin/python" ]]; then
   osascript -e 'display alert "ResearchAssistant is not installed" message "Create .venv and install -e ./backend, then try again." as critical'

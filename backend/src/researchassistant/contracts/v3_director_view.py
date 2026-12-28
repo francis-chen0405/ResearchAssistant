@@ -19,6 +19,10 @@ class DirectorObservation(V3Model):
     limitations: tuple[str, ...]
     score: int = Field(ge=1, le=5)
     new: bool
+    claim_fit: int | None = Field(default=None, ge=1, le=5, exclude_if=lambda v: v is None)
+    quality: int | None = Field(default=None, ge=1, le=5, exclude_if=lambda v: v is None)
+    directness: int | None = Field(default=None, ge=1, le=5, exclude_if=lambda v: v is None)
+    entailment: int | None = Field(default=None, ge=1, le=5, exclude_if=lambda v: v is None)
 
 
 class DirectorView(V3Model):

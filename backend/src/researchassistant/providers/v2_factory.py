@@ -29,7 +29,7 @@ from researchassistant.providers.config import (
 from researchassistant.providers.crossref import CrossrefEnricher
 from researchassistant.providers.exa import ExaSearchAdapter
 from researchassistant.providers.firecrawl import FirecrawlAcquisitionAdapter
-from researchassistant.providers.llm import ModelAlias
+from researchassistant.providers.llm import LLMStage, ModelAlias
 from researchassistant.providers.mimo import XiaomiMimoAdapter
 from researchassistant.providers.model_choices import (
     ACTIVE_MODEL_STAGES,
@@ -41,6 +41,7 @@ from researchassistant.providers.openalex import OpenAlexSearchAdapter
 from researchassistant.providers.pubmed import PubMedSearchAdapter
 from researchassistant.providers.scraper import ScraperProvider
 from researchassistant.providers.search import SearchProvider
+from researchassistant.providers.serper_scholar import SerperScholarAdapter
 from researchassistant.providers.serpsearch import SerpSearchAdapter
 from researchassistant.providers.v2_budget import (
     RoutedV2LLMProvider,
@@ -69,6 +70,7 @@ class V2ProductionFactoryConfig(StrictModel):
     pubmed: PubMedConfig | None = None
     brave: WebSearchConfig | None = None
     serper: WebSearchConfig | None = None
+    serper_scholar: WebSearchConfig | None = None
     crossref_enabled: bool = False
     firecrawl: FirecrawlConfig | None = None
 
@@ -89,6 +91,7 @@ class V2ProductionFactoryConfig(StrictModel):
                 (DiscoveryProvider.PUBMED, self.pubmed),
                 (DiscoveryProvider.BRAVE, self.brave),
                 (DiscoveryProvider.SERPER, self.serper),
+                (DiscoveryProvider.SERPER_SCHOLAR, self.serper_scholar),
             )
             if value is not None
         }
@@ -98,6 +101,11 @@ class V2ProductionFactoryConfig(StrictModel):
             raise ValueError("brave configuration must match its provider")
         if self.serper is not None and self.serper.provider is not DiscoveryProvider.SERPER:
             raise ValueError("serper configuration must match its provider")
+        if (
+            self.serper_scholar is not None
+            and self.serper_scholar.provider is not DiscoveryProvider.SERPER_SCHOLAR
+        ):
+            raise ValueError("serper_scholar configuration must match its provider")
         return self
 
     @classmethod
@@ -164,6 +172,11 @@ class V2ProductionFactoryConfig(StrictModel):
                 if DiscoveryProvider.SERPER in enabled
                 else None
             ),
+            serper_scholar=(
+                WebSearchConfig.from_environment(DiscoveryProvider.SERPER_SCHOLAR, environment)
+                if DiscoveryProvider.SERPER_SCHOLAR in enabled
+                else None
+            ),
             crossref_enabled=crossref_enabled,
             firecrawl=FirecrawlConfig.from_environment(environment),
         )
@@ -196,7 +209,7 @@ class V2ProductionFactoryConfig(StrictModel):
         }
         if self.research_controls is not None:
             payload["research_controls"] = self.research_controls.model_dump(mode="json")
-        for config in (self.brave, self.serper):
+        for config in (self.brave, self.serper, self.serper_scholar):
             if config is not None:
                 payload[config.provider.value] = config.model_dump(mode="json", exclude={"api_key"})
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
@@ -242,6 +255,11 @@ def build_v2_production_bundle(
         ),
         brave=(
             WebSearchAdapter(config.brave, client=injected.brave_search) if config.brave else None
+        ),
+        serper_scholar=(
+            SerperScholarAdapter(config.serper_scholar, client=injected.serper_scholar_search)
+            if config.serper_scholar
+            else None
         ),
         serper=(
             WebSearchAdapter(config.serper, client=injected.serper_search)
@@ -289,7 +307,11 @@ def build_v2_production_bundle(
                         stage
                     ).route.logical_alias,
                 )
-                for stage in ACTIVE_MODEL_STAGES
+                for stage in (
+                    (*ACTIVE_MODEL_STAGES, LLMStage.SYNTHESIZER, LLMStage.REVIEWER)
+                    if isinstance(config.routing.stage_models, V3StageModelSelections)
+                    else ACTIVE_MODEL_STAGES
+                )
             }
         )
     else:

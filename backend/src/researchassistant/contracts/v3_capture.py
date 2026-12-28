@@ -18,6 +18,9 @@ from researchassistant.contracts.v3_common import (
 from researchassistant.contracts.v3_structure import Link, Span, Table
 
 CAPTURE_VERSION = "researchassistant-v3-capture-v1"
+UNUSABLE_CAPTURE_CODES = frozenset(
+    {"unusable_browser_check", "unusable_login", "unusable_navigation", "unusable_empty"}
+)
 FALLBACK_CODES = frozenset(
     {
         "wigolo_connection_failure",
@@ -27,6 +30,8 @@ FALLBACK_CODES = frozenset(
         "challenge_blocked",
         "authentication_failure",
         "paywalled",
+        "unusable_browser_check",
+        "unusable_login",
     }
 )
 MAX_TEXT_BYTES = 4 * 1024 * 1024
@@ -79,6 +84,20 @@ class Omission(V3Model):
     end: int | None = Field(default=None, gt=0)
 
 
+class DocumentProvenance(V3Model):
+    """Identity and access of one captured version, sealed with the capture map."""
+
+    doi: str | None = None
+    pmid: str | None = None
+    pmcid: str | None = None
+    openalex: str | None = None
+    urls: tuple[str, ...] = Field(default=(), max_length=100)
+    origins: tuple[str, ...] = Field(default=(), max_length=100)
+    version: Literal["published", "accepted", "submitted", "unknown"] = "unknown"
+    access: Literal["full_text", "abstract_only", "excerpt_only", "unavailable"]
+    route: Text
+
+
 class CaptureMap(V3Model):
     policy: CapturePolicy
     parser: Text
@@ -98,6 +117,7 @@ class CaptureMap(V3Model):
     author: Text | None = Field(default=None, max_length=512)
     published: Text | None = Field(default=None, max_length=512)
     converted_sha256: Digest | None = None
+    document: DocumentProvenance | None = Field(default=None, exclude_if=lambda v: v is None)
 
     def region(self, start: int, end: int) -> Block:
         from bisect import bisect_right
@@ -288,6 +308,19 @@ class CaptureFailure(V3Model):
 
     def firecrawl_input(self) -> CaptureInput:
         return self.request.model_copy(update={"provider": "firecrawl", "provider_version": "v2"})
+
+
+class UnusableCapture(V3Model):
+    """A settled response with no usable content. Never authorizes fallback."""
+
+    request: CaptureInput
+    code: Text
+
+    @model_validator(mode="after")
+    def checked(self) -> Self:
+        if self.code not in UNUSABLE_CAPTURE_CODES:
+            raise ValueError("unknown unusable capture reason")
+        return self
 
 
 class CaptureReceipt(V3Model):

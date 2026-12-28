@@ -22,6 +22,7 @@ from pypdf.errors import PdfReadError
 
 from researchassistant.contracts.models import SegmentOffset, StrictModel
 from researchassistant.contracts.v3_capture import MAX_RESULT_BYTES, CapturedDocument, CapturePolicy
+from researchassistant.platform_support.worker_environment import worker_environment
 
 NORMALIZATION_VERSION = "ra-normalization-v1"
 PDF_POLICY_VERSION = "ra-digital-pdf-v4"
@@ -213,7 +214,11 @@ def _pdf_process(
 
             job = WindowsJob(memory_limit_bytes=1024 * 1024 * 1024)
         process = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=worker_environment(),
         )
         if job is not None:
             job.attach(int(process._handle))

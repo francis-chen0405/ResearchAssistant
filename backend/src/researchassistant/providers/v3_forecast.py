@@ -19,7 +19,7 @@ from researchassistant.common.money import add_usd
 from researchassistant.contracts.v3_common import Digest, Text, V3Model
 from researchassistant.contracts.v3_settings import V3StageRoute
 from researchassistant.providers.config import LunaConfig, MimoConfig, MimoRouteConfig
-from researchassistant.providers.llm import LLMRequest
+from researchassistant.providers.llm import LLMRequest, LLMStage
 from researchassistant.providers.mimo import (
     _request_payload,
     v3_input_tokens,
@@ -173,7 +173,11 @@ def validate_request_bound(bound: RequestBound, route: V3StageRoute) -> None:
         raise ValueError("unknown V3 route")
     option = options[0]
     cap = v3_price_cap(option.model, price_version=bound.price_version)
-    stages = [stage for stage in ACTIVE_MODEL_STAGES if v3_stage_key(stage) == route.stage]
+    stages = [
+        stage
+        for stage in (*ACTIVE_MODEL_STAGES, LLMStage.SYNTHESIZER, LLMStage.REVIEWER)
+        if v3_stage_key(stage) == route.stage
+    ]
     if (
         len(stages) != 1
         or route.completion_tokens != completion_limit_for(stages[0])

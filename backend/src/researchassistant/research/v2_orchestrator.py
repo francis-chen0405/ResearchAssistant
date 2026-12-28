@@ -60,7 +60,9 @@ from researchassistant.agents.v2_discovery import (
     run_v2_discovery_and_scout,
     uses_claim_ranking,
 )
-from researchassistant.agents.v2_evidence_admission import V2_EVIDENCE_ADMISSION_ARTIFACT_KEY
+from researchassistant.agents.v2_evidence_admission import (
+    V2_EVIDENCE_ADMISSION_ARTIFACT_KEY,
+)
 from researchassistant.agents.v2_extraction import V2_EXTRACTION_ARTIFACT_KEY
 from researchassistant.agents.v2_final_output import (
     V2_FINAL_OUTPUT_ARTIFACT_KEY,
@@ -89,7 +91,10 @@ from researchassistant.agents.v2_source_selection import (
     run_v2_source_selection_and_queue,
 )
 from researchassistant.common.resources import prompt_resource
-from researchassistant.contracts.discovery_v2 import SearchMode, V2MetadataDiscoveryPolicy
+from researchassistant.contracts.discovery_v2 import (
+    SearchMode,
+    V2MetadataDiscoveryPolicy,
+)
 from researchassistant.contracts.extraction import V2_EXTRACTION_POLICY_IDENTITY
 from researchassistant.contracts.metadata_ranking import V2MetadataRankingArtifact
 from researchassistant.contracts.models import (
@@ -122,8 +127,15 @@ from researchassistant.contracts.models import (
     V2RunDiagnostics,
     V2SourceSelectionQueueResult,
 )
-from researchassistant.contracts.paper_identity import ConfirmedPaperGroup, V2PaperIdentityAudit
-from researchassistant.contracts.search import SearchFailureCode, SearchResponse, SearchResult
+from researchassistant.contracts.paper_identity import (
+    ConfirmedPaperGroup,
+    V2PaperIdentityAudit,
+)
+from researchassistant.contracts.search import (
+    SearchFailureCode,
+    SearchResponse,
+    SearchResult,
+)
 from researchassistant.contracts.v3_common import IncompatibleRun
 from researchassistant.contracts.v3_director import Opportunities
 from researchassistant.contracts.v3_run import RunIdentity, V3Run
@@ -139,7 +151,7 @@ from researchassistant.platform_support.desktop_settings import V3InterfaceSetti
 from researchassistant.providers.config import CaptureConfig
 from researchassistant.providers.llm import LLMProvider
 from researchassistant.providers.model_choices import V3StageModelSelections
-from researchassistant.providers.run_scheduler import RunScheduler
+from researchassistant.providers.run_scheduler import RunScheduler, live_scheduler
 from researchassistant.providers.scraper import ScraperProvider
 from researchassistant.providers.search import SearchProvider
 from researchassistant.providers.v2_budget import (
@@ -155,7 +167,9 @@ from researchassistant.providers.v2_factory import (
 )
 from researchassistant.providers.v2_routing import V2RoutingConfig
 from researchassistant.providers.v3_admission import RunBudget
-from researchassistant.research.pipeline_compatibility import require_compatible_identity
+from researchassistant.research.pipeline_compatibility import (
+    require_compatible_identity,
+)
 from researchassistant.research.product_discovery import resolve_product_discovery
 from researchassistant.research.query_execution import (
     execute_query_round,
@@ -163,7 +177,9 @@ from researchassistant.research.query_execution import (
     query_provider_budgets,
     read_query_first_pass,
 )
-from researchassistant.research.research_governor import DEFAULT_RESEARCH_GOVERNOR_POLICY
+from researchassistant.research.research_governor import (
+    DEFAULT_RESEARCH_GOVERNOR_POLICY,
+)
 from researchassistant.research.v3_coordinator import RoundCoordinator
 from researchassistant.runtime.application_runtime import repository_identity
 from researchassistant.storage import v3_transactions
@@ -727,7 +743,10 @@ def _v2_database_lock(db_path: str | Path) -> Iterator[None]:
     """Serialize direct v2 callers with the live controller's database lock."""
     from researchassistant.storage.database_lock import database_lock
 
-    with database_lock(db_path, blocking=True), overlapping_database_writes(str(db_path)):
+    with (
+        database_lock(db_path, blocking=True),
+        overlapping_database_writes(str(db_path)),
+    ):
         yield
 
 
@@ -810,15 +829,21 @@ def _v3_budget_scope(
     if settings.routes != resolved_stage_routes(routing):
         raise IncompatibleRun("budget routing differs from frozen settings")
     with _v3_run_scope(
-        path, run_id, raw_claim, settings, clock, database_lock_owned=database_lock_owned
+        path,
+        run_id,
+        raw_claim,
+        settings,
+        clock,
+        database_lock_owned=database_lock_owned,
     ) as identity:
         scheduler = RunScheduler(cancelled)
         budget = RunBudget(path, identity, routing, scheduler, clock)
-        try:
-            yield budget
-        finally:
-            scheduler.stop_admission()
-            budget.retrieval.close()
+        with live_scheduler(path, run_id, scheduler):
+            try:
+                yield budget
+            finally:
+                scheduler.stop_admission()
+                budget.retrieval.close()
 
 
 @contextmanager
@@ -860,10 +885,30 @@ def run_v3_production_pipeline(
     if not isinstance(factory.routing.stage_models, V3StageModelSelections):
         raise IncompatibleRun("fresh V3 requires the seven V3 model routes")
     limits = V3RoundLimits()
-    captures = min(
+    # A failed fetch consumes an attempt without producing a usable source.
+    # Allow two attempts per target across the run, without increasing source targets.
+    target_sources = min(
         limits.survivors_per_run,
         6 * len(directions.enabled_directions) * controls.sources_per_stance_per_round,
     )
+    from researchassistant.contracts.v3_run import V3Run
+    from researchassistant.research.v3_product_config import ACADEMIC_PROVIDERS, academic_budgets
+
+    academic_credentials = dict(citation_credentials or {})
+    if factory.openalex:
+        academic_credentials.setdefault(
+            "OPENALEX_API_KEY", factory.openalex.api_key.get_secret_value()
+        )
+    saved = v3_transactions.saved_identity(Path(db_path), run_id, requesting_v3=True)
+    if isinstance(saved, V3Run):
+        # A resumed run keeps its original acquisition allowances.
+        academic = tuple(
+            b
+            for b in saved.settings.budgets.acquisition_budgets
+            if b.provider in ACADEMIC_PROVIDERS
+        )
+    else:
+        academic = academic_budgets(academic_credentials, target_sources)
     return _run_v3_production(
         raw_claim,
         db_path=Path(db_path),
@@ -877,15 +922,16 @@ def run_v3_production_pipeline(
         acquisition_budgets=(
             V3ProviderBudget(
                 provider=factory.wigolo.provider_name,
-                max_requests=captures,
+                max_requests=2 * target_sources,
                 max_cost_usd=Decimal(0),
             ),
+            *academic,
         ),
         cancellation_requested=cancellation_requested,
         clock=clock,
         _database_lock_owned=_database_lock_owned,
         normalized_pages=True,
-        citation_credentials=citation_credentials,
+        citation_credentials=academic_credentials,
     )
 
 
@@ -909,7 +955,11 @@ def _run_v3_production(
 ) -> Checkpoint:
     """Execute one shared journal-owned pipeline under the selected capture policy."""
     from researchassistant.agents.v3_search import Capacity
-    from researchassistant.contracts.v3_transition import ActionDone, SearchAction, Stopping
+    from researchassistant.contracts.v3_transition import (
+        ActionDone,
+        SearchAction,
+        Stopping,
+    )
     from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
     from researchassistant.providers.firecrawl import FirecrawlAcquisitionAdapter
     from researchassistant.providers.v3_firecrawl import V3FirecrawlAdapter
@@ -967,7 +1017,12 @@ def _run_v3_production(
         database_lock_owned=_database_lock_owned,
     ) as budget:
         _set_run_state(
-            str(db_path), run_id, RunStatus.RUNNING, Stage.DISCOVERY, clock, active_v3=True
+            str(db_path),
+            run_id,
+            RunStatus.RUNNING,
+            Stage.DISCOVERY,
+            clock,
+            active_v3=True,
         )
 
         def capacity(cp: Checkpoint) -> Capacity:
@@ -1008,6 +1063,7 @@ def _run_v3_production(
                         budget, bundle.wigolo, action, index, request
                     ),
                     fallback=fallback,
+                    academic_credentials=citation_credentials,
                 )
 
                 def process(search: SearchAction, page: PageResult) -> ActionDone:
@@ -1018,8 +1074,22 @@ def _run_v3_production(
                         pursue_sources(owner, flow, result.source_ids, citation_credentials or {})
                     return ActionDone(action_id=search.action.action_id, outcome=result.outcome)
 
+                def process_collection(
+                    pages: tuple[tuple[SearchAction, PageResult], ...],
+                ) -> ActionDone:
+                    result = flow.process_pages(pages, capacity=60)
+                    if settings.expansion_permissions.seed_expansion_enabled:
+                        pursue_sources(owner, flow, result.source_ids, citation_credentials or {})
+                    return ActionDone(
+                        action_id=pages[0][0].action.action_id, outcome=result.outcome
+                    )
+
                 settlement = owner.drive(
-                    capacity, bundle.search_providers, process, linked_sources=flow
+                    capacity,
+                    bundle.search_providers,
+                    process,
+                    linked_sources=flow,
+                    process_pages=process_collection,
                 )
                 cp = owner.director.checkpoint()
                 if (
@@ -1033,7 +1103,12 @@ def _run_v3_production(
         except V2CancellationRequested:
             # Worker executors have drained before the manifest becomes terminal.
             _set_run_state(
-                str(db_path), run_id, RunStatus.CANCELLED, Stage.DISCOVERY, clock, active_v3=True
+                str(db_path),
+                run_id,
+                RunStatus.CANCELLED,
+                Stage.DISCOVERY,
+                clock,
+                active_v3=True,
             )
             raise
         except Exception:
@@ -1042,7 +1117,12 @@ def _run_v3_production(
             current = read_run(str(db_path), run_id)
             if current.status is RunStatus.RUNNING:
                 _set_run_state(
-                    str(db_path), run_id, RunStatus.FAILED, Stage.DISCOVERY, clock, active_v3=True
+                    str(db_path),
+                    run_id,
+                    RunStatus.FAILED,
+                    Stage.DISCOVERY,
+                    clock,
+                    active_v3=True,
                 )
             raise
         if not cp.release:
@@ -1393,7 +1473,11 @@ def _run_v2_production_pipeline(
         )
         slots = (
             bind_capture_overlap(
-                path, resolved_run_id, V2_ACQUISITION_PROBE_ARTIFACT_KEY, capture_slots, now
+                path,
+                resolved_run_id,
+                V2_ACQUISITION_PROBE_ARTIFACT_KEY,
+                capture_slots,
+                now,
             )
             if uses_claim_ranking(path, resolved_run_id)
             else None

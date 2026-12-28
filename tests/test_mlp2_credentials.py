@@ -11,6 +11,7 @@ from researchassistant.platform_support.credential_store import (
     load_saved_credentials,
     save_credentials,
 )
+from researchassistant.platform_support.desktop_settings import Preferences
 
 
 def test_provider_credentials_are_strict_and_secret_safe() -> None:
@@ -94,6 +95,7 @@ def test_keychain_load_returns_typed_credentials_without_logging_secrets(
     }
 
     monkeypatch.setattr(credential_store, "_keychain_available", lambda: True)
+    monkeypatch.setattr(credential_store, "read_provider_preferences", Preferences)
     monkeypatch.setattr(
         credential_store,
         "_read_secret",
@@ -121,5 +123,5 @@ def test_launcher_defers_missing_credentials_to_local_provider_setup() -> None:
     assert "researchassistant.api.api" in launcher
     assert 'next" start' in launcher
     assert "127.0.0.1:3000" in launcher
-    assert 'EXPECTED_API_VERSION="mlp-5-v2-phase13-analyzer-admission"' in launcher
+    assert 'EXPECTED_API_VERSION="v3-reliability-2"' in launcher
     assert "streamlit" not in launcher.lower()

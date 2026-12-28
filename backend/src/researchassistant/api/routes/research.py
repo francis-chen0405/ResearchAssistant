@@ -46,6 +46,7 @@ def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRoute
             or payload.use_pubmed
             or payload.use_brave
             or payload.use_serper
+            or payload.use_serper_scholar
         ):
             raise HTTPException(status_code=422, detail="Select at least one research source.")
         database = payload.db_path or str(dependencies.prepare_default_database())
@@ -78,6 +79,7 @@ def build_router(runtime: ApiRuntime, dependencies: ApiDependencies) -> APIRoute
                         use_pubmed=payload.use_pubmed,
                         use_brave=payload.use_brave,
                         use_serper=payload.use_serper,
+                        use_serper_scholar=payload.use_serper_scholar,
                     ),
                 ),
                 directions=payload.directions(),

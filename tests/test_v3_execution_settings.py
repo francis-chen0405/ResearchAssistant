@@ -80,6 +80,7 @@ def test_production_discovery_permissions_are_bounded_and_secret_free() -> None:
     assert snapshot.budgets.max_model_cost_usd == factory.ceilings.max_total_cost_usd
     assert snapshot.round_limits.physical_calls_per_run == factory.ceilings.max_physical_calls
     assert any(s.name == "FindingsResponse" for s in snapshot.schemas)
+    assert {"Draft", "ReviewResponse", "CorrectionInput"} <= {s.name for s in snapshot.schemas}
     assert any(s.name == "discovery.arxiv.storage" and s.value is False for s in snapshot.ranking)
     assert "synthetic-secret" not in snapshot.model_dump_json()
     with pytest.raises(ValueError, match="retention allowlist"):
@@ -159,7 +160,7 @@ def settings() -> V3Settings:
 def test_settings_round_trip_and_fingerprint_changes() -> None:
     original = settings()
     assert V3Settings.model_validate_json(original.model_dump_json()) == original
-    assert len(original.routes) == 7
+    assert len(original.routes) == 9
     assert "secret" not in original.model_dump_json()
     variants = (
         original.model_copy(

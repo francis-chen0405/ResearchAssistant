@@ -838,8 +838,12 @@ def _allowed_output_types(stage: LLMStage) -> tuple[type[BaseModel], ...]:
             V2CanonicalStatementModelOutput,
         )
     if stage is LLMStage.REVIEWER:
-        return (ReviewerDecision,)
-    return (SynthesisOutput,)
+        from researchassistant.contracts.v3_synthesis import ReviewResponse
+
+        return (ReviewerDecision, ReviewResponse)
+    from researchassistant.contracts.v3_synthesis import Draft
+
+    return (SynthesisOutput, Draft)
 
 
 def _invocation_record(

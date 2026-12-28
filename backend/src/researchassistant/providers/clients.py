@@ -22,6 +22,7 @@ class ProviderClients(StrictModel):
     pubmed_search: httpx.Client | None = None
     brave_search: httpx.Client | None = None
     serper_search: httpx.Client | None = None
+    serper_scholar_search: httpx.Client | None = None
     crossref: httpx.Client | None = None
     source: httpx.Client | None = None
     acquisition: httpx.Client | None = None

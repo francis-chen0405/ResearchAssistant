@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -54,7 +55,10 @@ from researchassistant.providers.llm import (
 from researchassistant.providers.mimo import MimoProviderError
 from researchassistant.providers.v3_admission import RunBudget
 from researchassistant.providers.v3_excerpts import sanitize_excerpt
-from researchassistant.research.metadata_ranking import rank_metadata
+from researchassistant.research.metadata_ranking import (
+    CLAIM_RANKING_IDENTITY,
+    rank_metadata,
+)
 from researchassistant.research.v3_pages import PageResult
 from researchassistant.storage import v3_transactions as journal
 
@@ -148,6 +152,123 @@ def _rank(
         key=lambda r: (-r.score, r.rank),
     )
     return tuple(r.model_copy(update={"rank": i}) for i, r in enumerate(ordered, 1))
+
+
+def _fuse(
+    ranks: tuple[MetadataRank, ...], items: tuple[NormalizedDiscoveryItem, ...]
+) -> tuple[MetadataRank, ...]:
+    """Combine metadata fit with bounded provider and source-type signals."""
+    by_id = {item.item_id: item for item in items}
+    votes: dict[str, dict[str, int]] = {}
+    for rank in ranks:
+        item = by_id[rank.item_id]
+        provider = item.provider.value
+        lane = votes.setdefault(rank.work_key, {})
+        lane[provider] = min(lane.get(provider, 101), item.provider_rank)
+    scored = []
+    for rank in ranks:
+        contributions = sorted(1 / (60 + n) for n in votes[rank.work_key].values())[-3:]
+        fusion = sum(contributions) / (3 / 61)
+        item = by_id[rank.item_id]
+        kind = (item.source_type or "").casefold()
+        host = (urlsplit(item.source_url).hostname or "").lower()
+        credibility = (
+            0.9
+            if kind in {"journal-article", "journal article", "article", "scholarly", "report"}
+            or host.endswith((".gov", ".edu", ".gov.uk"))
+            else 0.25
+            if kind in {"blog", "opinion", "general"}
+            else 0.5
+        )
+        score = round(0.90 * rank.score + 0.06 * fusion + 0.04 * credibility, 12)
+        rationale = (
+            *rank.rationale[:4],
+            f"reciprocal rank fusion: {fusion:.4f}; weight 0.06; one vote per provider",
+            f"source type and domain credibility: {credibility:.2f}; weight 0.04",
+        )
+        scored.append(rank.model_copy(update={"score": score, "rationale": rationale}))
+    scored.sort(key=lambda r: (-r.score, r.rank, str(r.item_id)))
+    return tuple(r.model_copy(update={"rank": i}) for i, r in enumerate(scored, 1))
+
+
+def _cluster_targets(
+    items: tuple[NormalizedDiscoveryItem, ...], clusters: tuple
+) -> tuple[tuple[UUID, Target], ...]:
+    """Every mirror carries the same identifiers and all safe known locations."""
+    by_id = {item.item_id: item for item in items}
+    targets = []
+    for cluster in clusters:
+        members = [by_id[i] for i in cluster.item_ids]
+        ids: dict[str, str] = {}
+        conflicts = False
+
+        def remember(name: str, value: str | None, ids: dict[str, str] = ids) -> None:
+            nonlocal conflicts
+            if value and ids.setdefault(name, value) != value:
+                conflicts = True
+
+        urls = set(cluster.alternate_urls) | {cluster.preferred_url}
+        for item in members:
+            urls.update((item.source_url, item.canonical_url))
+            if item.doi:
+                try:
+                    remember("doi", Target(doi=item.doi).doi)
+                except ValueError:
+                    pass
+            for entry in item.provider_metadata:
+                if entry.key in {"pdf_url", "full_text_url", "alternate_urls"}:
+                    value = json.loads(entry.value_json)
+                    if isinstance(value, str):
+                        urls.add(value)
+                    elif isinstance(value, list):
+                        urls.update(u for u in value if isinstance(u, str))
+                    continue
+                if entry.key != "external_id":
+                    continue
+                value = str(json.loads(entry.value_json)).split("/")[-1]
+                if item.provider.value == "openalex" and value.startswith("W"):
+                    remember("openalex", value)
+                if item.provider.value == "pubmed" and value.isdigit():
+                    remember("pmid", value)
+            for url in (item.source_url, item.canonical_url):
+                try:
+                    inferred = Target(url=url)
+                except ValueError:
+                    continue
+                for name in ("doi", "openalex", "pmid", "pmcid"):
+                    if value := getattr(inferred, name):
+                        remember(name, value)
+        if conflicts:
+            # A contradictory cluster cannot authorize one shared capture.
+            continue
+        safe_urls = []
+        for url in sorted(urls):
+            try:
+                location = Target(url=url)
+            except ValueError:
+                continue
+            for name in ("doi", "openalex", "pmid", "pmcid"):
+                remember(name, getattr(location, name))
+            safe_urls.append(url)
+        if not safe_urls or conflicts:
+            continue
+        preferred = cluster.preferred_url if cluster.preferred_url in safe_urls else safe_urls[0]
+        representative = next(
+            (item for item in members if item.source_url == preferred), members[0]
+        )
+        try:
+            target = Target(
+                url=preferred,
+                alternate_urls=tuple(u for u in safe_urls if u != preferred)[:100],
+                origins=tuple(sorted({item.provider.value for item in members})),
+                title=representative.title[:1024] if representative.title else None,
+                **ids,
+            )
+        except ValueError:
+            # Conflicting URL identifiers must never be silently unified.
+            continue
+        targets.extend((item.item_id, target) for item in members)
+    return tuple(sorted(targets, key=lambda pair: str(pair[0])))
 
 
 def _request(
@@ -293,6 +414,9 @@ def prepare_scout(
         raise ValueError("invalid Scout gaps")
     gaps = tuple(known[key] for key in gap_ids)
     prior = next((d for d in state.discovery if d.owner == owner), None)
+    joint = any(
+        s.name == "discovery.collection_v1" and s.value is True for s in run.settings.ranking
+    )
     clean = tuple(
         i.model_copy(
             update={
@@ -303,6 +427,19 @@ def prepare_scout(
         )
         for i in items
     )
+    if joint:
+        clean = tuple(
+            sorted(
+                clean,
+                key=lambda i: (
+                    i.direction.value,
+                    i.provider.value,
+                    i.provider_rank,
+                    str(i.query_id),
+                    str(i.item_id),
+                ),
+            )
+        )
     options = {i.item_id: _texts(i, pages) for i in clean}
     binding = digest(
         json.dumps(
@@ -312,7 +449,7 @@ def prepare_scout(
                 enhanced,
                 gap_ids,
                 [i.model_dump(mode="json", exclude={"discovered_at"}) for i in clean],
-                [
+                (sorted if joint else tuple)(
                     (
                         p.provider,
                         p.query,
@@ -323,31 +460,75 @@ def prepare_scout(
                         p.parser_version,
                     )
                     for p in pages
-                ],
+                ),
                 list(options.values()),
             ],
             sort_keys=True,
             separators=(",", ":"),
         )
     )
-    targets = []
-    for item in clean:
-        extra = {}
-        for entry in item.provider_metadata:
-            if entry.key == "external_id":
-                value = str(json.loads(entry.value_json)).split("/")[-1]
-                if item.provider.value == "openalex" and value.startswith("W"):
-                    extra["openalex"] = value
-                if item.provider.value == "pubmed" and value.isdigit():
-                    extra["pmid"] = value
-        try:
-            target = Target(url=item.source_url, doi=item.doi, **extra)
-        except ValueError:
-            continue
-        targets.append((item.item_id, target))
+    clusters = cluster_discovery_items(
+        clean,
+        include_provider_locations=True,
+        require_identity=True,
+        strong_bibliographic=joint,
+    )
+    if joint:
+        targets = _cluster_targets(clean, clusters)
+    else:
+        legacy_targets = []
+        for item in clean:
+            extra = {}
+            for entry in item.provider_metadata:
+                if entry.key == "external_id":
+                    value = str(json.loads(entry.value_json)).split("/")[-1]
+                    if item.provider.value == "openalex" and value.startswith("W"):
+                        extra["openalex"] = value
+                    if item.provider.value == "pubmed" and value.isdigit():
+                        extra["pmid"] = value
+            try:
+                legacy_targets.append(
+                    (item.item_id, Target(url=item.source_url, doi=item.doi, **extra))
+                )
+            except ValueError:
+                continue
+        targets = tuple(legacy_targets)
     if prior:
         if binding != prior.input_sha256:
-            raise IncompatibleRun("changed discovery inputs")
+            # Historical plans bound the original provider response order.
+            # Accept that exact binding on resume without changing its shortlist.
+            by_id = {item.item_id: item for item in clean}
+            original = tuple(by_id[item.item_id] for item in items)
+            legacy_binding = digest(
+                json.dumps(
+                    [
+                        policy.model_dump(mode="json"),
+                        capacity,
+                        enhanced,
+                        gap_ids,
+                        [i.model_dump(mode="json", exclude={"discovered_at"}) for i in original],
+                        [
+                            (
+                                p.provider,
+                                p.query,
+                                p.lane,
+                                p.depth,
+                                p.sha256,
+                                p.status,
+                                p.parser_version,
+                            )
+                            for p in pages
+                        ],
+                        [_texts(i, pages) for i in original],
+                    ],
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+            )
+            if legacy_binding != prior.input_sha256:
+                raise IncompatibleRun("changed discovery inputs")
+            binding = legacy_binding
+        targets = prior.targets
         base, ranks, votes, status, batches = (
             prior.metadata,
             prior.ranks,
@@ -356,9 +537,6 @@ def prepare_scout(
             prior.batches,
         )
     else:
-        clusters = cluster_discovery_items(
-            clean, include_provider_locations=True, require_identity=True
-        )
         keys = _clustered_work_keys(clean, clusters)
         earlier = {r.work_key for d in state.discovery for r in d.ranks}
         base = rank_metadata(
@@ -368,7 +546,10 @@ def prepare_scout(
             known_work_keys=tuple(sorted(earlier)),
             clustered_work_keys=keys,
             target_gaps=gaps,
+            **({} if joint else {"ranking_identity": CLAIM_RANKING_IDENTITY}),
         )
+        if joint:
+            base = _fuse(base, clean)
         status, votes = _vote(budget.retrieval, options, (run.raw_claim, *gaps), enhanced)
         ranks = _rank(base, votes)
         sent = {i for d in same_round for b in d.batches for i in b}
@@ -498,6 +679,8 @@ def scout_batch(
     index: int,
     provider: LLMProvider,
     on_batch: Callable[[ScoutBatch], None] | None = None,
+    *,
+    reserved: Callable[[], None] | None = None,
 ) -> ScoutBatch:
     """Rolling workers call once per batch. Only measured invalid output permits repair."""
     plan = work.plan
@@ -563,6 +746,7 @@ def scout_batch(
                 size=spec.size,
                 index=index,
                 number=number,
+                reserved=reserved,
                 validate_output=lambda output: _validated(request, output),
                 count_usable=lambda output: sum(
                     item.decision.permits_capture for item in _validated(request, output).items
@@ -589,11 +773,16 @@ def scout_batch(
 
 
 def scout_batch_for_source(
-    budget: RunBudget, work: ScoutWork, index: int, provider: LLMProvider
+    budget: RunBudget,
+    work: ScoutWork,
+    index: int,
+    provider: LLMProvider,
+    *,
+    reserved: Callable[[], None] | None = None,
 ) -> ScoutBatch | None:
     """Isolate verified local failures for this frozen batch without resending."""
     try:
-        return scout_batch(budget, work, index, provider)
+        return scout_batch(budget, work, index, provider, reserved=reserved)
     except (ValueError, MimoProviderError) as exc:
         state = journal.read_checkpoint(budget.path, budget.run.run_id)
         plan = work.plan
@@ -626,14 +815,17 @@ def scout_batch_for_source(
         if not starts:
             raise
         last = starts[-1]
-        finish = next((f for f in state.budget.finishes if f.physical_id == last.physical_id), None)
+        finish = next(
+            (f for f in state.budget.finishes if f.physical_id == last.physical_id),
+            None,
+        )
         if (
             finish
             and finish.state == "pre_dispatch_failure"
             and isinstance(exc, (MimoProviderError, ScoutTerminalFailure))
         ):
-            # The ledger proves the request did not reach the provider. Other
-            # batches remain useful, and this frozen batch must not be resent.
+            # The request was not dispatched or was explicitly rejected.
+            # Other batches remain useful; never resend this frozen batch.
             return None
         if (
             finish

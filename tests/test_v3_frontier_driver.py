@@ -90,10 +90,10 @@ def test_page_frontier_resumes_without_retransport(tmp_path: Path) -> None:
             {DiscoveryProvider.EXA: _adapter(search)},
             complete,
         )
-        assert final is not None and final.reason == "diminished_returns"
-        assert handled == [1, 2]
-        assert len(calls) == 2  # the first physical request was replayed, not sent again
-        assert roles.calls == {LLMStage.GAP_ANALYSIS: 1, LLMStage.SEARCH_AGENT: 1}
+        assert final is not None and final.reason == "six_rounds"
+        assert handled == list(range(1, 7))
+        assert len(calls) == 6  # the first physical request was replayed, not sent again
+        assert roles.calls == {LLMStage.GAP_ANALYSIS: 5, LLMStage.SEARCH_AGENT: 5}
         cp = owner.director.checkpoint()
         assert not cp.budget.holds and not cp.budget.unresolved
         assert not cp.release

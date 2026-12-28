@@ -6,7 +6,7 @@ API_HOST = "127.0.0.1"
 
 API_PORT = 8765
 
-API_VERSION = "mlp-5-v2-phase13-analyzer-admission"
+API_VERSION = "v3-reliability-2"
 
 CREDENTIAL_ACCESS_MESSAGE = (
     "Credential vault access was not granted. On macOS, the system Keychain prompt "

@@ -102,6 +102,8 @@ class V3StageRoute(V3Model):
         "source_selection",
         "extractor",
         "analyst",
+        "synthesizer",
+        "reviewer",
     ]
     choice: Text
     provider: Text
@@ -135,7 +137,7 @@ class V3Settings(V3Model):
     providers: tuple[V3ProviderPermission, ...] = Field(min_length=1)
     expansion_permissions: V3ExpansionPermissions
     local_retrieval: V3LocalRetrieval
-    routes: tuple[V3StageRoute, ...] = Field(min_length=7, max_length=7)
+    routes: tuple[V3StageRoute, ...] = Field(min_length=7, max_length=9)
     routing_fingerprint: Digest
     controls_fingerprint: Digest
     # Earlier journals stored only a digest. Never invent missing resume choices.
@@ -188,7 +190,7 @@ class V3Settings(V3Model):
             or any(budgets[name] != limit for name, limit in enabled.items())
         ):
             raise ValueError("provider permissions and budgets disagree")
-        if {route.stage for route in self.routes} != {
+        base_stages = {
             "planner",
             "scout",
             "research_director",
@@ -196,6 +198,10 @@ class V3Settings(V3Model):
             "source_selection",
             "extractor",
             "analyst",
-        }:
-            raise ValueError("all seven active stages must be present")
+        }
+        if {route.stage for route in self.routes} not in (
+            base_stages,
+            base_stages | {"synthesizer", "reviewer"},
+        ):
+            raise ValueError("active stages or both final review stages are missing")
         return self

@@ -19,6 +19,7 @@ from researchassistant.providers.discovery_transport import observe_physical_req
 from researchassistant.providers.exa import ExaSearchAdapter
 from researchassistant.providers.openalex import OpenAlexSearchAdapter
 from researchassistant.providers.pubmed import PubMedSearchAdapter
+from researchassistant.providers.serper_scholar import SerperScholarAdapter
 from researchassistant.providers.serpsearch import SerpSearchAdapter
 from researchassistant.providers.v3_page_bindings import (
     physical_results_digest,
@@ -50,6 +51,7 @@ def test_physical_page_binding_matches_adapter(provider: P) -> None:
         P.SERPSEARCH: {"organic_results": [item]},
         P.BRAVE: {"web": {"results": [item]}},
         P.SERPER: {"organic": [item]},
+        P.SERPER_SCHOLAR: {"organic": [item]},
     }[provider]
     raw = body if isinstance(body, bytes) else json.dumps(body).encode()
     configs = {
@@ -72,7 +74,10 @@ def test_physical_page_binding_matches_adapter(provider: P) -> None:
             kwargs = {"sleep": lambda _: None} if provider == P.PUBMED else {}
             adapter = adapter_type(config, client=client, **kwargs)
         else:
-            adapter = WebSearchAdapter(
+            adapter_type = (
+                SerperScholarAdapter if provider == P.SERPER_SCHOLAR else WebSearchAdapter
+            )
+            adapter = adapter_type(
                 WebSearchConfig(provider=provider, api_key="fake"), client=client
             )
         request = _request(_action(provider), page_number=1)

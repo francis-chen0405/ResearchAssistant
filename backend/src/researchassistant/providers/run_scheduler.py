@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Condition, Event, Semaphore
 from time import monotonic
+from uuid import UUID
 
 import httpx
 
@@ -37,6 +39,30 @@ class SchedulingPolicy:
 
 
 POLICY = SchedulingPolicy()
+
+_registry_lock = Condition()
+_live_schedulers: dict[tuple[Path, UUID], RunScheduler] = {}
+
+
+@contextmanager
+def live_scheduler(path: Path, run_id: UUID, scheduler: RunScheduler) -> Iterator[None]:
+    """Expose transient capacity waits to the in-process live view only."""
+    key = (path.resolve(), run_id)
+    with _registry_lock:
+        if key in _live_schedulers:
+            raise ValueError("run already has a live scheduler")
+        _live_schedulers[key] = scheduler
+    try:
+        yield
+    finally:
+        with _registry_lock:
+            del _live_schedulers[key]
+
+
+def waiting_for_capacity(path: Path, run_id: UUID) -> bool | None:
+    with _registry_lock:
+        scheduler = _live_schedulers.get((path.resolve(), run_id))
+    return scheduler.capacity_waiting() if scheduler else None
 
 
 @dataclass
@@ -137,7 +163,27 @@ class RunScheduler:
         self.physical_running = 0
         self.physical_stages: dict[str, int] = {}
         self.transport_running = 0
-        self.transport_slots = TransportSlots(self._transport_changed)
+        self.capacity_waiters = 0
+        self.transport_slots = TransportSlots(self._transport_changed, self.capacity_wait)
+
+    @contextmanager
+    def capacity_wait(self) -> Iterator[None]:
+        with self.condition:
+            self.capacity_waiters += 1
+        try:
+            yield
+        finally:
+            with self.condition:
+                self.capacity_waiters -= 1
+
+    def capacity_waiting(self) -> bool:
+        with self.condition:
+            return bool(self.waiters or self.capacity_waiters)
+
+    def browser_waiting(self, waiting: bool) -> None:
+        with self.condition:
+            self.capacity_waiters += 1 if waiting else -1
+            self.notify()
 
     @contextmanager
     def stage_scope(self, *names: str) -> Iterator[None]:
@@ -307,13 +353,21 @@ class RunScheduler:
         """Capture services have provider capacity, separate from model requests."""
         with self.condition:
             control = self.provider(key, POLICY.transport_capacity)
-            while True:
-                self.check_cancelled()
-                if self.clock() >= control.blocked_until and control.running < control.limit:
-                    control.running += 1
-                    break
-                park()
-                self.condition.wait(timeout=0.1)
+            waiting = False
+            try:
+                while True:
+                    self.check_cancelled()
+                    if self.clock() >= control.blocked_until and control.running < control.limit:
+                        control.running += 1
+                        break
+                    if not waiting:
+                        self.capacity_waiters += 1
+                        waiting = True
+                    park()
+                    self.condition.wait(timeout=0.1)
+            finally:
+                if waiting:
+                    self.capacity_waiters -= 1
         try:
             yield
         finally:
@@ -390,12 +444,18 @@ class RunScheduler:
 class TransportSlots(Semaphore):
     """Shared transport ceiling with actual leases, not parked capture tasks."""
 
-    def __init__(self, changed: Callable[[int], None]) -> None:
+    def __init__(
+        self, changed: Callable[[int], None], waiting: Callable[[], AbstractContextManager[None]]
+    ) -> None:
         super().__init__(POLICY.transport_capacity)
         self.changed = changed
+        self.waiting = waiting
 
     def acquire(self, blocking: bool = True, timeout: float | None = None) -> bool:
-        acquired = super().acquire(blocking=blocking, timeout=timeout)
+        acquired = super().acquire(blocking=False)
+        if not acquired and blocking:
+            with self.waiting():
+                acquired = super().acquire(blocking=True, timeout=timeout)
         if acquired:
             self.changed(1)
         return acquired

@@ -62,6 +62,7 @@ from researchassistant.contracts.models import (
     V2ProbeResult,
     V2SurvivingSource,
 )
+from researchassistant.contracts.query_compiler import RANKED_QUERY_COMPILER_IDS
 from researchassistant.contracts.research_policy import (
     V2_ARTICLE_BODY_PROBE_POLICY_IDENTITY,
 )
@@ -273,7 +274,7 @@ def run_v2_acquisition_probe(
         binding = read_discovery_binding(db_path, discovery_output.run_id)
     except KeyError:
         binding = None
-    if binding is not None and binding.compiler_identity == "source-query-compiler-v3":
+    if binding is not None and binding.compiler_identity in RANKED_QUERY_COMPILER_IDS:
         ranking = V2MetadataRankingArtifact.model_validate_json(
             read_v2_artifact(
                 db_path, discovery_output.run_id, f"phase-3-metadata-ranking-round-{round_number}"

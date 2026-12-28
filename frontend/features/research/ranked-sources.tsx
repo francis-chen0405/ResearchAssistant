@@ -3,6 +3,7 @@ import { researchApi, type RunSnapshot } from "@/lib/api";
 import type { ApiSchemas } from "@/lib/generated/api-contracts";
 import { safeWebUrl } from "../results/source-leads";
 import { understandableV3Stop } from "../shared/presentation";
+import { V3EvidenceStatus } from "../results/v3-status";
 
 type Page = ApiSchemas["V3Page"];
 type Row = ApiSchemas["V3Row"];
@@ -23,6 +24,7 @@ export function ResearchCounts({ snapshot, showStop = true }: { snapshot: RunSna
   const budget = data.budget;
   return (
     <section className="v3-counts">
+      <V3EvidenceStatus evidence={data.evidence_status} reviewStatus={snapshot.v3_review_status} reviewIssues={snapshot.v3_review_issues} />
       <p>
         {data.rounds ? `Round ${data.rounds} of 6` : "Round unassigned"} · {data.actions} actions ·{" "}
         {data.logical_searches} searches · {data.physical_attempts} attempts

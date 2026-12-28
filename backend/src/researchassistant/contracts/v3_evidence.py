@@ -38,6 +38,7 @@ class Candidate(V3Model):
     material: bool = Field(default=False, exclude_if=lambda v: not v)
     proposition: Text
     quotes: tuple[QuoteChoice, ...] = Field(min_length=1, max_length=3)
+    contextual_in_primary: QuoteChoice | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def distinct_roles(self) -> Self:
@@ -130,7 +131,13 @@ class Review(V3Model):
     claim_fit: Score
     methodology: tuple[Text, ...] = Field(max_length=6)
     basis: Literal[
-        "outcome", "attributed", "unrelated", "bibliography", "hypothesis", "discovery", "missing"
+        "outcome",
+        "attributed",
+        "unrelated",
+        "bibliography",
+        "hypothesis",
+        "discovery",
+        "missing",
     ]
 
 
@@ -148,6 +155,7 @@ class Assessment(V3Model):
     limitations: tuple[Text, ...]
     axes: Axes
     addressed_gap_ids: tuple[Digest, ...] = ()
+    verification: Literal["v2"] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class Admission(V3Model):
@@ -218,9 +226,25 @@ class Outcome(V3Model):
     state: Literal["completed", "invalid_output", "pre_dispatch_failure", "unknown"]
     issues: tuple[Issue, ...] = Field(default=(), exclude_if=lambda v: not v)
     result: Extraction | Settlement | None = None
+    partial: Extraction | None = Field(default=None, exclude_if=lambda v: v is None)
+    partial_settlement: Settlement | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def matches(self) -> Self:
+        if self.partial_settlement and (
+            self.state != "invalid_output"
+            or self.partial
+            or self.partial_settlement.group.group_id != self.attempt.group_id
+            or self.partial_settlement.group.source != self.attempt.source
+        ):
+            raise ValueError("invalid partial settlement")
+        if self.partial and (
+            self.state != "invalid_output"
+            or self.attempt.group_id
+            or self.partial.source != self.attempt.source
+            or self.partial.failure
+        ):
+            raise ValueError("invalid partial extraction")
         if (self.state == "completed") != (self.result is not None):
             raise ValueError("only completed attempts have results")
         if isinstance(self.result, Extraction):
@@ -268,7 +292,9 @@ class RankedWork(V3Model):
 
 
 class RecommendationOrder(V3Model):
-    policy: Literal["researchassistant-v3-ranking-v1"] = "researchassistant-v3-ranking-v1"
+    policy: Literal["researchassistant-v3-ranking-v1", "researchassistant-v3-ranking-v2"] = (
+        "researchassistant-v3-ranking-v1"
+    )
     combined: tuple[RankedWork, ...]
     limitations: tuple[Text, ...]
 
@@ -304,7 +330,9 @@ class LiveRevision(V3Model):
 
 
 class Publication(V3Model):
-    policy: Literal["researchassistant-v3-release-v1"] = "researchassistant-v3-release-v1"
+    policy: Literal["researchassistant-v3-release-v1", "researchassistant-v3-release-v2"] = (
+        "researchassistant-v3-release-v1"
+    )
     text: Text
     validation: Literal["verified"]
     evidence_sha256: Digest
@@ -312,6 +340,11 @@ class Publication(V3Model):
 
 
 class FinalOrder(V3Model):
+    review_status: Literal["passed", "failed", "unavailable"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    review_issues: tuple[Text, ...] = Field(default=(), exclude_if=lambda v: not v)
+    reviewed_draft_sha256: Digest | None = Field(default=None, exclude_if=lambda v: v is None)
     publication: Publication | None = Field(default=None, exclude_if=lambda v: v is None)
     recommendations: RecommendationOrder | None = Field(
         default=None, exclude_if=lambda v: v is None

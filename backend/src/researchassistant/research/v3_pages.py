@@ -47,6 +47,14 @@ class PageAdapter(Protocol):
     def search(self, request: SearchRequest) -> SearchResponse: ...
 
 
+def _failure_code(exc: Exception) -> SearchFailureCode:
+    if isinstance(exc, SearchProviderError):
+        return exc.code
+    if isinstance(exc, httpx.TimeoutException):
+        return SearchFailureCode.TIMEOUT
+    return SearchFailureCode.CONNECTION
+
+
 @dataclass(frozen=True, slots=True)
 class PageMetadata:
     results: tuple[SearchResult, ...]
@@ -106,12 +114,17 @@ def _flag(budget: RunBudget, provider: str, field: str) -> bool:
 
 
 def _extras(budget: RunBudget, provider: str) -> dict[str, object]:
-    return optional_request_fields(
+    fields = optional_request_fields(
         provider,
         enabled=_flag(budget, provider, "extras"),
         capability_verified=_flag(budget, provider, "capability_verified"),
         price_verified=_flag(budget, provider, "price_verified"),
     )
+    if provider == "exa" and _flag(budget, provider, "exclusions_v1"):
+        from researchassistant.providers.exa import DEFAULT_EXCLUDED_DOMAINS
+
+        fields["excludeDomains"] = list(DEFAULT_EXCLUDED_DOMAINS)
+    return fields
 
 
 def page_work(
@@ -182,7 +195,7 @@ class _Observer:
         expected.update(
             {
                 k: json.dumps(v, sort_keys=True, separators=(",", ":"))
-                if isinstance(v, dict)
+                if isinstance(v, (dict, list))
                 else v
                 for k, v in extras.items()
             }
@@ -292,9 +305,22 @@ class _Observer:
                     errors.append(exc)
                     return ServiceResult(state="pre_dispatch_failure", cost_usd=Decimal(0))
                 except (httpx.HTTPError, SearchProviderError) as exc:
-                    # A read failure or rejected streamed response may follow
-                    # dispatch. Persist the uncertainty before returning control.
                     errors.append(exc)
+                    if bound.basis == "documented_free" and price == 0:
+                        # Free searches have no financial exposure. Store only
+                        # the category so independent providers can continue.
+                        return ServiceResult(
+                            state="failed",
+                            cost_usd=Decimal(0),
+                            result_json=json.dumps(
+                                {
+                                    "version": "v3-free-search-failure-v1",
+                                    "code": _failure_code(exc).value,
+                                },
+                                sort_keys=True,
+                            ),
+                        )
+                    # A paid request may have incurred a charge.
                     return ServiceResult(state="unknown")
                 held.append(result)
                 raw = result.content
@@ -387,6 +413,12 @@ class _Observer:
                     "provider charge outside verified bound",
                 )
             if errors:
+                if isinstance(errors[0], httpx.HTTPError):
+                    raise SearchProviderError(
+                        _failure_code(errors[0]),
+                        "Discovery transport failed",
+                        retryable=True,
+                    ) from errors[0]
                 raise errors[0]
             response = held[0]
         if request.provider is DiscoveryProvider.PUBMED and request_kind == "primary":

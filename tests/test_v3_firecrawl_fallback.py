@@ -13,8 +13,10 @@ from test_v3_handoffs import NOW, sample
 
 from researchassistant.agents.v3_capture import capture_source
 from researchassistant.contracts.scraping import ScrapeRequest
+from researchassistant.contracts.v3_capture import UnusableCapture
 from researchassistant.contracts.v3_common import fingerprint
 from researchassistant.contracts.v3_settings import V3ProviderBudget
+from researchassistant.evidence.v3_content import redirect_reason
 from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
 from researchassistant.providers.config import FirecrawlConfig, WigoloConfig
 from researchassistant.providers.firecrawl import FirecrawlAcquisitionAdapter
@@ -28,19 +30,48 @@ from researchassistant.storage.v3_transactions import append, read_checkpoint
 
 
 @pytest.mark.parametrize(
-    "failure", [None, "timeout", "connection", "forbidden", "key", "preflight_timeout"]
+    "url,reason",
+    [
+        ("https://example.org/captcha", "unusable_browser_check"),
+        ("https://example.org/login?next=/study", "unusable_login"),
+        ("https://example.org/articles/captcha-research", None),
+    ],
 )
-def test_firecrawl_is_separately_admitted_once_and_replayed(
-    tmp_path: Path, failure: str | None
+def test_access_redirects(url: str, reason: str | None) -> None:
+    assert redirect_reason("https://example.org/study", url) == reason
+
+
+@pytest.mark.parametrize(
+    "failure,limit",
+    [
+        (None, 1),
+        (None, 10),
+        ("timeout", 10),
+        ("connection", 10),
+        ("forbidden", 10),
+        ("key", 10),
+        ("preflight_timeout", 10),
+        ("browser_content", 10),
+        ("login_content", 10),
+        ("navigation_content", 10),
+        ("primary_browser", 10),
+        ("primary_login", 10),
+        ("interrupt", 10),
+    ],
+)
+def test_firecrawl_is_separately_admitted_per_capture_and_replayed(
+    tmp_path: Path, failure: str | None, limit: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run_id = uuid4()
     config = settings()
     acquisition = tuple(
         sorted(
             (
-                *config.budgets.acquisition_budgets,
                 V3ProviderBudget(
-                    provider="firecrawl", max_cost_usd=Decimal("0.02"), max_requests=1
+                    provider="fixture", max_cost_usd=Decimal(0), max_requests=limit + 1
+                ),
+                V3ProviderBudget(
+                    provider="firecrawl", max_cost_usd=Decimal("0.02"), max_requests=limit
                 ),
             ),
             key=lambda b: b.provider,
@@ -59,7 +90,12 @@ def test_firecrawl_is_separately_admitted_once_and_replayed(
         if failure == "forbidden":
             return httpx.Response(403)
         return httpx.Response(
-            200, headers={"content-type": "text/html"}, text="<html><script>void 0</script></html>"
+            200,
+            headers={"content-type": "text/html"},
+            text={
+                "primary_browser": "<h1>Checking your browser</h1>",
+                "primary_login": "<h1>Login required</h1><p>Sign in to continue</p>",
+            }.get(failure, "<html><script>void 0</script></html>"),
         )
 
     def firecrawl(request: httpx.Request) -> httpx.Response:
@@ -75,7 +111,11 @@ def test_firecrawl_is_separately_admitted_once_and_replayed(
             json={
                 "success": True,
                 "data": {
-                    "markdown": "# Study\n\nA measured effect was observed.",
+                    "markdown": {
+                        "browser_content": "# Just a moment...\n\nChecking your browser",
+                        "login_content": "# Login required\n\nSign in to continue",
+                        "navigation_content": "[Home](/) | [About](/about) | [Contact](/contact)",
+                    }.get(failure, "# Study\n\nA measured effect was observed."),
                     "metadata": {"sourceURL": "https://example.org/study", "statusCode": 200},
                 },
             },
@@ -126,12 +166,41 @@ def test_firecrawl_is_separately_admitted_once_and_replayed(
             ),
         )
         assert budget.choose((Plan(priority="capture", steps=(work,)),), plan_id=uuid4()).hold
+        if failure == "interrupt":
+            choose = budget.choose
+
+            def interrupt(*args: object, **kwargs: object) -> object:
+                raise RuntimeError("interrupted before alternate admission")
+
+            monkeypatch.setattr(budget, "choose", interrupt)
+            with pytest.raises(RuntimeError, match="interrupted"):
+                capture_source(budget, work, primary, request, fallback=fallback)
+            saved = read_checkpoint(path, run_id).budget
+            assert len(saved.starts) == 1 and len(saved.finishes) == 1
+            assert not calls
+            monkeypatch.setattr(budget, "choose", choose)
         if failure is None:
             foreign = Mock(spec=V3FirecrawlAdapter)
             foreign.primary = object()
             with pytest.raises(ValueError, match="different primary adapter"):
                 capture_source(budget, work, primary, request, fallback=foreign)
             assert not read_checkpoint(path, run_id).budget.starts
+        if failure in {"browser_content", "login_content", "navigation_content"}:
+            result = capture_source(budget, work, primary, request, fallback=fallback)
+            assert result.state == "failed" and result.capture is None
+            receipt = UnusableCapture.model_validate_json(result.result_json)
+            assert (
+                receipt.code
+                == {
+                    "browser_content": "unusable_browser_check",
+                    "login_content": "unusable_login",
+                    "navigation_content": "unusable_navigation",
+                }[failure]
+            )
+            assert receipt.request.provider == "firecrawl"
+            assert capture_source(budget, work, primary, request, fallback=fallback) == result
+            assert len(calls) == 1
+            return
         if failure in {"forbidden", "key", "preflight_timeout"}:
             result = capture_source(budget, work, primary, request, fallback=fallback)
             assert result.state == "failed"
@@ -148,7 +217,7 @@ def test_firecrawl_is_separately_admitted_once_and_replayed(
                 assert result.cost_usd == 0
                 assert not read_checkpoint(path, run_id).budget.unresolved
             return
-        if failure:
+        if failure in {"timeout", "connection"}:
             with pytest.raises(AdmissionDenied) as blocked:
                 capture_source(budget, work, primary, request, fallback=fallback)
             assert blocked.value.reason.reason == "unknown_outcome"
@@ -177,10 +246,16 @@ def test_firecrawl_is_separately_admitted_once_and_replayed(
         paid = next(
             s for s in checkpoint.budget.starts if s.quote.work.bound.provider == "firecrawl"
         )
-        assert paid.quote.work.bound.max_cost_usd == Decimal("0.02")
-        second = work.model_copy(update={"index": 1})
-        assert budget.choose((Plan(priority="capture", steps=(second,)),), plan_id=uuid4()).hold
-        failed = capture_source(budget, second, primary, request, fallback=fallback)
-        assert failed.state == "failed"
-        assert len(calls) == 1
-        assert len(read_checkpoint(path, run_id).budget.starts) == 3
+        assert paid.quote.work.bound.max_cost_usd == Decimal("0.02") / limit
+        for index in range(1, limit + 1):
+            next_work = work.model_copy(update={"index": index})
+            plan = Plan(priority="capture", steps=(next_work,))
+            assert budget.choose((plan,), plan_id=uuid4()).hold
+            outcome = capture_source(budget, next_work, primary, request, fallback=fallback)
+            assert outcome.state == ("completed" if index < limit else "failed")
+        assert capture_source(budget, work, primary, request, fallback=fallback) == result
+        assert len(calls) == limit
+        frozen = read_checkpoint(path, run_id).budget
+        assert len(frozen.starts) == 2 * limit + 1
+        assert frozen.balance("acquisition/firecrawl/calls").remaining == 0
+        assert frozen.balance("acquisition/firecrawl/usd").committed == Decimal("0.02")

@@ -28,7 +28,10 @@ from researchassistant.contracts.model_contracts import (
     StrictModel,
     _validate_aware_datetime,
 )
-from researchassistant.contracts.research_directions import ResearchDirection, ResearchDirections
+from researchassistant.contracts.research_directions import (
+    ResearchDirection,
+    ResearchDirections,
+)
 
 DISCOVERY_POLICY_ID = "source-discovery-v2-2026-10-05-v1"
 COMPILER_ID = "source-query-compiler-v1"
@@ -52,6 +55,7 @@ Provider = Literal[
     DiscoveryProvider.SERPSEARCH,
     DiscoveryProvider.BRAVE,
     DiscoveryProvider.SERPER,
+    DiscoveryProvider.SERPER_SCHOLAR,
 ]
 
 
@@ -148,7 +152,10 @@ class V2MetadataDiscoveryPolicy(V2DiscoveryPolicy):
     def page_size_for(
         self, provider: DiscoveryProvider, mode: SearchMode, native_page_limit: int
     ) -> int:
-        if mode == "lexical" and provider in {DiscoveryProvider.OPENALEX, DiscoveryProvider.ARXIV}:
+        if mode == "lexical" and provider in {
+            DiscoveryProvider.OPENALEX,
+            DiscoveryProvider.ARXIV,
+        }:
             return min(self.metadata_page_size, native_page_limit)
         return native_page_limit
 
@@ -273,7 +280,9 @@ class V2SanitizedParameter(V2DiscoveryValue):
     @model_validator(mode="after")
     def sanitized(self) -> V2SanitizedParameter:
         if re.search(
-            r"key|token|secret|password|credential|authorization|signature", self.name, re.I
+            r"key|token|secret|password|credential|authorization|signature",
+            self.name,
+            re.I,
         ):
             raise ValueError("credential parameters cannot be serialized")
         if isinstance(self.value, str) and "://" in self.value:
@@ -293,7 +302,10 @@ class V2CompiledQueryAction(V2DiscoveryArtifact):
     requested_depth: int = Field(strict=True, ge=1, le=50)
     effective_depth: int = Field(strict=True, ge=1, le=50)
     compiler_identity: Literal[
-        "source-query-compiler-v1", "source-query-compiler-v2", "source-query-compiler-v3"
+        "source-query-compiler-v1",
+        "source-query-compiler-v2",
+        "source-query-compiler-v3",
+        "source-query-compiler-v4",
     ] = COMPILER_ID
     policy: V2DiscoveryPolicy | V2MetadataDiscoveryPolicy | V2ProductDiscoveryPolicy
     capabilities: V2ProviderCapabilities
@@ -627,7 +639,10 @@ class V2PreviewResult(V2DiscoveryArtifact):
             self.snapshot_truncated != snapshot.truncated
         ):
             raise ValueError("preview truncation diagnostic differs from snapshot")
-        from researchassistant.contracts.v3_capture import CAPTURE_VERSION, MappedSnapshot
+        from researchassistant.contracts.v3_capture import (
+            CAPTURE_VERSION,
+            MappedSnapshot,
+        )
 
         if snapshot.normalization_version == CAPTURE_VERSION:
             if not isinstance(snapshot, MappedSnapshot) or (
@@ -639,7 +654,8 @@ class V2PreviewResult(V2DiscoveryArtifact):
         for span in self.spans:
             if isinstance(snapshot, MappedSnapshot):
                 snapshot.mapping.region(
-                    span.start - len(span.context_before), span.end + len(span.context_after)
+                    span.start - len(span.context_before),
+                    span.end + len(span.context_after),
                 )
             if span.end > len(text):
                 raise ValueError("preview offsets exceed immutable snapshot")
@@ -665,7 +681,9 @@ class V2SeedEligibility(V2DiscoveryArtifact):
     eligible: bool
     reason: Label
     seed_identity: Literal[
-        "source-seed-expansion-v1", "source-seed-expansion-v2", "source-seed-expansion-v3"
+        "source-seed-expansion-v1",
+        "source-seed-expansion-v2",
+        "source-seed-expansion-v3",
     ] = SEED_ID
 
     @model_validator(mode="after")
@@ -706,7 +724,9 @@ class V2GraphNeighborAction(V2DiscoveryArtifact):
     policy: V2DiscoveryPolicy | V2MetadataDiscoveryPolicy | V2ProductDiscoveryPolicy
     capabilities: V2ProviderCapabilities
     seed_identity: Literal[
-        "source-seed-expansion-v1", "source-seed-expansion-v2", "source-seed-expansion-v3"
+        "source-seed-expansion-v1",
+        "source-seed-expansion-v2",
+        "source-seed-expansion-v3",
     ] = SEED_ID
 
     @model_validator(mode="after")
@@ -807,6 +827,7 @@ class V2DiscoveryProviderBudget(V2DiscoveryValue):
             DiscoveryProvider.SERPSEARCH: 12,
             DiscoveryProvider.BRAVE: 6,
             DiscoveryProvider.SERPER: 6,
+            DiscoveryProvider.SERPER_SCHOLAR: 6,
             DiscoveryProvider.EXA: 18,
             DiscoveryProvider.OPENALEX: 10,
             DiscoveryProvider.ARXIV: 6,
@@ -835,7 +856,10 @@ class V2DiscoveryBinding(V2DiscoveryArtifact):
     source_identity_hash: Digest
     prompt_schema_hash: Digest
     compiler_identity: Literal[
-        "source-query-compiler-v1", "source-query-compiler-v2", "source-query-compiler-v3"
+        "source-query-compiler-v1",
+        "source-query-compiler-v2",
+        "source-query-compiler-v3",
+        "source-query-compiler-v4",
     ] = COMPILER_ID
     ranking_identity: Literal[
         "source-candidate-ranking-v1",
@@ -847,7 +871,9 @@ class V2DiscoveryBinding(V2DiscoveryArtifact):
     ] = RANKING_ID
     preview_identity: Literal["source-claim-preview-v1", "source-claim-preview-v2"] = PREVIEW_ID
     seed_identity: Literal[
-        "source-seed-expansion-v1", "source-seed-expansion-v2", "source-seed-expansion-v3"
+        "source-seed-expansion-v1",
+        "source-seed-expansion-v2",
+        "source-seed-expansion-v3",
     ] = SEED_ID
 
     @model_validator(mode="after")

@@ -166,7 +166,7 @@ def test_active_inspection_subprocess_returns_running_exit_code(tmp_path: Path) 
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=60,  # Allow instrumented CLI imports during coverage runs.
     )
 
     assert result.returncode == CLIExitCode.RUNNING

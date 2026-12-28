@@ -42,8 +42,19 @@ def intent(item: Assignment | AnalysisGroup, number: int = 1) -> Attempt:
     )
 
 
-def prepare(path: Path, *, extract: bool = True) -> tuple[V3Run, Assignment, Extraction]:
-    with _v3_run_scope(path, uuid4(), "Exact Claim", settings(), lambda: NOW) as identity:
+def prepare(
+    path: Path, *, extract: bool = True, historical: bool = False
+) -> tuple[V3Run, Assignment, Extraction]:
+    config = settings()
+    if historical:
+        config = config.model_copy(
+            update={
+                "routes": tuple(
+                    r for r in config.routes if r.stage not in {"synthesizer", "reviewer"}
+                )
+            }
+        )
+    with _v3_run_scope(path, uuid4(), "Exact Claim", config, lambda: NOW) as identity:
         history, assigned, extracted = sample(identity)
         for value in (*history.gaps, *history.actions, assigned):
             assert append(path, identity, value, NOW).inserted
@@ -74,7 +85,8 @@ def counts(path: Path) -> tuple[int, ...]:
 
 def test_crash_between_groups_release_and_replay(tmp_path: Path) -> None:
     path = tmp_path / "journal #?.sqlite"
-    identity, assigned, extracted = prepare(path)
+    # Historical contract-only journals predate final review and publication.
+    identity, assigned, extracted = prepare(path, historical=True)
     first, second = extracted.groups
     saved = finish(path, identity, settle(first))
     assert counts(path) == (4, 12, 0, 0)

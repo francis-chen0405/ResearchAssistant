@@ -6,6 +6,7 @@ from uuid import uuid4
 import httpx
 import pytest
 import test_v3_budget as fixture
+from pydantic import BaseModel
 from test_v3_findings import report
 from test_v3_handoffs import run, sample
 from test_v3_scout import FakeScout
@@ -26,6 +27,7 @@ from researchassistant.contracts.scraping import ScrapeRequest
 from researchassistant.contracts.v3_common import fingerprint
 from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
 from researchassistant.providers.config import CaptureConfig
+from researchassistant.providers.llm import LLMRequest
 from researchassistant.providers.v3_budget import Plan
 from researchassistant.research.v3_pursuits import investigate
 from researchassistant.storage.v3_transactions import read_checkpoint
@@ -59,7 +61,7 @@ def test_link_scout_capture_replay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decision: ScoutDecision
 ) -> None:
     class DecisionScout(FakeScout):
-        def generate(self, request):
+        def generate(self, request: LLMRequest) -> BaseModel:
             self.sends += 1
             return ScoutBatch(
                 run_id=request.run_id,

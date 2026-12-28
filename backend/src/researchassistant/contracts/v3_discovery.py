@@ -6,7 +6,10 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from researchassistant.contracts.discovery_v2 import V3CompiledQueryAction
-from researchassistant.contracts.metadata_ranking import MetadataIdentityConflict, MetadataRank
+from researchassistant.contracts.metadata_ranking import (
+    MetadataIdentityConflict,
+    MetadataRank,
+)
 from researchassistant.contracts.model_contracts import DiscoveryProvider
 from researchassistant.contracts.research_directions import ResearchDirection
 from researchassistant.contracts.search import SearchResult
@@ -14,6 +17,17 @@ from researchassistant.contracts.v3_common import Digest, Round, V3Model, V3RunR
 from researchassistant.contracts.v3_excerpts import ExcerptReceipt
 from researchassistant.contracts.v3_pursuit import Target
 from researchassistant.contracts.v3_retrieval import RetrievalMode
+
+
+class DiscoveryWindow(V3Model):
+    """Freeze the pages admitted to a direction's joint shortlist."""
+
+    version: Literal["discovery-window-v1"] = "discovery-window-v1"
+    run: V3RunRef
+    round_number: Round
+    direction: ResearchDirection
+    included: tuple[UUID, ...]
+    late: tuple[UUID, ...]
 
 
 class NormalizedPage(V3Model):

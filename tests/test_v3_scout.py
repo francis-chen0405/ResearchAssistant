@@ -189,8 +189,8 @@ def test_invalid_mapping_allows_only_two_identical_sends(tmp_path: Path) -> None
         )
 
 
-@pytest.mark.parametrize("uncertain", [False, True])
-def test_scout_isolates_only_proven_predispatch_failure(tmp_path: Path, uncertain: bool) -> None:
+@pytest.mark.parametrize("failure", ["connect", "read", "rate_limit", "malformed"])
+def test_scout_isolates_settled_failures(tmp_path: Path, failure: str) -> None:
     import httpx
 
     from researchassistant.providers.mimo import MimoFailureCode, MimoProviderError
@@ -199,8 +199,16 @@ def test_scout_isolates_only_proven_predispatch_failure(tmp_path: Path, uncertai
         def generate(self, request: LLMRequest) -> ScoutBatch:
             if request.input_artifact.candidates[0].item_id in plan.plan.batches[0]:
                 self.sends += 1
+                if failure == "rate_limit":
+                    raise MimoProviderError(
+                        MimoFailureCode.RATE_LIMIT, "limited", retryable=True, http_status=429
+                    )
+                if failure == "malformed":
+                    raise MimoProviderError(
+                        MimoFailureCode.SCHEMA, "invalid response", retryable=True
+                    )
                 try:
-                    if uncertain:
+                    if failure == "read":
                         raise httpx.ReadTimeout("response lost")
                     raise httpx.ConnectError("connection refused")
                 except httpx.HTTPError as exc:
@@ -221,13 +229,18 @@ def test_scout_isolates_only_proven_predispatch_failure(tmp_path: Path, uncertai
         )
         plan = prepare_scout(b, history.actions[0].action_id, items, enhanced=False)
         fake = OfflineFirst(b)
-        if uncertain:
+        if failure == "read":
             with pytest.raises(MimoProviderError):
                 scout_batch_for_source(b, plan, 0, fake)
             assert read_checkpoint(b.path, b.run.run_id).budget.unresolved
             assert fake.sends == 1
         else:
             assert scout_batch_for_source(b, plan, 0, fake) is None
+            ledger = read_checkpoint(b.path, b.run.run_id).budget
+            assert not ledger.unresolved
+            if failure in {"rate_limit", "malformed"}:
+                assert ledger.finishes[-1].no_dispatch_charge is None
+                assert ledger.starts[-1].physical_id in ledger.unmeasured
             assert scout_batch_for_source(b, plan, 1, fake).items
             assert scout_batch_for_source(b, plan, 0, fake) is None
             assert fake.sends == 2

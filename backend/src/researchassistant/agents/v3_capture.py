@@ -1,21 +1,33 @@
 """Single-attempt capture inside the existing V3 service admission and replay owner."""
 
+from collections.abc import Callable
+from contextlib import nullcontext
 from decimal import Decimal
+from typing import Protocol
 from uuid import uuid5
 
 from researchassistant.contracts.research_discovery import ScoutBatch
-from researchassistant.contracts.scraping import ScrapeRequest
+from researchassistant.contracts.scraping import MappedResponse, ScrapeRequest
 from researchassistant.contracts.v3_actions import Action
 from researchassistant.contracts.v3_capture import (
     FALLBACK_CODES,
+    UNUSABLE_CAPTURE_CODES,
     CaptureFailure,
     CaptureInput,
     CaptureReceipt,
+    DocumentProvenance,
     MappedSnapshot,
+    UnusableCapture,
     mapped_id,
 )
 from researchassistant.contracts.v3_common import fingerprint
-from researchassistant.providers.acquisition import AcquisitionFailureCode, WigoloAcquisitionAdapter
+from researchassistant.contracts.v3_pursuit import Target
+from researchassistant.evidence.v3_content import redirect_reason, unusable_reason
+from researchassistant.providers.acquisition import (
+    AcquisitionFailureCode,
+    WigoloAcquisitionAdapter,
+    structured_ncbi_only,
+)
 from researchassistant.providers.firecrawl import FirecrawlPreDispatchError
 from researchassistant.providers.scraper import ScraperProviderError
 from researchassistant.providers.v3_admission import (
@@ -23,10 +35,50 @@ from researchassistant.providers.v3_admission import (
     RunBudget,
     ServiceResult,
 )
-from researchassistant.providers.v3_budget import Plan, ServiceBound, Shortfall, Work
+from researchassistant.providers.v3_budget import (
+    Plan,
+    ServiceBound,
+    Shortfall,
+    Work,
+    firecrawl_request_bound,
+)
 from researchassistant.providers.v3_firecrawl import V3FirecrawlAdapter
 from researchassistant.storage.v3_checkpoint import Checkpoint
 from researchassistant.storage.v3_transactions import read_checkpoint
+
+
+class CaptureAdapter(Protocol):
+    def capture(
+        self, request: CaptureInput, *, check_cancelled: Callable[[], None]
+    ) -> MappedResponse: ...
+
+
+def capture_location(
+    budget: RunBudget,
+    work: Work,
+    inputs: CaptureInput,
+    adapter: CaptureAdapter,
+    *,
+    target: Target | None = None,
+) -> ServiceResult:
+    """Dispatch one explicitly authorized location through the capture journal."""
+    state = read_checkpoint(budget.path, budget.run.run_id)
+    if state.identity != budget.run or not any(
+        a.action_id == work.owner and a.round_number == work.round_number
+        for a in state.history.actions
+    ):
+        raise ValueError("capture lacks an authorized action in this round")
+    linked = next(
+        (p for p in state.pursuits if p.action and p.action.action_id == work.owner),
+        None,
+    )
+    if linked:
+        if (work.stage == "capture" and (work.index or inputs.url != linked.target.location)) or (
+            work.stage == "resolve" and target != linked.target
+        ):
+            raise ValueError("unowned linked capture")
+        require_capture_eligible(state, linked.action)
+    return _dispatch_capture(budget, work, inputs, adapter, target=target)
 
 
 def capture_source(
@@ -36,6 +88,7 @@ def capture_source(
     request: ScrapeRequest,
     *,
     fallback: V3FirecrawlAdapter | None = None,
+    target: Target | None = None,
 ) -> ServiceResult:
     """The dated snapshot and service charge commit atomically before downstream Probe."""
     if fallback is not None and fallback.primary is not adapter:
@@ -66,7 +119,7 @@ def capture_source(
         if work.index or request.url != linked.target.location:
             raise ValueError("unowned linked capture")
         require_capture_eligible(state, linked.action)
-    result = _dispatch_capture(budget, work, inputs, adapter)
+    result = _dispatch_capture(budget, work, inputs, adapter, target=target)
     if fallback is None or result.state != "failed" or not result.result_json:
         return result
     try:
@@ -75,6 +128,15 @@ def capture_source(
         return result
     if failure.request != inputs:
         raise ValueError("fallback failure belongs to a different request")
+    if target and failure.code in {
+        "authentication_failure",
+        "paywalled",
+        "challenge_blocked",
+        "unusable_browser_check",
+        "unusable_login",
+    }:
+        # An access screen cannot authorize a paid rendering service.
+        return result
     configured = next(
         (
             b
@@ -83,7 +145,7 @@ def capture_source(
         ),
         None,
     )
-    if not configured or configured.max_requests != 1 or configured.max_cost_usd <= 0:
+    if not configured or not configured.max_requests or configured.max_cost_usd <= 0:
         return result
     alternate = failure.firecrawl_input()
     alternate_work = Work(
@@ -95,22 +157,12 @@ def capture_source(
         bound=ServiceBound(
             provider=alternate.provider,
             request_sha256=fingerprint(alternate),
-            max_cost_usd=configured.max_cost_usd,
+            max_cost_usd=firecrawl_request_bound(configured),
             basis="configured_upper_bound",
         ),
     )
 
-    def another_fallback_started() -> bool:
-        checkpoint = read_checkpoint(budget.path, run.run_id)
-        return any(
-            s.quote.work.stage == "capture"
-            and s.quote.work.bound.provider == "firecrawl"
-            and s.quote.work.key != alternate_work.key
-            for s in checkpoint.budget.starts
-        )
-
-    if another_fallback_started():
-        return result
+    # choose() atomically checks both run limits and reuses this attempt's saved plan.
     try:
         decision = budget.choose(
             (Plan(priority="capture", steps=(alternate_work,)),),
@@ -118,29 +170,25 @@ def capture_source(
         )
         if not decision.hold:
             return result
-        return _dispatch_capture(budget, alternate_work, alternate, fallback)
+        return _dispatch_capture(budget, alternate_work, alternate, fallback, target=target)
     except AdmissionDenied as exc:
         if exc.reason.reason in {"unknown_outcome", "wait_for_settlement"}:
             raise
         return result
-    except ValueError:
-        # Another worker may have consumed the single fallback slot since the
-        # checkpoint read. All other validation failures remain visible.
-        if another_fallback_started():
-            return result
-        raise
 
 
 def _dispatch_capture(
     budget: RunBudget,
     work: Work,
     inputs: CaptureInput,
-    adapter: WigoloAcquisitionAdapter | V3FirecrawlAdapter,
+    adapter: CaptureAdapter,
+    *,
+    target: Target | None = None,
 ) -> ServiceResult:
     run = budget.run
     bound = work.bound
     if (
-        work.stage != "capture"
+        work.stage not in {"capture", "resolve"}
         or not isinstance(bound, ServiceBound)
         or bound.request_sha256 != fingerprint(inputs)
         or bound.provider != inputs.provider
@@ -161,6 +209,21 @@ def _dispatch_capture(
             }:
                 if finish.state == "completed" and not finish.capture:
                     raise ValueError("missing mapped capture")
+                if finish.capture and (
+                    finish.capture.request != inputs
+                    or finish.capture.work_key != work.key
+                    or finish.capture.snapshot.run_id != run.run_id
+                ):
+                    raise ValueError("replayed capture belongs to a different request")
+                if finish.capture and target and finish.capture.snapshot.mapping.document:
+                    document = finish.capture.snapshot.mapping.document
+                    if any(
+                        getattr(target, name)
+                        and getattr(document, name)
+                        and getattr(target, name) != getattr(document, name)
+                        for name in ("doi", "pmid", "pmcid", "openalex")
+                    ):
+                        raise ValueError("replayed capture belongs to a different work")
                 return ServiceResult(
                     state=finish.state,
                     capture=finish.capture,
@@ -173,24 +236,91 @@ def _dispatch_capture(
         # No measured fee is available here for a paid route. Keep its reservation.
         cost = Decimal(0) if not bound.max_cost_usd else None
         try:
-            result = adapter.capture(inputs, check_cancelled=budget.scheduler.check_cancelled)
+            with structured_ncbi_only() if target else nullcontext():
+                result = adapter.capture(inputs, check_cancelled=budget.scheduler.check_cancelled)
         except FirecrawlPreDispatchError as exc:
             # The independently verified source failed before any paid request.
             return ServiceResult(state="failed", cost_usd=Decimal(0), result_json=exc.code)
         except ScraperProviderError as exc:
-            if isinstance(adapter, V3FirecrawlAdapter) and exc.code in {
+            if exc.code == "cancelled_before_dispatch":
+                return ServiceResult(state="pre_dispatch_failure", cost_usd=Decimal(0))
+            if (
+                isinstance(adapter, V3FirecrawlAdapter)
+                or bound.max_cost_usd
+                or (work.stage == "resolve" and bound.provider == "ncbi")
+            ) and exc.code in {
                 AcquisitionFailureCode.TIMEOUT,
                 AcquisitionFailureCode.CONNECTION,
             }:
                 # The provider may have accepted and billed the request before
                 # the response was lost. Retain the full reservation.
                 return ServiceResult(state="unknown", cost_usd=None, result_json=exc.code)
+            if exc.code in UNUSABLE_CAPTURE_CODES:
+                return ServiceResult(
+                    state="failed",
+                    cost_usd=cost,
+                    result_json=UnusableCapture(request=inputs, code=exc.code).model_dump_json(),
+                )
             detail = (
                 CaptureFailure(request=inputs, code=exc.code).model_dump_json()
                 if work.number == 1 and exc.code in FALLBACK_CODES
                 else exc.code
             )
             return ServiceResult(state="failed", cost_usd=cost, result_json=detail)
+        if bound.provider == "openalex_content":
+            # A completed content download has the documented fixed unit price.
+            cost = bound.max_cost_usd
+        unusable = redirect_reason(result.original_url, result.resolved_url) or unusable_reason(
+            result.text, result.mapping
+        )
+        if target:
+            from researchassistant.evidence.v3_work_identity import (
+                capture_identity_conflict,
+            )
+
+            conflict = capture_identity_conflict(
+                target,
+                requested_url=inputs.url,
+                resolved_url=result.resolved_url,
+                text=result.text,
+            )
+            if conflict:
+                return ServiceResult(state="failed", cost_usd=cost, result_json=conflict)
+            if result.mapping.document is None:
+                from researchassistant.evidence.v3_document import document_access
+
+                document = DocumentProvenance(
+                    doi=target.doi,
+                    pmid=target.pmid,
+                    pmcid=target.pmcid,
+                    openalex=target.openalex,
+                    urls=tuple(
+                        dict.fromkeys(
+                            u
+                            for u in (
+                                target.url,
+                                *target.alternate_urls,
+                                result.resolved_url,
+                            )
+                            if u
+                        )
+                    )[:100],
+                    origins=target.origins,
+                    access=document_access(result),
+                    route=inputs.provider,
+                )
+                mapping = result.mapping.model_copy(update={"document": document})
+                result = result.model_copy(
+                    update={"mapping": mapping, "map_sha256": fingerprint(mapping)}
+                )
+        if unusable:
+            # Preserve the charge even when the response is only a shell.
+            # Only explicitly eligible browser/login codes permit an alternate.
+            return ServiceResult(
+                state="failed",
+                cost_usd=cost,
+                result_json=UnusableCapture(request=inputs, code=unusable).model_dump_json(),
+            )
         now = budget.clock()
         attempt = uuid5(run.run_id, work.key)
         snapshot = MappedSnapshot(

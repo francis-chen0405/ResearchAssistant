@@ -38,6 +38,15 @@ from researchassistant.contracts.v3_common import digest, fingerprint
 from researchassistant.contracts.v3_director import Opportunities, ReviewResult
 from researchassistant.contracts.v3_findings import FindingsResponse
 from researchassistant.contracts.v3_settings import V3Setting
+from researchassistant.contracts.v3_synthesis import (
+    Draft,
+    Interpretation,
+    ReviewInput,
+    ReviewResponse,
+    Statement,
+    StatementReview,
+    SynthesisInput,
+)
 from researchassistant.contracts.v3_transition import (
     ActionDone,
     OpenRound,
@@ -68,6 +77,42 @@ class Roles(Adapter):
 
     def generate(self, r: LLMRequest) -> BaseModel:
         self.calls[r.stage] += 1
+        if r.stage == LLMStage.SYNTHESIZER:
+            data = r.input_artifact
+            assert isinstance(data, SynthesisInput)
+            return Draft(
+                statements=tuple(
+                    Statement(
+                        finding_id=f.finding_id,
+                        ledger_id=f.ledger_id,
+                        source_id=f.source_id,
+                        passage_indexes=(0,),
+                        relationship=f.relationship,
+                        text=f.passages[0].text[:1000],
+                        qualifiers=f.qualifiers,
+                    )
+                    for f in data.findings
+                ),
+                gap_ids=data.evidence_status.unresolved_gap_ids,
+                interpretation=Interpretation(
+                    finding_ids=tuple(f.finding_id for f in data.findings),
+                    text="The findings describe the measured effect within the study scope.",
+                )
+                if data.evidence_status.status != "insufficient"
+                else None,
+            )
+        if r.stage == LLMStage.REVIEWER:
+            data = r.input_artifact
+            assert isinstance(data, ReviewInput)
+            return ReviewResponse(
+                draft_sha256=data.draft_sha256,
+                statements=tuple(
+                    StatementReview(statement_id=i, failed=(), reason="Checked")
+                    for i in data.statement_ids
+                ),
+                global_failures=(),
+                reason="Checked against the passages",
+            )
         if r.stage == LLMStage.PLANNER:
             return V2InitialPlannerConceptsOutput(
                 queries=tuple(
@@ -176,7 +221,7 @@ def next_round(o: RoundCoordinator, n: int) -> OpenRound:
     return opened
 
 
-def test_two_misses_and_restart(tmp_path: Path) -> None:
+def test_empty_rounds_continue_after_restart(tmp_path: Path) -> None:
     path = tmp_path / "two.db"
     rid = uuid4()
     with session(path, rid) as (o, r):
@@ -187,10 +232,37 @@ def test_two_misses_and_restart(tmp_path: Path) -> None:
         o.complete(ActionDone(action_id=second.searches[0].action.action_id, outcome="empty"))
         assert o.reconcile() is None
         o.complete(ActionDone(action_id=first.searches[0].action.action_id, outcome="empty"))
-        assert o.reconcile().reason == "diminished_returns"
-        assert o.advance(capacity(o.budget, 3)) is None
-        assert r.calls == {LLMStage.GAP_ANALYSIS: 1, LLMStage.SEARCH_AGENT: 1}
+        assert o.reconcile() is None
+        for n in range(3, 7):
+            opened = next_round(o, n)
+            o.complete(ActionDone(action_id=opened.searches[0].action.action_id, outcome="empty"))
+        assert o.reconcile().reason == "six_rounds"
+        assert o.advance(capacity(o.budget, 6)) is None
+        assert r.calls == {LLMStage.GAP_ANALYSIS: 5, LLMStage.SEARCH_AGENT: 5}
         assert not o.director.checkpoint().budget.holds
+
+
+def test_diminishing_returns_requires_prior_improvement(tmp_path: Path) -> None:
+    from researchassistant.storage.v3_transitions import two_misses
+
+    with session(tmp_path / "progress.db", uuid4()) as (owner, _):
+        for n in range(1, 4):
+            opened = next_round(owner, n)
+            owner.complete(
+                ActionDone(action_id=opened.searches[0].action.action_id, outcome="empty")
+            )
+        settled = tuple(
+            e for e in owner.director.checkpoint().rounds if isinstance(e, RoundSettled)
+        )
+        assert not two_misses(settled)
+        first = settled[0].model_copy(
+            update={
+                "progress": settled[0].progress.model_copy(
+                    update={"new_findings": (digest("finding"),)}
+                )
+            }
+        )
+        assert two_misses((first, *settled[1:]))
 
 
 def test_no_capacity(tmp_path: Path) -> None:
@@ -409,7 +481,8 @@ def test_first_followup_at_source_frontier(
         assert not any(isinstance(e, RoundSettled) for e in cp.rounds)
 
 
-def test_invalid_director_preserves_pending_page(tmp_path: Path) -> None:
+@pytest.mark.parametrize("failure", ["invalid", "rate_limit"])
+def test_failed_director_preserves_pending_page(tmp_path: Path, failure: str) -> None:
     from test_v3_budget import usage
 
     from researchassistant.contracts.v3_transition import Stopping
@@ -418,6 +491,10 @@ def test_invalid_director_preserves_pending_page(tmp_path: Path) -> None:
     class Malformed(Adapter):
         def generate(self, request: LLMRequest) -> BaseModel:
             self.sends += 1
+            if failure == "rate_limit":
+                raise MimoProviderError(
+                    MimoFailureCode.RATE_LIMIT, "limited", retryable=True, http_status=429
+                )
             raise MimoProviderError(
                 MimoFailureCode.SCHEMA, "private provider content", retryable=True
             )
@@ -434,13 +511,14 @@ def test_invalid_director_preserves_pending_page(tmp_path: Path) -> None:
             update={"pending": pending, "transition": not pending}
         )
         c = capacity(o.budget, 2)
-        assert o.advance(c).result().rejected == "invalid"
+        assert o.advance(c).result().rejected == ("invalid" if failure == "invalid" else "failure")
         assert o.advance(c) is None
         cp = o.director.checkpoint()
         assert not any(isinstance(e, Stopping) for e in cp.rounds)
-        assert adapter.sends == 2
-        for finish in cp.budget.finishes[-2:]:
-            assert finish.validation_code == "schema_validation_failure"
+        assert adapter.sends == (2 if failure == "invalid" else 1)
+        for finish in cp.budget.finishes[-adapter.sends :]:
+            if failure == "invalid":
+                assert finish.validation_code == "schema_validation_failure"
             assert "private provider content" not in finish.model_dump_json()
         admit(o, first)
         pending = ()
@@ -495,3 +573,43 @@ def test_followup_budget_denial_waits_for_pending_work(
         assert not any(
             type(event).__name__ == "Stopping" for event in owner.director.checkpoint().rounds
         )
+
+
+def test_followup_does_not_double_count_its_protected_path(tmp_path: Path) -> None:
+    from researchassistant.agents.v3_director import rejection
+    from researchassistant.contracts.v3_director import Invalidation
+    from researchassistant.research.v3_capacity import authorized_path_hold, downstream_blocker
+
+    with session(tmp_path / "protected.db", uuid4()) as (owner, _):
+        first = next_round(owner, 1)
+        owner.complete(ActionDone(action_id=first.searches[0].action.action_id, outcome="empty"))
+        minimum = capacity(owner.budget, 2)
+        observed = set()
+
+        def frontier(cp: Checkpoint) -> Opportunities:
+            blocker = downstream_blocker(owner.budget, cp, minimum)
+            hold = authorized_path_hold(cp, 2)
+            if hold:
+                observed.add(hold.plan_id)
+                foreign = hold.model_copy(update={"plan_id": uuid4()})
+                changed = cp.budget.model_copy(
+                    update={"holds": tuple(foreign if h == hold else h for h in cp.budget.holds)}
+                )
+                assert authorized_path_hold(cp.model_copy(update={"budget": changed}), 2) is None
+                assert authorized_path_hold(cp, 3) is None
+            return opportunities(cp).model_copy(update={"affordable": blocker is None})
+
+        owner.director.opportunities = frontier
+        review = owner.advance(capacity(owner.budget, 2)).result()
+        cp = owner.director.checkpoint()
+        assert (
+            rejection(
+                cp, frontier(cp).model_copy(update={"affordable": False}), review.authorization
+            )
+            == "budget"
+        )
+        opened = owner.advance(capacity(owner.budget, 2)).result()
+        assert isinstance(opened, OpenRound) and opened.number == 2
+        assert uuid5(owner.budget.run.run_id, "round/2") in observed
+        assert uuid5(uuid5(review.authorization.review_id, "search"), "minimum") in observed
+        assert not any(isinstance(e, Invalidation) for e in owner.director.checkpoint().reviews)

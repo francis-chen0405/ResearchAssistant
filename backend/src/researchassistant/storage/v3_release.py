@@ -5,6 +5,11 @@ from researchassistant.contracts.v3_director import ReviewIntent, ReviewResult
 from researchassistant.contracts.v3_evidence import FinalOrder, Publication
 from researchassistant.contracts.v3_transition import ActionDone, FinalSettlement, OpenRound
 from researchassistant.storage.v3_checkpoint import Checkpoint
+from researchassistant.storage.v3_finalization import (
+    final_enabled,
+    final_result,
+    final_unresolved_allowed,
+)
 from researchassistant.storage.v3_metrics import metrics
 from researchassistant.storage.v3_projection import validated
 from researchassistant.storage.v3_rows import rows
@@ -19,12 +24,13 @@ def compile_release(state: Checkpoint) -> FinalOrder:
     }
     if (
         not isinstance(final, FinalSettlement)
-        or final.revision + 1 != state.live.revision
+        or (not final_enabled(state) and final.revision + 1 != state.live.revision)
+        or final.revision >= state.live.revision
         or final.run != state.identity.ref
         or final.reason in {"unknown", "cancelled", "invalid", "failure"}
         or state.release
         or state.budget.holds
-        or state.budget.unresolved
+        or not final_unresolved_allowed(state)
         or actions != outcomes.keys()
         or not authorized <= actions
         or "cancelled" in outcomes.values()
@@ -35,28 +41,71 @@ def compile_release(state: Checkpoint) -> FinalOrder:
         raise ValueError("no eligible settled evidence frontier")
     view = validated(state, releasing=True)
     inventory = tuple(r for r in rows(state, view) if r.section == "analyzed")
-    if not inventory:
+    if not inventory and not final_enabled(state):
         raise ValueError("no admitted evidence to release")
     totals = metrics(state, view)
     studies = totals.confirmed_studies
+    draft, review = final_result(state) if final_enabled(state) else (None, None)
+    status = (review.status if review else "unavailable") if final_enabled(state) else None
     lines = [
         "# Research brief",
         "",
         state.identity.raw_claim,
         "",
-        "Deterministically checked against captured text. Not independently reviewed.",
+        (
+            f"Independent review: {status}."
+            if status
+            else "Deterministically checked against captured text. Not independently reviewed."
+        ),
         f"Stop reason: {final.reason}. Stopping does not establish sufficiency.",
+        f"Evidence status: {view.evidence_status.status}.",
+        "Requested search directions: "
+        + ", ".join(d.value for d in view.evidence_status.requested_directions)
+        + ".",
+        "Unsearched directions: "
+        + (", ".join(d.value for d in view.evidence_status.unsearched_directions) or "none")
+        + ".",
         f"Sources: {len(inventory)}. Findings: {totals.admitted_findings}. "
         f"Quotes: {totals.quotes}.",
         f"Confirmed studies: {studies if studies is not None else 'unavailable'}.",
         f"Withheld findings: {len(view.withheld)}.",
     ]
+    if status == "passed" and draft and draft.interpretation:
+        lines.extend(
+            [
+                "",
+                "## Answer",
+                draft.interpretation.text,
+                "Findings: " + ", ".join(draft.interpretation.finding_ids),
+            ]
+        )
+    elif status == "passed":
+        lines.extend(["", "## Answer", "The available evidence is insufficient for a conclusion."])
+    elif status:
+        lines.extend(
+            ["", "## Limited result", "No independently reviewed conclusion is available."]
+        )
+    if status == "passed" and draft:
+        lines.extend(["", "## Reviewed findings"])
+        for statement in draft.statements:
+            lines.extend(
+                [
+                    f"- {statement.text} [{statement.finding_id}]",
+                    *(f"  Limitation: {q}" for q in statement.qualifiers),
+                ]
+            )
     for lane in state.identity.settings.directions.enabled_directions:
         if not any(r.direction == lane for r in view.rankings):
             lines.append(f"No ranked evidence for {lane.value}.")
     for gap in state.history.gaps:
-        if gap.gap_id in final.unresolved_gaps:
+        if gap.gap_id in view.evidence_status.unresolved_gap_ids:
             lines.append(f"Unresolved ({gap.direction.value}): {gap.unsupported_component}")
+    for gap in view.evidence_status.gaps:
+        if gap.judgment:
+            lines.append(
+                f"Component {gap.component} · {gap.judgment.coverage}: "
+                f"findings: {', '.join(gap.judgment.finding_ids)}"
+            )
     for outcome in sorted(set(outcomes.values()) - {"settled"}):
         lines.append(f"Actions ending in {outcome}: {list(outcomes.values()).count(outcome)}.")
     lines.extend(view.recommendations.limitations)
@@ -84,7 +133,8 @@ def compile_release(state: Checkpoint) -> FinalOrder:
             lines.extend(
                 [
                     "",
-                    f"{item.relationship} · {item.score}/5 · search lane {item.direction} "
+                    f"Finding {item.finding_id} · {item.relationship} · {item.score}/5 "
+                    f"· search lane {item.direction} "
                     f"· {item.placement or 'admitted'}",
                     item.proposition,
                     *item.limitations,
@@ -101,12 +151,18 @@ def compile_release(state: Checkpoint) -> FinalOrder:
                 )
     text = "\n".join(lines) + "\n"
     publication = Publication(
+        policy="researchassistant-v3-release-v2"
+        if final_enabled(state)
+        else "researchassistant-v3-release-v1",
         text=text,
         validation="verified",
         evidence_sha256=fingerprint(view),
         settlement_sha256=fingerprint(state),
     )
     return FinalOrder(
+        review_status=status,
+        review_issues=tuple(dict.fromkeys(i.code for i in review.issues)) if review else (),
+        reviewed_draft_sha256=review.draft_sha256 if review else None,
         run=state.identity.ref,
         revision=state.live.revision,
         rankings=view.rankings,

@@ -100,7 +100,7 @@ if api:
         raise SystemExit(28)
     if scenario == 'owned_api' and not (root / 'api.pid').exists():
         raise SystemExit(7)
-    print('{{"api_version":"mlp-5-v2-phase13-analyzer-admission"}}')
+    print('{{"api_version":"v3-reliability-2"}}')
 elif scenario == 'web_stall':
     time.sleep(timeout)
     raise SystemExit(28)

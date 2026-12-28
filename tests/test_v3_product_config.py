@@ -132,7 +132,7 @@ def test_citation_opt_ins_freeze_order_and_budgets() -> None:
         )
     )
     assert any(
-        b.provider == "firecrawl" and b.max_cost_usd == Decimal("0.02")
+        b.provider == "firecrawl" and b.max_requests == 10 and b.max_cost_usd == Decimal("0.02")
         for b in paid.budgets.acquisition_budgets
     )
     assert any(s.name == "firecrawl.adapter_version" for s in paid.thresholds)

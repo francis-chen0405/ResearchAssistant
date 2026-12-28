@@ -13,6 +13,7 @@ PROVIDER_CAPS = {
     DiscoveryProvider.SERPSEARCH: 12,
     DiscoveryProvider.BRAVE: 6,
     DiscoveryProvider.SERPER: 6,
+    DiscoveryProvider.SERPER_SCHOLAR: 6,
 }
 # Distinct mode price bases are frozen even when current documented rates coincide.
 COSTS = {
@@ -21,6 +22,7 @@ COSTS = {
     DiscoveryProvider.SERPSEARCH: Decimal("0.01"),
     DiscoveryProvider.BRAVE: Decimal("0.005"),
     DiscoveryProvider.SERPER: Decimal("0.001"),
+    DiscoveryProvider.SERPER_SCHOLAR: Decimal("0.001"),
     DiscoveryProvider.ARXIV: Decimal("0"),
     DiscoveryProvider.PUBMED: Decimal("0"),
 }

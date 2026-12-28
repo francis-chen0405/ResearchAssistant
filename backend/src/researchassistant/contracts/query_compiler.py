@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
+from typing import Literal
 from urllib.parse import urlencode
 
 from researchassistant.contracts.discovery_capabilities import get_query_capabilities
@@ -20,7 +22,8 @@ from researchassistant.contracts.discovery_v2 import (
 )
 from researchassistant.contracts.model_contracts import DiscoveryProvider
 
-QUERY_COMPILER_ID = "source-query-compiler-v3"
+QUERY_COMPILER_ID = "source-query-compiler-v4"
+RANKED_QUERY_COMPILER_IDS = frozenset({"source-query-compiler-v3", QUERY_COMPILER_ID})
 MAX_QUERY_BYTES = 3000
 MAX_ENCODED_PARAMETERS = 7500
 
@@ -41,6 +44,28 @@ def _term(value: str) -> str:
 def _phrase(value: str, field: str = "") -> str:
     term = _term(value)
     return f'{field}"{term}"'
+
+
+def _lexical_groups(groups: list[tuple[str, ...]]) -> list[tuple[str, ...]]:
+    """Keep lexical queries bounded to a few concise concepts and aliases."""
+    result = []
+    for group in groups[:3]:
+        terms = []
+        for term in group[:4]:
+            words = term.split()
+            if len(words) > 6:
+                words = [
+                    w for w in words if w.casefold() not in {"the", "of", "in", "and", "to", "a"}
+                ]
+                if len(words) > 6:
+                    # Retain trailing qualifiers that distinguish otherwise similar lanes.
+                    words = words[:3] + words[-3:]
+            shortened = " ".join(words)
+            if shortened and shortened.casefold() not in {t.casefold() for t in terms}:
+                terms.append(shortened)
+        if terms:
+            result.append(tuple(terms))
+    return result
 
 
 def conceptual_signature(query: V2ConceptualQuery, mode: SearchMode) -> tuple[object, ...]:
@@ -68,6 +93,9 @@ def compile_query(
     policy: V2DiscoveryPolicy | None = None,
     _legacy_syntax: bool = False,
     _single_phrase_syntax: bool = False,
+    _compiler_version: Literal[
+        "source-query-compiler-v3", "source-query-compiler-v4"
+    ] = QUERY_COMPILER_ID,
 ) -> V2CompiledQueryAction:
     """Compile a bounded metadata operation, with no implicit mode fallback."""
     capabilities = get_query_capabilities(conceptual.provider)
@@ -126,6 +154,20 @@ def compile_query(
         context_groups.append((label, alternatives))
         groups.append(alternatives)
     provider = conceptual.provider
+    known_doi = (
+        groups[0][0]
+        if _compiler_version == "source-query-compiler-v4"
+        and len(groups) == 1
+        and len(groups[0]) == 1
+        and re.fullmatch(r"10\.\d{4,9}/[^\s?#]+", groups[0][0])
+        else None
+    )
+    if (
+        _compiler_version == "source-query-compiler-v4"
+        and provider is not DiscoveryProvider.EXA
+        and resolved_mode != "semantic"
+    ):
+        groups = _lexical_groups(groups)
     parameters: dict[str, str | int | bool]
     if provider is DiscoveryProvider.EXA or resolved_mode == "semantic":
         parts = [
@@ -137,13 +179,29 @@ def compile_query(
             f"{label} evidence involving {' or '.join(terms)}" for label, terms in context_groups
         ]
         parts = parts[:required_count] + optional_parts
-        text = "; ".join(parts)
+        text = known_doi or "; ".join(parts)
         if provider is DiscoveryProvider.EXA:
+            if (
+                _compiler_version == "source-query-compiler-v4"
+                and conceptual.identity_key.startswith("round-1/")
+                and not conceptual.identity_key.endswith("/direct_evidence")
+                and not known_doi
+            ):
+                text = f"Institutional reports and alternative terminology concerning {text}"
             parameters = {
                 "query": text,
                 "type": "auto",
                 "numResults": min(depth, capabilities.max_metadata_per_page),
             }
+            # Methods searches seek original studies. Broad and outcome searches
+            # remain unrestricted so reports and alternative terminology survive.
+            publication = (
+                conceptual.identity_key.endswith("/direct_evidence")
+                if conceptual.identity_key.startswith("round-1/")
+                else conceptual.purpose == "methods"
+            )
+            if publication and _compiler_version == "source-query-compiler-v4":
+                parameters["category"] = "publication"
         else:
             parameters = {
                 "search.semantic": text,
@@ -152,11 +210,15 @@ def compile_query(
     elif provider is DiscoveryProvider.ARXIV:
         if conceptual.round_number == 1 and not _legacy_syntax:
             groups = groups[:1]
-        text = " AND ".join(
-            "("
-            + " OR ".join(_phrase(term, field) for term in terms for field in ("ti:", "abs:"))
-            + ")"
-            for terms in groups
+        text = (
+            f"doi:{known_doi}"
+            if known_doi
+            else " AND ".join(
+                "("
+                + " OR ".join(_phrase(term, field) for term in terms for field in ("ti:", "abs:"))
+                + ")"
+                for terms in groups
+            )
         )
         parameters = {
             "search_query": text,
@@ -166,8 +228,13 @@ def compile_query(
             "sortOrder": "descending",
         }
     elif provider is DiscoveryProvider.PUBMED:
-        text = " AND ".join(
-            "(" + " OR ".join(_phrase(term) + "[tiab]" for term in terms) + ")" for terms in groups
+        text = (
+            f"{known_doi}[doi]"
+            if known_doi
+            else " AND ".join(
+                "(" + " OR ".join(_phrase(term) + "[tiab]" for term in terms) + ")"
+                for terms in groups
+            )
         )
         parameters = {
             "term": text,
@@ -184,6 +251,14 @@ def compile_query(
             "search": text,
             "per_page": min(depth, capabilities.max_metadata_per_page),
         }
+    elif provider is DiscoveryProvider.SERPER_SCHOLAR:
+        text = " ".join(
+            "(" + " OR ".join(_phrase(term) for term in terms) + ")"
+            if len(terms) > 1
+            else _phrase(terms[0])
+            for terms in groups
+        )
+        parameters = {"q": text}
     elif provider in {DiscoveryProvider.BRAVE, DiscoveryProvider.SERPER} and not _legacy_syntax:
         if _single_phrase_syntax:
             text = " ".join(
@@ -204,7 +279,10 @@ def compile_query(
             if not text:
                 raise ValueError("web query requires plain search terms")
         count_parameter = "count" if provider is DiscoveryProvider.BRAVE else "num"
-        parameters = {"q": text, count_parameter: min(depth, capabilities.max_metadata_per_page)}
+        parameters = {
+            "q": text,
+            count_parameter: min(depth, capabilities.max_metadata_per_page),
+        }
     elif provider is DiscoveryProvider.BRAVE:
         # Use primary phrases within Brave's 600-character and 75-word bounds.
         phrases: list[str] = []
@@ -272,7 +350,7 @@ def compile_query(
         mode=resolved_mode,
         requested_depth=requested_depth,
         effective_depth=depth,
-        compiler_identity=QUERY_COMPILER_ID,
+        compiler_identity=_compiler_version,
         policy=resolved_policy,
         capabilities=capabilities,
     )
@@ -289,11 +367,15 @@ def validate_compiled_action(action: V2CompiledQueryAction) -> None:
         mode=action.mode,
         requested_depth=action.requested_depth,
         policy=action.policy,
+        _compiler_version="source-query-compiler-v3"
+        if action.compiler_identity == "source-query-compiler-v3"
+        else QUERY_COMPILER_ID,
     )
     if action != expected and action.conceptual_query.provider in {
         DiscoveryProvider.BRAVE,
         DiscoveryProvider.SERPER,
         DiscoveryProvider.ARXIV,
+        DiscoveryProvider.EXA,
     }:
         expected = compile_query(
             action.conceptual_query,
@@ -301,6 +383,9 @@ def validate_compiled_action(action: V2CompiledQueryAction) -> None:
             requested_depth=action.requested_depth,
             policy=action.policy,
             _legacy_syntax=True,
+            _compiler_version="source-query-compiler-v3"
+            if action.compiler_identity == "source-query-compiler-v3"
+            else QUERY_COMPILER_ID,
         )
     if action != expected and action.conceptual_query.provider in {
         DiscoveryProvider.BRAVE,
@@ -312,6 +397,9 @@ def validate_compiled_action(action: V2CompiledQueryAction) -> None:
             requested_depth=action.requested_depth,
             policy=action.policy,
             _single_phrase_syntax=True,
+            _compiler_version="source-query-compiler-v3"
+            if action.compiler_identity == "source-query-compiler-v3"
+            else QUERY_COMPILER_ID,
         )
     if action != expected:
         raise ValueError("compiled query differs from deterministic compiler output")

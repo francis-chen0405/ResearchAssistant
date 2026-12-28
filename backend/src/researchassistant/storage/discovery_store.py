@@ -48,6 +48,7 @@ from researchassistant.contracts.neighborhood import (
     V2NeighborhoodResponse,
     V2SeedSelection,
 )
+from researchassistant.contracts.query_compiler import RANKED_QUERY_COMPILER_IDS
 from researchassistant.providers.ranking import canonical_discovery_url
 from researchassistant.storage.store import (
     DatabaseReader,
@@ -66,6 +67,7 @@ _MAX_REQUESTS = {
     "serpsearch": 12,
     "brave": 6,
     "serper": 6,
+    "serper_scholar": 6,
     "exa": 18,
     "openalex": 10,
     "arxiv": 6,
@@ -675,7 +677,7 @@ def complete_provider_attempt(
             raise ValueError("completion precedes its reservation")
         response_bound = start.requested_records
         if (
-            binding.compiler_identity == "source-query-compiler-v3"
+            binding.compiler_identity in RANKED_QUERY_COMPILER_IDS
             and start.provider is DiscoveryProvider.SERPSEARCH
         ):
             # SERP returns a fixed ten-hit physical page even for a smaller retained prefix.

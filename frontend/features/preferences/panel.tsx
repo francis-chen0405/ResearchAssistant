@@ -277,6 +277,7 @@ function SettingsContent({
                   use_pubmed: settings.usePubmed,
                   use_brave: settings.useBrave,
                   use_serper: settings.useSerper,
+                  use_serper_scholar: settings.useSerperScholar,
                 }}
                 stageModels={settings.stageModels}
                 settings={settings}

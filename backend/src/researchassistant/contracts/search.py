@@ -17,7 +17,11 @@ from researchassistant.contracts.discovery_v2 import (
     V2MetadataDiscoveryPolicy,
     V3CompiledQueryAction,
 )
-from researchassistant.contracts.model_contracts import DiscoveryProvider, SearchIntent, StrictModel
+from researchassistant.contracts.model_contracts import (
+    DiscoveryProvider,
+    SearchIntent,
+    StrictModel,
+)
 
 
 class SearchFailureCode(StrEnum):
@@ -106,7 +110,9 @@ class SearchRequest(StrictModel):
                 and compiled.effective_depth > 50
             ):
                 raise ValueError("OpenAlex semantic searches are limited to 50 results")
-            from researchassistant.contracts.query_compiler import validate_compiled_action
+            from researchassistant.contracts.query_compiler import (
+                validate_compiled_action,
+            )
 
             try:
                 validate_compiled_action(compiled)
@@ -196,6 +202,8 @@ class SearchDiscoveryMetadata(StrictModel):
     is_retracted: bool | None = None
     pdf_url: str | None = None
     full_text_url: str | None = None
+    citation_url: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    alternate_urls: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v, max_length=10)
 
 
 class SearchEngineTelemetry(StrictModel):

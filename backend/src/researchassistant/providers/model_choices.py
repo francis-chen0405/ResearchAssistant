@@ -165,8 +165,10 @@ def option_for(choice: ModelChoice) -> ModelOption:
 def completion_limit_for(stage: LLMStage) -> int:
     if stage is LLMStage.SCOUT:
         return 4096
-    if stage in (LLMStage.GAP_ANALYSIS, LLMStage.ANALYST):
+    if stage in (LLMStage.GAP_ANALYSIS, LLMStage.ANALYST, LLMStage.SYNTHESIZER):
         return 16384
+    if stage is LLMStage.REVIEWER:
+        return 8192
     if stage in ACTIVE_MODEL_STAGES:
         return 8192
     raise ValueError(f"{stage.value} is not an active fresh-v2 model stage")
@@ -272,7 +274,7 @@ def v3_option_for(alias: ModelAlias) -> V3ModelOption:
 
 
 def v3_stage_key(stage: LLMStage) -> str:
-    if stage not in ACTIVE_MODEL_STAGES:
+    if stage not in (*ACTIVE_MODEL_STAGES, LLMStage.SYNTHESIZER, LLMStage.REVIEWER):
         raise ValueError("Not an active model stage")
     return "research_director" if stage is LLMStage.GAP_ANALYSIS else stage.value
 
@@ -300,6 +302,10 @@ class V3SavedStageModels(StrictModel):
         return value
 
     def for_stage(self, stage: LLMStage) -> ModelAlias:
+        if stage is LLMStage.SYNTHESIZER:
+            return self.analyst
+        if stage is LLMStage.REVIEWER:
+            return self.research_director
         return getattr(self, v3_stage_key(stage))
 
 

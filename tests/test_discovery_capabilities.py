@@ -24,6 +24,7 @@ def test_catalog_covers_only_enabled_fresh_v2_providers() -> None:
         DiscoveryProvider.SERPSEARCH,
         DiscoveryProvider.BRAVE,
         DiscoveryProvider.SERPER,
+        DiscoveryProvider.SERPER_SCHOLAR,
     }
     with pytest.raises(TypeError):
         PROVIDER_CAPABILITIES[DiscoveryProvider.SERPER] = next(iter(PROVIDER_CAPABILITIES.values()))  # type: ignore[index]

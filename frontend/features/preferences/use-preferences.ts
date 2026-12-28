@@ -34,6 +34,7 @@ const defaultSettings: Settings = {
   usePubmed: false,
   useBrave: false,
   useSerper: false,
+  useSerperScholar: false,
   useCrossref: true,
 };
 

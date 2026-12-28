@@ -1,6 +1,5 @@
 """Offline source-flow boundary regression."""
 
-from collections.abc import Callable
 from pathlib import Path
 from typing import Never
 from uuid import uuid4
@@ -11,16 +10,17 @@ from pydantic import SecretStr
 from test_v3_coordinator import next_round, session
 from test_v3_scout import FakeScout
 
+from researchassistant.agents.v3_group_workers import RollingAnalysis
 from researchassistant.contracts.research_discovery import ScoutBatch, ScoutDecision, ScoutItem
 from researchassistant.contracts.scraping import ScrapeRequest
 from researchassistant.contracts.v3_actions import Action, Assignment
+from researchassistant.contracts.v3_pursuit import Target
 from researchassistant.providers.config import ExaConfig
 from researchassistant.providers.exa import ExaSearchAdapter
-from researchassistant.providers.llm import LLMProvider, LLMRequest
-from researchassistant.providers.v3_admission import RunBudget
+from researchassistant.providers.llm import LLMRequest
+from researchassistant.providers.v3_admission import ServiceResult
 from researchassistant.providers.v3_budget import Work
 from researchassistant.research.v3_source_flow import SourceFlow
-from researchassistant.storage.v3_checkpoint import Checkpoint
 
 
 class SkipScout(FakeScout):
@@ -103,14 +103,15 @@ def test_invalid_scout_page_settles_without_capture_and_replays(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
-    "count,denied,failed,mixed",
+    "count,denied,failed,mixed,reverse",
     [
-        (1, False, 0, False),
-        (2, False, 0, False),
-        (2, True, 0, False),
-        (2, False, 1, False),
-        (2, False, 2, False),
-        (2, False, 0, True),
+        (1, False, 0, False, False),
+        (2, False, 0, False, False),
+        (2, False, 0, False, True),
+        (2, True, 0, False, False),
+        (2, False, 1, False, False),
+        (2, False, 2, False, False),
+        (2, False, 0, True, False),
     ],
 )
 def test_page_capture_analysis_and_replay(
@@ -119,8 +120,11 @@ def test_page_capture_analysis_and_replay(
     denied: bool,
     failed: int,
     mixed: bool,
+    reverse: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from threading import Event, Lock
+
     from test_v3_budget import Adapter
     from test_v3_coordinator import capacity
     from test_v3_grouped import judgment
@@ -132,10 +136,19 @@ def test_page_capture_analysis_and_replay(
     from researchassistant.providers.config import CaptureConfig
     from researchassistant.providers.llm import LLMStage
 
+    overlap = count == 2 and not denied and not failed and not mixed and not reverse
+    capture_lock = Lock()
+    second_capture = Event()
+    first_extraction = Event()
+    second_finished = Event()
+    work_indices: dict[str, int] = {}
+    work_order: dict[int, str] = {}
+
     class EmptyExtractor(Adapter):
         def generate(self, request: LLMRequest) -> FindingsResponse | AnalysisResponse:
             self.sends += 1
             if request.stage == LLMStage.EXTRACTOR:
+                first_extraction.set()
                 return FindingsResponse(
                     candidates=[
                         dict(
@@ -211,8 +224,9 @@ def test_page_capture_analysis_and_replay(
         captures = []
 
         def fetch(req: httpx.Request) -> httpx.Response:
-            captures.append(req)
-            if len(captures) == failed:
+            with capture_lock:
+                captures.append(req)
+            if failed and work_indices[str(req.url)] == failed - 1:
                 return httpx.Response(403 if failed == 1 else 404)
             return httpx.Response(
                 200,
@@ -227,6 +241,7 @@ def test_page_capture_analysis_and_replay(
         )
 
         def quote(action: Action, index: int, request: ScrapeRequest) -> Work:
+            work_indices[str(request.url)] = index
             base = capacity(owner.budget, 1).capture
             return base.model_copy(
                 update={
@@ -246,20 +261,36 @@ def test_page_capture_analysis_and_replay(
         scout = MaybeAndSkipScout(owner.budget) if mixed else FakeScout(owner.budget)
         model = EmptyExtractor(owner.budget)
         flow = SourceFlow(owner, scout, lambda: model, acquisition, quote)
+        if overlap or reverse:
+            capture = flow._capture
+
+            def controlled_capture(
+                work: Work, request: ScrapeRequest, target: Target
+            ) -> ServiceResult:
+                work_order[work.index] = target.aliases[0]
+                if overlap and work.index == 0:
+                    assert second_capture.wait(10), "capture workers did not overlap"
+                if overlap and work.index == 1:
+                    second_capture.set()
+                    assert first_extraction.wait(10), "extraction did not overlap capture"
+                if reverse and work.index == 0:
+                    assert second_finished.wait(10), "later capture did not finish first"
+                result = capture(work, request, target)
+                if reverse and work.index == 1:
+                    second_finished.set()
+                return result
+
+            monkeypatch.setattr(flow, "_capture", controlled_capture)
         from researchassistant.research import v3_source_flow
 
-        batches: list[tuple[object, ...]] = []
-        analyze = v3_source_flow.analyze
+        submitted: list[Assignment] = []
+        submit = v3_source_flow.RollingAnalysis.submit
 
-        def record_batch(
-            budget: RunBudget,
-            assignments: tuple[Assignment, ...],
-            provider: Callable[[], LLMProvider],
-        ) -> Checkpoint:
-            batches.append(assignments)
-            return analyze(budget, assignments, provider)
+        def record_submission(rolling: RollingAnalysis, assignment: Assignment) -> None:
+            submitted.append(assignment)
+            submit(rolling, assignment)
 
-        monkeypatch.setattr(v3_source_flow, "analyze", record_batch)
+        monkeypatch.setattr(v3_source_flow.RollingAnalysis, "submit", record_submission)
         if denied:
             from decimal import Decimal
 
@@ -287,7 +318,10 @@ def test_page_capture_analysis_and_replay(
         first = flow.process_page(search, page, capacity=count)
         assert first.outcome == "settled" and len(first.source_ids) == expected
         assert len(set(first.source_ids)) == expected
-        assert len(batches) == 1 and len(batches[0]) == expected
+        assert len(submitted) == expected
+        if reverse:
+            works = {a.source.source_id: a.source.work_id for a in submitted}
+            assert [works[s] for s in first.source_ids] == [work_order[0], work_order[1]]
         from researchassistant.contracts.v3_pursuit import Target
 
         assignment = owner.director.checkpoint().assignments[0]

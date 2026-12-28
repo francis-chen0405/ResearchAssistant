@@ -5,7 +5,10 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from researchassistant.contracts.discovery_v2 import V2CompiledQueryAction, V3CompiledQueryAction
+from researchassistant.contracts.discovery_v2 import (
+    V2CompiledQueryAction,
+    V3CompiledQueryAction,
+)
 from researchassistant.contracts.model_contracts import DiscoveryProvider
 from researchassistant.contracts.query_planning import V2QueryConcepts
 from researchassistant.contracts.research_directions import ResearchDirection
@@ -86,15 +89,23 @@ class SearchAction(V3Model):
         return self
 
 
+class DiscoveryQuotaSkip(V3Model):
+    provider: DiscoveryProvider
+    direction: ResearchDirection
+
+
 class OpenRound(V3Model):
     baseline: Baseline
     number: Round
     review_id: UUID | None
     plan_id: UUID
     searches: tuple[SearchAction, ...] = Field(min_length=1, max_length=24)
+    quota_skips: tuple[DiscoveryQuotaSkip, ...] = Field(default=(), exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def check(self) -> Self:
+        if len(set((s.provider, s.direction) for s in self.quota_skips)) != len(self.quota_skips):
+            raise ValueError("duplicate discovery quota skip")
         if (self.number == 1) != (self.review_id is None) or any(
             s.action.run != self.baseline.run or s.action.round_number != self.number
             for s in self.searches
@@ -105,7 +116,9 @@ class OpenRound(V3Model):
 
 class ActionDone(V3Model):
     action_id: UUID
-    outcome: Literal["settled", "access", "failure", "stale", "budget", "empty", "cancelled"]
+    outcome: Literal[
+        "settled", "access", "failure", "stale", "budget", "empty", "cancelled", "quota"
+    ]
 
 
 class RoundSettled(V3Model):

@@ -8,6 +8,39 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const ts = require("typescript");
 
+test("resume compatibility errors identify the saved settings", () => {
+  const { understandableAttemptMessage } = hookHarness("features/shared/presentation.ts", {}).exports;
+  const message = understandableAttemptMessage({
+    classification: "configuration_error", diagnostic_component: "configuration",
+    message: "run family, claim or executable settings changed; start a new run",
+  });
+  assert.match(message, /saved execution settings/);
+  assert.doesNotMatch(message, /Provider setup/);
+});
+
+test("V3 resume uses saved controls and journal budget spelling", () => {
+  const { buildV3ResumeInput } = hookHarness("lib/api.ts", {}).exports;
+  const snapshot = {
+    raw_claim: "A claim", db_path: "db", run_id: "run",
+    v3_metrics: { budget: { balances: [{ resource: "model/usd", limit: "0.20" }] } },
+    v3_resume_settings: {
+      controls: { discovery_providers: ["exa"], sources_per_stance_per_round: 5 },
+      directions: { support_enabled: true, challenge_enabled: false },
+      stage_models: { research_director: "gpt-6-luna-xhigh" },
+      max_cost_usd: "0.2", max_tokens: 5000000, max_llm_calls: 160,
+      semantic_retrieval: true, citation_providers: [],
+    },
+  };
+  const payload = buildV3ResumeInput(snapshot);
+  assert.equal(payload.max_cost_usd, "0.20");
+  assert.equal(payload.stage_models.research_director, "gpt-6-luna-xhigh");
+  assert.equal(payload.use_exa, true);
+  assert.equal(payload.use_serper, false);
+  assert.equal(payload.run_id, "run");
+  assert.equal(payload.support_enabled, true);
+  assert.throws(() => buildV3ResumeInput({}), /no resumable V3 settings/);
+});
+
 // Execute the actual hook actions with deterministic state and API boundaries.
 // Browser acceptance separately covers React mounts, aborts and rendering.
 function hookHarness(relative, api, options = {}) {
@@ -62,7 +95,8 @@ function hookHarness(relative, api, options = {}) {
           jsxs: (type, props) => ({ type, props }), Fragment: "Fragment" };
         if (name === "./dialog") return { Dialog: "Dialog" };
         if (name === "./workspace" || name === "@/components/workspace") return { StatusPill: "StatusPill" };
-        if (name === "@/lib/api") return { ...load(path.resolve(__dirname, "../lib/api.ts")), researchApi: api };
+        if (name === "@/lib/api") return { ...load(path.resolve(__dirname, "../lib/api.ts")),
+          researchApi: { health: async () => ({ product: "ResearchAssistant", api_version: "v3-reliability-2" }), ...api } };
         const resolved = name.startsWith("@/")
           ? path.resolve(__dirname, "..", `${name.slice(2)}.ts`)
           : path.resolve(path.dirname(file), `${name}.ts`);
@@ -236,6 +270,30 @@ for (const action of ["save", "remove", "check", "restore"]) {
   });
 }
 
+test("configuration rejects an older backend and recovers after restart", async () => {
+  let version = "old";
+  let checks = 0;
+  const offline = [];
+  const harness = hookHarness("features/preferences/use-configuration.ts", {
+    health: async () => ({ product: "ResearchAssistant", api_version: version }),
+    configuration: async () => { checks++; return { configured: true, default_db_path: "db" }; },
+  });
+  const args = [{ stageModels: {} }, () => {}, value => offline.push(value), () => {}];
+  let result = harness.render("useConfiguration", ...args);
+  harness.runLayoutEffects();
+  await result.refreshConfiguration();
+  result = harness.render("useConfiguration", ...args);
+  assert.equal(result.backendMismatch, true);
+  assert.equal(result.configuration, null);
+  assert.equal(checks, 0);
+  version = "v3-reliability-2";
+  await result.refreshConfiguration();
+  result = harness.render("useConfiguration", ...args);
+  assert.equal(result.backendMismatch, false);
+  assert.equal(result.configuration.configured, true);
+  assert.equal(offline.at(-1), false);
+});
+
 for (const oldOutcome of ["success", "failure"]) {
   test(`configuration refresh uses current selection and rejects a pre-cleanup stale ${oldOutcome}`, async () => {
     const requested = [], offline = [];
@@ -264,6 +322,7 @@ for (const oldOutcome of ["success", "failure"]) {
     result = harness.render("useConfiguration", settings, update, setOffline, notify);
     harness.runLayoutEffects();
     const old = result.refreshConfiguration();
+    await new Promise(resolve => setImmediate(resolve));
     harness.render("useConfiguration", current, update, setOffline, notify);
     harness.runLayoutEffects(); // No passive request cleanup has run yet.
     finishOld(); await old;
@@ -1531,7 +1590,9 @@ test("V3 checks follow the budget even if a stale model check finishes last", as
     return result;
   };
   const old = render("0.20").refreshConfiguration();
+  await new Promise(resolve => setImmediate(resolve));
   const current = render("2.00").refreshConfiguration();
+  await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(requests.map(request => request.limits.maxCost), ["0.20", "2.00"]);
   requests[1].resolve({ configured: true, stage_checks: [{status: "conditional"}] });
   await current;

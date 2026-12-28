@@ -7,6 +7,7 @@ from uuid import UUID
 
 from researchassistant.contracts.acquisition_ranking import V2DiscoveryPipelineCounters
 from researchassistant.contracts.discovery_v2 import discovery_hash
+from researchassistant.contracts.query_compiler import RANKED_QUERY_COMPILER_IDS
 from researchassistant.contracts.query_retrieval import V2QueryPageCheckpoint, V2QueryParseReceipt
 from researchassistant.storage.discovery_store import provider_attempt_audit, read_discovery_binding
 from researchassistant.storage.store import (
@@ -217,7 +218,7 @@ def discovery_pipeline_counters(
 
     with _read_connection(source) as conn:
         binding = read_discovery_binding(conn, run_id)
-        if binding.compiler_identity != "source-query-compiler-v3":
+        if binding.compiler_identity not in RANKED_QUERY_COMPILER_IDS:
             raise ValueError("pipeline discovery counters require the new retrieval identity")
         rankings = []
         acquisitions = []

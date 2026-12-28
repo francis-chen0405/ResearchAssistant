@@ -24,6 +24,7 @@ from test_v2_phase11_final_output import _continuation, _synthesis
 from researchassistant.agents.v2_final_output import build_v2_final_research_output
 from researchassistant.api import api
 from researchassistant.api.application_services import result_reads
+from researchassistant.api.constants import API_VERSION
 from researchassistant.api.http_contracts import ResearchStartInput
 from researchassistant.contracts.models import ValidationError
 from researchassistant.storage.store import ReadOnlyStore, insert_v2_artifact
@@ -150,6 +151,13 @@ def test_routes_schemas_and_offline_responses_match_before_split(
     assert schemas["LiveRunSnapshot"]["properties"].pop("v3_resume_settings") == {
         "anyOf": [{"$ref": "#/components/schemas/V3ResumeSettings"}, {"type": "null"}]
     }
+    for field, default in (
+        ("v3_waiting_for_capacity", None),
+        ("v3_review_status", None),
+        ("v3_review_issues", []),
+    ):
+        value = schemas["LiveRunSnapshot"]["properties"].pop(field)
+        assert value.get("default", None) == default
     round_field = schemas["LiveRunSnapshot"]["properties"]["current_research_round"]
     assert round_field["maximum"] == 6
     round_field["maximum"] = 4
@@ -173,6 +181,11 @@ def test_routes_schemas_and_offline_responses_match_before_split(
         "V3StageModelSelections",
         "ModelAlias",
         "CitationProvider",
+        "GapJudgment",
+        "GapAssessment",
+        "EvidenceStatus",
+        "V3AcquisitionRouteMetrics",
+        "V3DiscoveryProviderMetrics",
     ):
         schemas.pop(name, None)
     # The result display and live progress expose optional presentation metadata.
@@ -204,18 +217,23 @@ def test_routes_schemas_and_offline_responses_match_before_split(
     # New optional providers and the retired checkbox extend the product contract.
     for path, method in (("/api/credentials", "post"), ("/api/configuration", "get")):
         parameters = after["openapi"]["paths"][path][method]["parameters"]
-        assert [item["name"] for item in parameters[-2:]] == ["use_brave", "use_serper"]
-        assert all(item["schema"]["default"] is False for item in parameters[-2:])
-        del parameters[-2:]
-    for provider in ("brave", "serper"):
+        assert [item["name"] for item in parameters[-3:]] == [
+            "use_brave",
+            "use_serper",
+            "use_serper_scholar",
+        ]
+        assert all(item["schema"]["default"] is False for item in parameters[-3:])
+        del parameters[-3:]
+    for provider in ("brave", "serper", "serper_scholar"):
         for model, field in (
-            ("InterfaceSettings", f"use{provider.title()}"),
+            ("InterfaceSettings", "use" + "".join(part.title() for part in provider.split("_"))),
             ("ConfigurationCheckInput", f"use_{provider}"),
             ("ResearchStartInput", f"use_{provider}"),
         ):
             assert schemas[model]["properties"].pop(field)["default"] is False
-        key = schemas["CredentialSetupRequest"]["properties"].pop(f"{provider}_api_key")
-        assert {"type": "null"} in key["anyOf"]
+        if provider != "serper_scholar":  # Scholar uses the existing Serper credential.
+            key = schemas["CredentialSetupRequest"]["properties"].pop(f"{provider}_api_key")
+            assert {"type": "null"} in key["anyOf"]
     start = schemas["ResearchStartInput"]
     # The shared start envelope now accepts V3 selections and retrieval options.
     assert start["properties"].pop("semantic_retrieval")["default"] is True
@@ -244,6 +262,7 @@ def test_routes_schemas_and_offline_responses_match_before_split(
         if response["path"] == "/api/preferences" and response["status"] == 200:
             assert response["body"].pop("useBrave") is False
             assert response["body"].pop("useSerper") is False
+            assert response["body"].pop("useSerperScholar") is False
         # macOS resolves /fixture through the /private symlink.
         if response["status"] == 404 and isinstance(response["body"].get("detail"), dict):
             detail = response["body"]["detail"]
@@ -278,7 +297,35 @@ def test_routes_schemas_and_offline_responses_match_before_split(
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     }
     after["routes"].remove(["GET", "/api/research/{run_id}/export", "export_brief", 200])
-    assert after == before
+    # The health version intentionally rejects stale local backends.
+    assert after["openapi"]["info"]["version"] == API_VERSION
+    after["openapi"]["info"]["version"] = before["openapi"]["info"]["version"]
+    version = after["openapi"]["components"]["schemas"]["ApiHealth"]["properties"]["api_version"]
+    assert version["default"] == API_VERSION
+    version["default"] = before["openapi"]["components"]["schemas"]["ApiHealth"]["properties"][
+        "api_version"
+    ]["default"]
+    for response, previous in zip(after["responses"], before["responses"], strict=True):
+        if response["path"] == "/api/health" and response["status"] == 200:
+            assert response["body"]["api_version"] == API_VERSION
+            response["body"]["api_version"] = previous["body"]["api_version"]
+
+    def differences(left: object, right: object, path: str = "") -> list[str]:
+        if isinstance(left, dict) and isinstance(right, dict):
+            return [
+                entry
+                for key in left.keys() | right.keys()
+                for entry in differences(left.get(key), right.get(key), f"{path}/{key}")
+            ]
+        if isinstance(left, list) and isinstance(right, list) and len(left) == len(right):
+            return [
+                entry
+                for index, (a, b) in enumerate(zip(left, right, strict=True))
+                for entry in differences(a, b, f"{path}/{index}")
+            ]
+        return [] if left == right else [f"{path}: {str(left)[:150]} != {str(right)[:150]}"]
+
+    assert after == before, "\n".join(differences(after, before))
 
 
 def test_every_route_shares_session_host_and_origin_guard() -> None:

@@ -52,6 +52,16 @@ def physical_results_digest(
                 from researchassistant.providers.serpsearch import _parse_results
 
                 results = _parse_results(body["organic_results"], request)
+            elif provider is DiscoveryProvider.SERPER_SCHOLAR:
+                from researchassistant.providers.serper_scholar import (
+                    parse_scholar_results,
+                    scholar_records,
+                )
+
+                records = scholar_records(body)
+                if records is None:
+                    return None
+                results = parse_scholar_results(records, request)
             elif provider in (DiscoveryProvider.BRAVE, DiscoveryProvider.SERPER):
                 from researchassistant.providers.web_search import (
                     _ENDPOINTS,
@@ -114,6 +124,8 @@ def provider_descriptor(provider: str) -> tuple[str, str, str]:
     from researchassistant.providers.web_search import _ENDPOINTS
 
     key = DiscoveryProvider(provider)
+    if key is DiscoveryProvider.SERPER_SCHOLAR:
+        return provider, "google-scholar", "bounded-serper-scholar-v1"
     if key in _ENDPOINTS:
         return provider, _ENDPOINTS[key].version, "bounded-web-search-v1"
     config = {

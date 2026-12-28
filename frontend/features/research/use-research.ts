@@ -158,6 +158,7 @@ export function useResearch(
     updateService: (service: ServiceDiagnostic) => void,
     claimOverride?: string,
     exactResume = false,
+    resumeSnapshot?: RunSnapshot,
   ) => {
     event?.preventDefault();
     const trimmedClaim = (claimOverride ?? claim).trim();
@@ -186,7 +187,7 @@ export function useResearch(
           );
         updateService(service);
       }
-      const result = await researchApi.start({
+      const result = resumeSnapshot ? await researchApi.resumeV3(resumeSnapshot) : await researchApi.start({
         model_profile: settings.modelProfile,
         stage_models: settings.stageModels,
         raw_claim: trimmedClaim,
@@ -205,6 +206,7 @@ export function useResearch(
         use_pubmed: settings.usePubmed,
         use_brave: settings.useBrave,
         use_serper: settings.useSerper,
+        use_serper_scholar: settings.useSerperScholar,
         use_crossref: settings.settingsVersion ? false : settings.useCrossref,
         provider_request_limits: settings.providerRequestLimits,
         metadata_depth: settings.metadataDepth,

@@ -118,7 +118,7 @@ def _fresh_case(
         _clock(),
         discovery_policy=discovery_policy,
     )
-    assert binding.compiler_identity == "source-query-compiler-v3"
+    assert binding.compiler_identity == "source-query-compiler-v4"
 
     shallow_action = _action(run_id, DiscoveryProvider.SERPSEARCH)
     action = compile_query(

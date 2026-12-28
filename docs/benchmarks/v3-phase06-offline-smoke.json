@@ -1,0 +1,916 @@
+{
+  "origin": "synthetic",
+  "verdict": "diagnostic_only_unpaired_non_acceptance",
+  "reason": "Different provider adapters, budgets, scheduling and discovery controls; no human review.",
+  "v2_commit": "674101985d4b6cc69135102074d05cdd4368d7d2",
+  "v3_checkout": {
+    "head": "4cfdbb16d416826665fd12d9f371fed61d45fafa",
+    "dirty": true,
+    "status_sha256": "61b4ef72cf8458c72d97aac8163e141e70666f0160d17ce99915e1e2e84e214e",
+    "source_sha256": "41a497f97a018b5da8a19f0727b392940f27745873f68f89d9c90acf706b615e",
+    "files": 876,
+    "python": "3.12.14",
+    "system": "Darwin",
+    "machine": "arm64",
+    "sqlite": "3.53.1",
+    "packages": {
+      "pydantic": "2.13.4",
+      "httpx": "0.28.1",
+      "pytest": "8.4.2",
+      "sentence-transformers": null,
+      "torch": null
+    }
+  },
+  "v3_production_identity": "2cac15e03fac56f53e5b61436bcfd5a520ec579de94148122e0cce71112fec96",
+  "v2_process_seconds_including_startup_and_drain": 2.675646332994802,
+  "corpus_sha256": "8f4951570905ddfcba9a805380c1ce457b294e5b53ce04fd546b5fc3597b9ee3",
+  "network": "blocked; all provider responses are synthetic",
+  "claim": "The regional program increases course completion.",
+  "directions": [
+    "support"
+  ],
+  "v2": {
+    "settings": {
+      "metadata_depth": 30,
+      "providers": [
+        "exa"
+      ],
+      "routing": {
+        "fingerprint_version": "researchassistant-v2-phase-2-routing-v1",
+        "provider_identity": "planner:openai:https://api.openai.com/v1|scout:openai:https://api.openai.com/v1|gap_analysis:openai:https://api.openai.com/v1|search_agent:openai:https://api.openai.com/v1|source_selection:openai:https://api.openai.com/v1|extractor:openai:https://api.openai.com/v1|analyst:openai:https://api.openai.com/v1",
+        "adapter_identity": "planner:v2-openai-choice-v1|scout:v2-openai-choice-v1|gap_analysis:v2-openai-choice-v1|search_agent:v2-openai-choice-v1|source_selection:v2-openai-choice-v1|extractor:v2-openai-choice-v1|analyst:v2-openai-choice-v1",
+        "model_identity": "planner:gpt-6-luna-xhigh:gpt-6-luna|scout:gpt-6-luna-high:gpt-6-luna|gap_analysis:gpt-6-luna-xhigh:gpt-6-luna|search_agent:gpt-6-luna-xhigh:gpt-6-luna|source_selection:gpt-6-luna-xhigh:gpt-6-luna|extractor:gpt-6-luna-high:gpt-6-luna|analyst:gpt-6-luna-xhigh:gpt-6-luna",
+        "prompt_identity": "researchassistant-v2-routing-unwired-prompt-v1|8068cc18b0107b8baeff23060acde5b84f3e0378ca91220c7a33014662e59802",
+        "schema_identity": "researchassistant-v2-phase-1-contracts-v1|fresh-query-planning-v1:786a9c505a632dae761bd86ceb2dafb3849fa823017fd76ed4e90b7bdb1ba51f",
+        "normalization_identity": "v2-routing-unwired",
+        "policy_identity": "researchassistant-v2-routing-policy-v1|routing:d26cc928496769202c182b2c8d986eb4cd9fe0b9c4616af1834820f625212067|routes:fca28c87c959e954bfbaef87f5b527a905d18a90dd786917f67bcf9e72552f4b",
+        "repository_revision": "source-sha256:2c4916974efa16bad84c72c8df855d51da6073707978898b5ea7d243e2677870"
+      },
+      "ceilings": {
+        "max_physical_calls": 160,
+        "max_total_tokens": 1000000,
+        "max_total_cost_usd": "0.20",
+        "policy_identity": "researchassistant-v2-phase-13-run-budget-analyzer-admission-v1"
+      }
+    },
+    "wall_seconds": 1.5676665420032805,
+    "calls": {
+      "model": 13,
+      "search": 3,
+      "capture": 5,
+      "model_receipt_starts": 13,
+      "search_receipt_starts": 3
+    },
+    "released": true,
+    "state": "released",
+    "failure_reason": null,
+    "sources": [],
+    "synthesis": {
+      "run_id": "00000000-0000-0000-0000-000000000065",
+      "synthesizer_prompt_version": "phase13-deterministic-synthesizer-v2-relationships",
+      "synthesizer_model_name": "deterministic-v2-assembler",
+      "created_at": "2026-08-21T00:00:00Z",
+      "sections": [
+        {
+          "section_type": "supporting",
+          "items": [
+            {
+              "connective_template_id": "partial_entailment",
+              "ledger_claim_id": "092a5dae-20c4-5a3a-953d-2402add1ccf5",
+              "reviewer_approval_id": null,
+              "admission_method": "analyzer_admitted",
+              "stance": "supporting",
+              "placement": "secondary",
+              "entailment": "Partial",
+              "approved_factual_statement": "Among surveyed regional-program adults, 62% reported course completion versus 48% among matched adults receiving standard materials."
+            },
+            {
+              "connective_template_id": "partial_entailment",
+              "ledger_claim_id": "5f0f7c29-edc6-5606-9db7-33878a8bfc36",
+              "reviewer_approval_id": null,
+              "admission_method": "analyzer_admitted",
+              "stance": "supporting",
+              "placement": "secondary",
+              "entailment": "Partial",
+              "approved_factual_statement": "Among surveyed regional-program adults, 62% reported course completion versus 48% among matched adults receiving standard materials."
+            },
+            {
+              "connective_template_id": "partial_entailment",
+              "ledger_claim_id": "68a23663-78c5-5000-a439-8e307708fdb4",
+              "reviewer_approval_id": null,
+              "admission_method": "analyzer_admitted",
+              "stance": "supporting",
+              "placement": "secondary",
+              "entailment": "Partial",
+              "approved_factual_statement": "Among surveyed regional-program adults, 62% reported course completion versus 48% among matched adults receiving standard materials."
+            },
+            {
+              "connective_template_id": "partial_entailment",
+              "ledger_claim_id": "807064d8-5d88-54e7-a262-4dba87ad66af",
+              "reviewer_approval_id": null,
+              "admission_method": "analyzer_admitted",
+              "stance": "supporting",
+              "placement": "secondary",
+              "entailment": "Partial",
+              "approved_factual_statement": "Among surveyed regional-program adults, 62% reported course completion versus 48% among matched adults receiving standard materials."
+            },
+            {
+              "connective_template_id": "partial_entailment",
+              "ledger_claim_id": "ea2a620f-dd42-53d7-afd9-cb5aba874450",
+              "reviewer_approval_id": null,
+              "admission_method": "analyzer_admitted",
+              "stance": "supporting",
+              "placement": "secondary",
+              "entailment": "Partial",
+              "approved_factual_statement": "Among surveyed regional-program adults, 62% reported course completion versus 48% among matched adults receiving standard materials."
+            }
+          ]
+        }
+      ]
+    },
+    "budget": {
+      "physical_calls_used": 13,
+      "token_exposure": 195,
+      "cost_exposure_usd": "0.00013",
+      "physical_calls_remaining": 147,
+      "tokens_remaining": 999805,
+      "cost_remaining_usd": "0.19987"
+    },
+    "source_count": 5
+  },
+  "v3": {
+    "settings": {
+      "delays_seconds": {
+        "model": 0,
+        "page": 0,
+        "openalex": 0,
+        "capture": 0,
+        "slow_capture": 0
+      },
+      "workers": "SchedulingPolicy(scout=StagePolicy(initial=4, maximum=6, expansion_seconds=25, downstream_threshold=8), capture=StagePolicy(initial=4, maximum=6, expansion_seconds=5, downstream_threshold=8), extraction=StagePolicy(initial=4, maximum=6, expansion_seconds=7, downstream_threshold=10), analysis=StagePolicy(initial=5, maximum=8, expansion_seconds=13, downstream_threshold=None), model_capacity=10, transport_capacity=6, scout_batch_size=6, tick_seconds=2, shrink_seconds=30, provider_cooldown_seconds=30)",
+      "stage_models": {
+        "planner": "gpt-6-luna-xhigh",
+        "scout": "gpt-6-luna-high",
+        "research_director": "gpt-6-luna-xhigh",
+        "search_agent": "gpt-6-luna-xhigh",
+        "source_selection": "gpt-6-luna-xhigh",
+        "extractor": "gpt-6-luna-high",
+        "analyst": "gpt-6-luna-xhigh"
+      },
+      "ceilings": {
+        "max_physical_calls": 160,
+        "max_total_tokens": 1000000,
+        "max_total_cost_usd": "0.20",
+        "policy_identity": "researchassistant-v2-phase-13-run-budget-analyzer-admission-v1"
+      },
+      "polling": "none",
+      "metadata_depth": 30,
+      "providers": [
+        "exa"
+      ]
+    },
+    "setup_seconds": 0.008771708002313972,
+    "wall_seconds": 2.971373666994623,
+    "calls": {
+      "V2InitialPlannerConceptsOutput": 1,
+      "page": 1,
+      "DirectorDecision": 1,
+      "ScoutBatch": 2,
+      "capture": 5,
+      "/regional-evaluation-0": 1,
+      "/regional-evaluation-1": 1,
+      "/regional-evaluation-2": 1,
+      "/regional-evaluation-3": 1,
+      "/regional-evaluation-4": 1,
+      "FindingsResponse": 5,
+      "AnalysisResponse": 5,
+      "Draft": 1,
+      "ReviewResponse": 1
+    },
+    "post_transport_drain_seconds": 0.1617481669964036,
+    "first_admission_seconds": 1.2004496250010561,
+    "peak_transport": 1,
+    "timings": {
+      "active_work/executor": {
+        "count": 762,
+        "summed_seconds": 7.255211123934714
+      },
+      "budget_wait/model_slot": {
+        "count": 16,
+        "summed_seconds": 0.1063665829715319
+      },
+      "budget_wait/service_slot": {
+        "count": 6,
+        "summed_seconds": 0.024072001018794253
+      },
+      "journal_transaction": {
+        "count": 121,
+        "summed_seconds": 1.3531010330625577
+      },
+      "local_retrieval": {
+        "count": 10,
+        "summed_seconds": 1.2260834589833394
+      },
+      "passage_scoring": {
+        "count": 5,
+        "summed_seconds": 1.0148694600065937
+      },
+      "provider/AnalysisResponse": {
+        "count": 5,
+        "summed_seconds": 3.120901237707585e-05
+      },
+      "provider/DirectorDecision": {
+        "count": 1,
+        "summed_seconds": 4.8330111894756556e-06
+      },
+      "provider/Draft": {
+        "count": 1,
+        "summed_seconds": 6.041998858563602e-06
+      },
+      "provider/FindingsResponse": {
+        "count": 5,
+        "summed_seconds": 3.495698911137879e-05
+      },
+      "provider/ReviewResponse": {
+        "count": 1,
+        "summed_seconds": 6.290996680036187e-06
+      },
+      "provider/ScoutBatch": {
+        "count": 2,
+        "summed_seconds": 1.3501005014404655e-05
+      },
+      "provider/V2InitialPlannerConceptsOutput": {
+        "count": 1,
+        "summed_seconds": 7.624999852851033e-06
+      },
+      "provider/capture": {
+        "count": 5,
+        "summed_seconds": 2.3416985641233623e-05
+      },
+      "provider/page": {
+        "count": 1,
+        "summed_seconds": 6.041009328328073e-06
+      },
+      "queue_wait/executor": {
+        "count": 762,
+        "summed_seconds": 0.12460213599842973
+      }
+    },
+    "withheld_reasons": [],
+    "admitted": 5,
+    "completed_sources": 5,
+    "linked": 0,
+    "released": true,
+    "state": "released",
+    "sources": [
+      {
+        "position": 1,
+        "axes": {
+          "numerators": [
+            300,
+            240,
+            300,
+            240,
+            240
+          ],
+          "denominator": 60
+        },
+        "direction": "support",
+        "source": {
+          "run": {
+            "pipeline_identity": "researchassistant-v3",
+            "run_id": "2744490b-3de5-41bc-9278-23a6ee6a0ba1",
+            "claim_sha256": "43d7b5fc91b2989d44b4b11f2c953f5a44d3c43fb4b92bfac0a76e417f474f7b",
+            "execution_sha256": "68ceac2a1750ea31ae299afbc9a61d053e588ff754eacee87adf311f208fe9ad"
+          },
+          "source_id": "a18ae683-4bff-5be2-ac2e-aa59d6c2239f",
+          "work_id": "url:https://example.org/regional-evaluation-0",
+          "snapshot_id": "725425a8-9fd8-5863-ba88-a6944c68f2f2",
+          "snapshot_sha256": "ca76c74ca4f3de0d16be4766b8c4ccb86a7ca3eae897ea87d031b0e786aafb5a"
+        },
+        "finding_ids": [
+          "ed9069f1f7f4fec416bbed980eb89b05865a7216d7d0aae33c72c6e81253e8ab"
+        ],
+        "numerator": 27900,
+        "denominator": 6000,
+        "recommended": false
+      },
+      {
+        "position": 2,
+        "axes": {
+          "numerators": [
+            300,
+            240,
+            300,
+            240,
+            240
+          ],
+          "denominator": 60
+        },
+        "direction": "support",
+        "source": {
+          "run": {
+            "pipeline_identity": "researchassistant-v3",
+            "run_id": "2744490b-3de5-41bc-9278-23a6ee6a0ba1",
+            "claim_sha256": "43d7b5fc91b2989d44b4b11f2c953f5a44d3c43fb4b92bfac0a76e417f474f7b",
+            "execution_sha256": "68ceac2a1750ea31ae299afbc9a61d053e588ff754eacee87adf311f208fe9ad"
+          },
+          "source_id": "53bcaeaa-3473-5acb-bda6-eeb86b23c5ef",
+          "work_id": "url:https://example.org/regional-evaluation-1",
+          "snapshot_id": "b2a1f6e3-e3e0-5a0f-89c4-16a665fdd3e7",
+          "snapshot_sha256": "74e54615475fde86813211c3c381db2fcae7f7a178794db53d76bca10e3b39c1"
+        },
+        "finding_ids": [
+          "95be1f9bf6f41e199208a5ca477ef17ee1d64372063880e2bbb651391d00cf24"
+        ],
+        "numerator": 27900,
+        "denominator": 6000,
+        "recommended": false
+      },
+      {
+        "position": 3,
+        "axes": {
+          "numerators": [
+            300,
+            240,
+            300,
+            240,
+            240
+          ],
+          "denominator": 60
+        },
+        "direction": "support",
+        "source": {
+          "run": {
+            "pipeline_identity": "researchassistant-v3",
+            "run_id": "2744490b-3de5-41bc-9278-23a6ee6a0ba1",
+            "claim_sha256": "43d7b5fc91b2989d44b4b11f2c953f5a44d3c43fb4b92bfac0a76e417f474f7b",
+            "execution_sha256": "68ceac2a1750ea31ae299afbc9a61d053e588ff754eacee87adf311f208fe9ad"
+          },
+          "source_id": "8c8d1289-d129-5c20-a838-0655aab8b91a",
+          "work_id": "url:https://example.org/regional-evaluation-2",
+          "snapshot_id": "79299898-e3ce-5def-8aa0-089b9a7bfd9d",
+          "snapshot_sha256": "cd927465ca1bc32d3091d534f516aace367dd361ec6ad719a33c7c5986c7f8ae"
+        },
+        "finding_ids": [
+          "807862fdf2b78d24c890a04adb9902fc6cb22cbfd3c6726c29fc1fcfa163544f"
+        ],
+        "numerator": 27900,
+        "denominator": 6000,
+        "recommended": false
+      },
+      {
+        "position": 4,
+        "axes": {
+          "numerators": [
+            300,
+            240,
+            300,
+            240,
+            240
+          ],
+          "denominator": 60
+        },
+        "direction": "support",
+        "source": {
+          "run": {
+            "pipeline_identity": "researchassistant-v3",
+            "run_id": "2744490b-3de5-41bc-9278-23a6ee6a0ba1",
+            "claim_sha256": "43d7b5fc91b2989d44b4b11f2c953f5a44d3c43fb4b92bfac0a76e417f474f7b",
+            "execution_sha256": "68ceac2a1750ea31ae299afbc9a61d053e588ff754eacee87adf311f208fe9ad"
+          },
+          "source_id": "26d8421a-ab17-5df4-bd88-9940b7923ad2",
+          "work_id": "url:https://example.org/regional-evaluation-3",
+          "snapshot_id": "1eb3aeee-bd77-5437-a32a-7566499ee715",
+          "snapshot_sha256": "fbb6a3fc779987826482c13353e41b28a9789f8e0737351db21373218ad37f45"
+        },
+        "finding_ids": [
+          "eba00387be26f771be61342881e596b7e82c6bc90750c0756a376ae319808c3e"
+        ],
+        "numerator": 27900,
+        "denominator": 6000,
+        "recommended": false
+      },
+      {
+        "position": 5,
+        "axes": {
+          "numerators": [
+            300,
+            240,
+            300,
+            240,
+            240
+          ],
+          "denominator": 60
+        },
+        "direction": "support",
+        "source": {
+          "run": {
+            "pipeline_identity": "researchassistant-v3",
+            "run_id": "2744490b-3de5-41bc-9278-23a6ee6a0ba1",
+            "claim_sha256": "43d7b5fc91b2989d44b4b11f2c953f5a44d3c43fb4b92bfac0a76e417f474f7b",
+            "execution_sha256": "68ceac2a1750ea31ae299afbc9a61d053e588ff754eacee87adf311f208fe9ad"
+          },
+          "source_id": "78bdc09b-3f95-52cf-89b7-8a15d7f9a0c9",
+          "work_id": "url:https://example.org/regional-evaluation-4",
+          "snapshot_id": "a325bad0-33ae-58a4-a449-1ce747116eb5",
+          "snapshot_sha256": "87134c398b28560706ed899c87a3359d6c93eb7132e04833a1017f25d3dee63b"
+        },
+        "finding_ids": [
+          "4f87f839a3b9b736c150d026997648cf5c93e65f0480f8a827f1e3a7f4296e0c"
+        ],
+        "numerator": 27900,
+        "denominator": 6000,
+        "recommended": false
+      }
+    ],
+    "publication": {
+      "policy": "researchassistant-v3-release-v2",
+      "text": "# Research brief\n\nThe regional program increases course completion.\n\nIndependent review: passed.\nStop reason: no_path. Stopping does not establish sufficiency.\nEvidence status: partial.\nRequested search directions: support.\nUnsearched directions: none.\nSources: 5. Findings: 5. Quotes: 5.\nConfirmed studies: unavailable.\nWithheld findings: 0.\n\n## Answer\nThe observed comparison suggests higher reported completion, with limits on causal interpretation.\nFindings: ed9069f1f7f4fec416bbed980eb89b05865a7216d7d0aae33c72c6e81253e8ab, 95be1f9bf6f41e199208a5ca477ef17ee1d64372063880e2bbb651391d00cf24, 807862fdf2b78d24c890a04adb9902fc6cb22cbfd3c6726c29fc1fcfa163544f, eba00387be26f771be61342881e596b7e82c6bc90750c0756a376ae319808c3e, 4f87f839a3b9b736c150d026997648cf5c93e65f0480f8a827f1e3a7f4296e0c\n\n## Reviewed findings\n- Surveyed adults reported course completion more often in the regional program than with standard materials. [ed9069f1f7f4fec416bbed980eb89b05865a7216d7d0aae33c72c6e81253e8ab]\n- Surveyed adults reported course completion more often in the regional program than with standard materials. [95be1f9bf6f41e199208a5ca477ef17ee1d64372063880e2bbb651391d00cf24]\n- Surveyed adults reported course completion more often in the regional program than with standard materials. [807862fdf2b78d24c890a04adb9902fc6cb22cbfd3c6726c29fc1fcfa163544f]\n- Surveyed adults reported course completion more often in the regional program than with standard materials. [eba00387be26f771be61342881e596b7e82c6bc90750c0756a376ae319808c3e]\n- Surveyed adults reported course completion more often in the regional program than with standard materials. [4f87f839a3b9b736c150d026997648cf5c93e65f0480f8a827f1e3a7f4296e0c]\nUnresolved (support): The regional program increases course completion.\nData overlap between other admitted publications remains unresolved.\n\n## 1. Regional program evaluation 0\nhttps://example.org/regional-evaluation-0\nsupport #1 \u00b7 4.65/5\nFull original text is unavailable for at least one capture.\nNo finding meets the recommendation quality rule. Recommendation requires a direct primary outcome with strong claim fit, methodological review and quality scores.\nSome findings are secondhand reports; the original result is unverified.\nStudy independence is unverified for this work.\n\nFinding ed9069f1f7f4fec416bbed980eb89b05865a7216d7d0aae33c72c6e81253e8ab \u00b7 supports \u00b7 4.65/5 \u00b7 search lane support \u00b7 secondary\nSurveyed adults reported course completion more often in the regional program than with standard materials.\n\nPrimary \u00b7 Source text \u00b7 characters 65\u2013297\nAmong 240 surveyed adults in the regional program, 62 percent reported completing the assigned course within six months, compared with 48 percent of matched adults receiving the standard materials during the same observation period.\n\n## 2. Regional program evaluation 1\nhttps://example.org/regional-evaluation-1\nsupport #2 \u00b7 4.65/5\nFull original text is unavailable for at least one capture.\nNo finding meets the recommendation quality rule. Recommendation requires a direct primary outcome with strong claim fit, methodological review and quality scores.\nSome findings are secondhand reports; the original result is unverified.\nStudy independence is unverified for this work.\n\nFinding 95be1f9bf6f41e199208a5ca477ef17ee1d64372063880e2bbb651391d00cf24 \u00b7 supports \u00b7 4.65/5 \u00b7 search lane support \u00b7 secondary\nSurveyed adults reported course completion more often in the regional program than with standard materials.\n\nPrimary \u00b7 Source text \u00b7 characters 65\u2013297\nAmong 240 surveyed adults in the regional program, 62 percent reported completing the assigned course within six months, compared with 48 percent of matched adults receiving the standard materials during the same observation period.\n\n## 3. Regional program evaluation 2\nhttps://example.org/regional-evaluation-2\nsupport #3 \u00b7 4.65/5\nFull original text is unavailable for at least one capture.\nNo finding meets the recommendation quality rule. Recommendation requires a direct primary outcome with strong claim fit, methodological review and quality scores.\nSome findings are secondhand reports; the original result is unverified.\nStudy independence is unverified for this work.\n\nFinding 807862fdf2b78d24c890a04adb9902fc6cb22cbfd3c6726c29fc1fcfa163544f \u00b7 supports \u00b7 4.65/5 \u00b7 search lane support \u00b7 secondary\nSurveyed adults reported course completion more often in the regional program than with standard materials.\n\nPrimary \u00b7 Source text \u00b7 characters 65\u2013297\nAmong 240 surveyed adults in the regional program, 62 percent reported completing the assigned course within six months, compared with 48 percent of matched adults receiving the standard materials during the same observation period.\n\n## 4. Regional program evaluation 3\nhttps://example.org/regional-evaluation-3\nsupport #4 \u00b7 4.65/5\nFull original text is unavailable for at least one capture.\nNo finding meets the recommendation quality rule. Recommendation requires a direct primary outcome with strong claim fit, methodological review and quality scores.\nSome findings are secondhand reports; the original result is unverified.\nStudy independence is unverified for this work.\n\nFinding eba00387be26f771be61342881e596b7e82c6bc90750c0756a376ae319808c3e \u00b7 supports \u00b7 4.65/5 \u00b7 search lane support \u00b7 secondary\nSurveyed adults reported course completion more often in the regional program than with standard materials.\n\nPrimary \u00b7 Source text \u00b7 characters 65\u2013297\nAmong 240 surveyed adults in the regional program, 62 percent reported completing the assigned course within six months, compared with 48 percent of matched adults receiving the standard materials during the same observation period.\n\n## 5. Regional program evaluation 4\nhttps://example.org/regional-evaluation-4\nsupport #5 \u00b7 4.65/5\nFull original text is unavailable for at least one capture.\nNo finding meets the recommendation quality rule. Recommendation requires a direct primary outcome with strong claim fit, methodological review and quality scores.\nSome findings are secondhand reports; the original result is unverified.\nStudy independence is unverified for this work.\n\nFinding 4f87f839a3b9b736c150d026997648cf5c93e65f0480f8a827f1e3a7f4296e0c \u00b7 supports \u00b7 4.65/5 \u00b7 search lane support \u00b7 secondary\nSurveyed adults reported course completion more often in the regional program than with standard materials.\n\nPrimary \u00b7 Source text \u00b7 characters 65\u2013297\nAmong 240 surveyed adults in the regional program, 62 percent reported completing the assigned course within six months, compared with 48 percent of matched adults receiving the standard materials during the same observation period.\n",
+      "validation": "verified",
+      "evidence_sha256": "f7aa83d5543415a2c4a57eade870ef05ea330ed04408fca9fc5e68d4ef5f8be7",
+      "settlement_sha256": "9878f23c2b1e034038532e69f1a6f5f3582958516fec2c0b817950d709ca0a83"
+    },
+    "findings": [
+      {
+        "source_id": "a18ae683-4bff-5be2-ac2e-aa59d6c2239f",
+        "item": {
+          "binding": "517cbcc4127d7af3f015df84b69ed0e143e3a7940831e5c3ea34e371cf206eae",
+          "placement": "secondary",
+          "state": "admitted",
+          "assessment": {
+            "review": {
+              "claim_fit": 4,
+              "methodology": [
+                "Comparable baseline groups."
+              ],
+              "basis": "attributed"
+            },
+            "finding_id": "ed9069f1f7f4fec416bbed980eb89b05865a7216d7d0aae33c72c6e81253e8ab",
+            "statement": "Surveyed adults reported course completion more often in the regional program than with standard materials.",
+            "relationship": "supports",
+            "limitations": [],
+            "axes": {
+              "entailment": 5,
+              "evidence_quality": 4,
+              "relevance": 5,
+              "directness": 4,
+              "quotation_usefulness": 4
+            },
+            "addressed_gap_ids": [],
+            "verification": "v2"
+          },
+          "ledger_id": "7db2e29f-1e2e-5689-bcd7-d852ede70140",
+          "study_id": null
+        }
+      },
+      {
+        "source_id": "53bcaeaa-3473-5acb-bda6-eeb86b23c5ef",
+        "item": {
+          "binding": "c3610eb5bedde98da981d04e04af519e7099f0947f1a225cb0175dce50e7049a",
+          "placement": "secondary",
+          "state": "admitted",
+          "assessment": {
+            "review": {
+              "claim_fit": 4,
+              "methodology": [
+                "Comparable baseline groups."
+              ],
+              "basis": "attributed"
+            },
+            "finding_id": "95be1f9bf6f41e199208a5ca477ef17ee1d64372063880e2bbb651391d00cf24",
+            "statement": "Surveyed adults reported course completion more often in the regional program than with standard materials.",
+            "relationship": "supports",
+            "limitations": [],
+            "axes": {
+              "entailment": 5,
+              "evidence_quality": 4,
+              "relevance": 5,
+              "directness": 4,
+              "quotation_usefulness": 4
+            },
+            "addressed_gap_ids": [],
+            "verification": "v2"
+          },
+          "ledger_id": "aca9576f-58bb-5b02-9db0-67b774283fd2",
+          "study_id": null
+        }
+      },
+      {
+        "source_id": "8c8d1289-d129-5c20-a838-0655aab8b91a",
+        "item": {
+          "binding": "7e3c9cde335d483fec17e4ea109829c3e6f6d0c5b23e4b13015621d12bcd8c52",
+          "placement": "secondary",
+          "state": "admitted",
+          "assessment": {
+            "review": {
+              "claim_fit": 4,
+              "methodology": [
+                "Comparable baseline groups."
+              ],
+              "basis": "attributed"
+            },
+            "finding_id": "807862fdf2b78d24c890a04adb9902fc6cb22cbfd3c6726c29fc1fcfa163544f",
+            "statement": "Surveyed adults reported course completion more often in the regional program than with standard materials.",
+            "relationship": "supports",
+            "limitations": [],
+            "axes": {
+              "entailment": 5,
+              "evidence_quality": 4,
+              "relevance": 5,
+              "directness": 4,
+              "quotation_usefulness": 4
+            },
+            "addressed_gap_ids": [],
+            "verification": "v2"
+          },
+          "ledger_id": "8538446f-3026-5029-9830-31a62f9198c9",
+          "study_id": null
+        }
+      },
+      {
+        "source_id": "26d8421a-ab17-5df4-bd88-9940b7923ad2",
+        "item": {
+          "binding": "a453828eeda2456e25f4c020f825b01698b267aca94e9b80189e1dd2b5302ea6",
+          "placement": "secondary",
+          "state": "admitted",
+          "assessment": {
+            "review": {
+              "claim_fit": 4,
+              "methodology": [
+                "Comparable baseline groups."
+              ],
+              "basis": "attributed"
+            },
+            "finding_id": "eba00387be26f771be61342881e596b7e82c6bc90750c0756a376ae319808c3e",
+            "statement": "Surveyed adults reported course completion more often in the regional program than with standard materials.",
+            "relationship": "supports",
+            "limitations": [],
+            "axes": {
+              "entailment": 5,
+              "evidence_quality": 4,
+              "relevance": 5,
+              "directness": 4,
+              "quotation_usefulness": 4
+            },
+            "addressed_gap_ids": [],
+            "verification": "v2"
+          },
+          "ledger_id": "e901b5b8-3586-58cf-b5b6-019b4acada75",
+          "study_id": null
+        }
+      },
+      {
+        "source_id": "78bdc09b-3f95-52cf-89b7-8a15d7f9a0c9",
+        "item": {
+          "binding": "9f5236dd8fb45d5faa1bcf3e74603373df5ee879bbe3885ea2a1232cfee62144",
+          "placement": "secondary",
+          "state": "admitted",
+          "assessment": {
+            "review": {
+              "claim_fit": 4,
+              "methodology": [
+                "Comparable baseline groups."
+              ],
+              "basis": "attributed"
+            },
+            "finding_id": "4f87f839a3b9b736c150d026997648cf5c93e65f0480f8a827f1e3a7f4296e0c",
+            "statement": "Surveyed adults reported course completion more often in the regional program than with standard materials.",
+            "relationship": "supports",
+            "limitations": [],
+            "axes": {
+              "entailment": 5,
+              "evidence_quality": 4,
+              "relevance": 5,
+              "directness": 4,
+              "quotation_usefulness": 4
+            },
+            "addressed_gap_ids": [],
+            "verification": "v2"
+          },
+          "ledger_id": "82a360bc-cddc-5914-b5c7-366281b2cbc8",
+          "study_id": null
+        }
+      }
+    ],
+    "budget": {
+      "balances": [
+        {
+          "resource": "model/calls",
+          "limit": "160",
+          "spent": "16",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "144"
+        },
+        {
+          "resource": "model/tokens",
+          "limit": "1000000",
+          "spent": "3200",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "996800"
+        },
+        {
+          "resource": "model/usd",
+          "limit": "0.2",
+          "spent": "0.0016",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "0.1984"
+        },
+        {
+          "resource": "provider/exa/calls",
+          "limit": "1",
+          "spent": "1",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "0"
+        },
+        {
+          "resource": "provider/exa/usd",
+          "limit": "0.18",
+          "spent": "0.007",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "0.173"
+        },
+        {
+          "resource": "acquisition/ncbi/calls",
+          "limit": "180",
+          "spent": "0",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "180"
+        },
+        {
+          "resource": "acquisition/ncbi/usd",
+          "limit": "0",
+          "spent": "0",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "0"
+        },
+        {
+          "resource": "acquisition/wigolo/calls",
+          "limit": "120",
+          "spent": "5",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "115"
+        },
+        {
+          "resource": "acquisition/wigolo/usd",
+          "limit": "0",
+          "spent": "0",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "0"
+        },
+        {
+          "resource": "scout/1",
+          "limit": "60",
+          "spent": "5",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "55"
+        },
+        {
+          "resource": "source/d1e8a1be-9490-5e1b-a3d8-240ba568008e/calls",
+          "limit": "3",
+          "spent": "0",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "3"
+        },
+        {
+          "resource": "source/d1e8a1be-9490-5e1b-a3d8-240ba568008e/tokens",
+          "limit": "60000",
+          "spent": "0",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "60000"
+        },
+        {
+          "resource": "source/53bcaeaa-3473-5acb-bda6-eeb86b23c5ef/calls",
+          "limit": "3",
+          "spent": "2",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "1"
+        },
+        {
+          "resource": "source/53bcaeaa-3473-5acb-bda6-eeb86b23c5ef/tokens",
+          "limit": "60000",
+          "spent": "400",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "59600"
+        },
+        {
+          "resource": "source/8c8d1289-d129-5c20-a838-0655aab8b91a/calls",
+          "limit": "3",
+          "spent": "2",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "1"
+        },
+        {
+          "resource": "source/8c8d1289-d129-5c20-a838-0655aab8b91a/tokens",
+          "limit": "60000",
+          "spent": "400",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "59600"
+        },
+        {
+          "resource": "source/26d8421a-ab17-5df4-bd88-9940b7923ad2/calls",
+          "limit": "3",
+          "spent": "2",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "1"
+        },
+        {
+          "resource": "source/26d8421a-ab17-5df4-bd88-9940b7923ad2/tokens",
+          "limit": "60000",
+          "spent": "400",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "59600"
+        },
+        {
+          "resource": "source/78bdc09b-3f95-52cf-89b7-8a15d7f9a0c9/calls",
+          "limit": "3",
+          "spent": "2",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "1"
+        },
+        {
+          "resource": "source/78bdc09b-3f95-52cf-89b7-8a15d7f9a0c9/tokens",
+          "limit": "60000",
+          "spent": "400",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "59600"
+        },
+        {
+          "resource": "source/a18ae683-4bff-5be2-ac2e-aa59d6c2239f/calls",
+          "limit": "3",
+          "spent": "2",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "1"
+        },
+        {
+          "resource": "source/a18ae683-4bff-5be2-ac2e-aa59d6c2239f/tokens",
+          "limit": "60000",
+          "spent": "400",
+          "committed": "0",
+          "held": "0",
+          "forecast": "0",
+          "remaining": "59600"
+        }
+      ],
+      "unresolved": [],
+      "unmeasured": [],
+      "unusable_results": 0,
+      "forecast_errors": [
+        [
+          "9b5b788b-dfd8-4eba-b75a-af338dfb59af",
+          "-0.008251250",
+          -16821
+        ],
+        [
+          "363a0dbd-6c9f-4089-9376-88c126a2dca4",
+          "-0.014688000",
+          -26184
+        ],
+        [
+          "778ce35e-19e7-49c9-a276-d9c953d526eb",
+          "-0.004260500",
+          -9050
+        ],
+        [
+          "1121d780-8ed0-4a44-b111-48110d3bb502",
+          "-0.004559000",
+          -10244
+        ],
+        [
+          "2455b3fd-933a-5d69-90be-6983c7290dec",
+          "-0.007260250",
+          -12857
+        ],
+        [
+          "19823c49-c3b3-5d7e-8fc5-fb0c08ff9f76",
+          "-0.013941250",
+          -23197
+        ],
+        [
+          "3ced6a8c-2052-5169-819a-ed7b65c7db99",
+          "-0.007260250",
+          -12857
+        ],
+        [
+          "e9b7a5e2-0603-54f3-b52e-63b93279cd5c",
+          "-0.013941250",
+          -23197
+        ],
+        [
+          "4d9b9332-b95f-5d14-bf32-95475202c6a9",
+          "-0.007260250",
+          -12857
+        ],
+        [
+          "76f1e0ba-50fe-5880-b881-5bcbde7fea78",
+          "-0.013941250",
+          -23197
+        ],
+        [
+          "21382360-037d-5f71-ab84-6682a02fb133",
+          "-0.007260250",
+          -12857
+        ],
+        [
+          "3a0133a8-ec7f-58a0-ab02-f166c5a3e5f0",
+          "-0.013941250",
+          -23197
+        ],
+        [
+          "24b6dca7-39f0-5a3c-9fdb-2c48537f5f43",
+          "-0.007260250",
+          -12857
+        ],
+        [
+          "e1c18df8-91b1-5d06-b834-fdbbdcb6d8b0",
+          "-0.013941250",
+          -23197
+        ],
+        [
+          "c995d17a-af8a-4011-a176-7b0c798c824f",
+          "-0.015506500",
+          -29458
+        ],
+        [
+          "73576d82-98bb-4dd3-88cf-c3df313fe515",
+          "-0.010229250",
+          -24733
+        ]
+      ]
+    },
+    "model_stage_meter": {
+      "analyst": {
+        "physical_calls": 5,
+        "tokens": 1000,
+        "usd": "0.0005"
+      },
+      "extractor": {
+        "physical_calls": 5,
+        "tokens": 1000,
+        "usd": "0.0005"
+      },
+      "planner": {
+        "physical_calls": 1,
+        "tokens": 200,
+        "usd": "0.0001"
+      },
+      "reviewer": {
+        "physical_calls": 1,
+        "tokens": 200,
+        "usd": "0.0001"
+      },
+      "scout": {
+        "physical_calls": 2,
+        "tokens": 400,
+        "usd": "0.0002"
+      },
+      "synthesizer": {
+        "physical_calls": 1,
+        "tokens": 200,
+        "usd": "0.0001"
+      }
+    }
+  }
+}

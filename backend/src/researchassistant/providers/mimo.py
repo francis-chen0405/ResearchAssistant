@@ -364,12 +364,14 @@ class XiaomiMimoAdapter:
                 MimoFailureCode.CAPABILITY,
                 f"{self._provider_label} request does not match its configured logical route",
                 retryable=False,
+                pre_dispatch=True,
             )
         if self._v3_transport is not None and request.model_alias != self._v3_transport.id:
             raise MimoProviderError(
                 MimoFailureCode.CAPABILITY,
                 "V3 request does not match its validated model route",
                 retryable=False,
+                pre_dispatch=True,
             )
         input_estimate = self.conservative_input_tokens(request)
         output_allowance = completion_token_allowance(request, self._config.max_completion_tokens)
@@ -383,6 +385,7 @@ class XiaomiMimoAdapter:
                 MimoFailureCode.CAPABILITY,
                 "V3 request exceeds the model context or output allowance",
                 retryable=False,
+                pre_dispatch=True,
             )
         reserved_cost = self._price_cap.upper_bound(
             input_estimate,

@@ -200,7 +200,7 @@ def rank_passages(
                 sections.add(name.casefold())
             measures.update(MEASURE.findall(text))
             covered.update(i for i in gaps if row[i].keyword or gap_scores[i] >= 0.8)
-        if not (relevant or flags[3] or flags[4] or snapshot.word_count <= 210):
+        if not (relevant or flags[3] or flags[4]):
             omissions.add("no_useful_match")
             continue
         ranked.append(

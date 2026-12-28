@@ -6,11 +6,15 @@ from collections import Counter
 from dataclasses import dataclass
 from uuid import uuid5
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from researchassistant.common.resources import prompt_resource
 from researchassistant.contracts.v3_actions import Assignment, SourceRef
-from researchassistant.contracts.v3_analysis import AnalysisInput, AnalysisResponse, Judgment
+from researchassistant.contracts.v3_analysis import (
+    AnalysisInput,
+    AnalysisResponse,
+    Judgment,
+)
 from researchassistant.contracts.v3_common import fingerprint
 from researchassistant.contracts.v3_evidence import (
     AnalysisGroup,
@@ -36,7 +40,16 @@ from researchassistant.storage.v3_checkpoint import GroupSchedule
 
 def analyst_request(budget: RunBudget, source: SourceRef, data: AnalysisInput) -> LLMRequest:
     stage = LLMStage.ANALYST
-    prompt = load_prompt_file(prompt_resource("v3_analysis_v1.md"), expected_stage=stage)
+    name = (
+        "v3_analysis_v3.md"
+        if any(p.name == "v3_analysis_v3.md" for p in budget.run.settings.prompts)
+        else (
+            "v3_analysis_v2.md"
+            if any(p.name == "v3_analysis_v2.md" for p in budget.run.settings.prompts)
+            else "v3_analysis_v1.md"
+        )
+    )
+    prompt = load_prompt_file(prompt_resource(name), expected_stage=stage)
     return LLMRequest(
         run_id=budget.run.run_id,
         source_id=source.source_id,
@@ -138,13 +151,18 @@ def prepare_groups(budget: RunBudget, a: Assignment, e: Extraction) -> tuple[Gro
 
 
 def assess_group(task: GroupTask, output: BaseModel) -> Outcome:
-    from researchassistant.evidence.v3_admission import FindingPolicy
+    from researchassistant.evidence.v3_admission import (
+        FindingPolicy,
+        normalize_limitations,
+    )
 
     if not isinstance(output, AnalysisResponse):
         return Outcome(attempt=task.attempt, state="invalid_output")
     ids = []
     issues = []
     parsed = {}
+    malformed = set()
+    invalid_reasons = {}
     gaps = {gid for gid, _ in task.request.input_artifact.gaps}
     for i, raw in enumerate(output.assessments):
         data = json.loads(raw)
@@ -160,9 +178,25 @@ def assess_group(task: GroupTask, output: BaseModel) -> Outcome:
                 or not set(value.addressed_gap_ids) <= gaps
             ):
                 raise ValueError("unsupplied gap")
-            parsed[fid] = Assessment.model_validate_json(value.model_dump_json())
-        except ValueError:
+            candidate = task.extraction.candidates[task.extraction.finding_ids.index(fid)]
+            assessment = Assessment.model_validate_json(value.model_dump_json()).model_copy(
+                update={"verification": None}
+            )
+            if task.request.prompt.version == "researchassistant-v3-analysis-v3":
+                assessment = assessment.model_copy(
+                    update={
+                        "verification": "v2",
+                        "limitations": normalize_limitations(candidate, assessment.limitations),
+                    }
+                )
+            parsed[fid] = assessment
+        except ValidationError:
+            malformed.add(fid)
+            invalid_reasons[fid] = "invalid_assessment"
             issues.append(Issue(index=i, reason="invalid_assessment"))
+        except ValueError:
+            invalid_reasons[fid] = "unsupplied_gap"
+            issues.append(Issue(index=i, reason="unsupplied_gap"))
     counts = Counter(ids)
     items = []
     policy = FindingPolicy(task.assignment, task.extraction)
@@ -173,11 +207,27 @@ def assess_group(task: GroupTask, output: BaseModel) -> Outcome:
             reason = (
                 "duplicate_id"
                 if counts[fid] > 1
-                else ("invalid_assessment" if counts[fid] else "missing_assessment")
+                else (
+                    invalid_reasons.get(fid, "invalid_assessment")
+                    if counts[fid]
+                    else "missing_assessment"
+                )
             )
             items.append(Withheld(finding_id=fid, state="rejected", reason=reason))
+    settlement = Settlement(group=task.group, items=tuple(items), issues=tuple(issues))
+    if (
+        task.request.prompt.version == "researchassistant-v3-analysis-v3"
+        and task.attempt.number == 1
+        and any(counts[fid] == 1 for fid in malformed)
+    ):
+        return Outcome(
+            attempt=task.attempt,
+            state="invalid_output",
+            partial_settlement=settlement,
+            issues=tuple(issues),
+        )
     return Outcome(
         attempt=task.attempt,
         state="completed",
-        result=Settlement(group=task.group, items=tuple(items), issues=tuple(issues)),
+        result=settlement,
     )

@@ -6,8 +6,10 @@ from uuid import UUID
 
 from pydantic import Field
 
+from researchassistant.api.live_contracts import V3ReviewStatus
 from researchassistant.contracts.model_contracts import RunStatus
 from researchassistant.contracts.v3_common import V3Model, digest, fingerprint
+from researchassistant.contracts.v3_transition import FinalSettlement
 from researchassistant.storage.v3_checkpoint import Checkpoint
 from researchassistant.storage.v3_metrics import V3Metrics, metrics, terminal_status
 from researchassistant.storage.v3_projection import validated
@@ -28,10 +30,21 @@ class V3Page(V3Model):
     released: bool
     release_sha256: str | None
     metrics: V3Metrics | None
+    review_status: V3ReviewStatus
+    review_issues: tuple[str, ...] = ()
     items: tuple[V3Row, ...] = Field(max_length=25)
     total: int
     all_total: int
     next_cursor: str | None
+
+
+def review_status(state: Checkpoint, status: str) -> V3ReviewStatus:
+    """Only a persisted release can establish that independent review passed."""
+    if state.release:
+        return state.release.review_status or "unreviewed"
+    if any(isinstance(event, FinalSettlement) for event in state.rounds):
+        return "pending" if status in {"running", "planned"} else "unavailable"
+    return "not_requested"
 
 
 def page(
@@ -88,6 +101,8 @@ def page(
         metrics=None
         if unchanged
         else (cached.metrics if cached else metrics(state, view, inventory)),
+        review_status=review_status(state, status),
+        review_issues=state.release.review_issues if state.release else (),
         items=() if unchanged else selected[start:end],
         total=len(selected),
         all_total=len(inventory),

@@ -155,6 +155,7 @@ class V2InitialPlannerPolicy(StrictModel):
             DiscoveryProvider.ARXIV: ("preprints",),
             DiscoveryProvider.PUBMED: ("biomedical_studies",),
             DiscoveryProvider.SERPER: ("broad_web",),
+            DiscoveryProvider.SERPER_SCHOLAR: ("academic_studies",),
             DiscoveryProvider.BRAVE: ("broad_web",),
         }
         if expanded_web:

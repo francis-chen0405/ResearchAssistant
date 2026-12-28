@@ -208,6 +208,27 @@ def test_retry_and_replay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         assert len(provider.requests) == 2
 
 
+def test_mixed_retry_keeps_first_valid_sibling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with report(tmp_path / "mixed-retry.db", monkeypatch, uuid4()) as (b, a):
+        items = proposals(a)
+        provider = Responses(
+            [
+                FindingsResponse(candidates=[items[0], None]),
+                FindingsResponse(
+                    candidates=[{**items[0], "proposition": "Changed on retry."}, items[1]]
+                ),
+            ]
+        )
+        first = outcome(a, [items[0]]).result
+        result = extract(b, a, provider)
+        assert result.finding_ids[0] == first.finding_ids[0]
+        assert len(provider.requests) == 2
+        assert extract(b, a, provider) == result
+        assert len(provider.requests) == 2
+
+
 def test_empty_is_completed_without_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with report(tmp_path / "empty.db", monkeypatch, uuid4()) as (b, a):
         provider = Responses([FindingsResponse(candidates=[])])

@@ -5,10 +5,11 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from pydantic import BaseModel
 from test_v3_budget import Adapter, followup, owner, request, snapshot
 from test_v3_handoffs import NOW
 
-from researchassistant.providers.llm import LLMStage, V2CancellationRequested
+from researchassistant.providers.llm import LLMRequest, LLMStage, V2CancellationRequested
 from researchassistant.providers.v3_admission import ServiceResult
 from researchassistant.providers.v3_budget import BudgetFinish
 from researchassistant.storage.run_cancellation import request_run_cancellation
@@ -18,7 +19,7 @@ def test_independent_cancel_during_request_allows_settlement(tmp_path: Path) -> 
     with owner(tmp_path / "cancel.db") as budget:
 
         class CancellingAdapter(Adapter):
-            def generate(self, request):
+            def generate(self, request: LLMRequest) -> BaseModel:
                 request_run_cancellation(budget.path, budget.run.run_id, requested_at=NOW)
                 return super().generate(request)
 
@@ -45,7 +46,7 @@ def test_independent_cancel_during_request_allows_settlement(tmp_path: Path) -> 
 
 def test_known_pre_dispatch_failure_releases_only_new_receipts(tmp_path: Path) -> None:
     class Disconnected(Adapter):
-        def generate(self, request):
+        def generate(self, request: LLMRequest) -> BaseModel:
             raise httpx.ConnectTimeout("connection not established")
 
     with owner(tmp_path / "dispatch.db") as budget:
