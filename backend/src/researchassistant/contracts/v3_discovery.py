@@ -156,7 +156,7 @@ class DiscoveryPlan(V3Model):
             or len(ordered) > 60
             or len({items[i].work_key for i in ordered}) != len(ordered)
             or len(self.batches) != len(self.request_hashes)
-            or any(not 1 <= len(batch) <= 6 for batch in self.batches)
+            or any(not 1 <= len(batch) <= 10 for batch in self.batches)
             or any(not set(c.item_ids) <= items.keys() for c in self.conflicts)
         ):
             raise ValueError("invalid V3 discovery membership")

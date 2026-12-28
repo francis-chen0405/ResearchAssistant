@@ -521,6 +521,10 @@ class Replay:
                     raise ValueError("unowned or stale material change")
             case Assignment():
                 event.check_origins(self.history)
+                if event.admission_policy and not any(
+                    p.name == "v3_findings_v3.md" for p in self.identity.settings.prompts
+                ):
+                    raise ValueError("assignment uses an unconfigured admission policy")
                 rebind = self.events.get(
                     f"budget/rebind/{uuid5(event.source.source_id, 'passages-v1')}"
                 )
@@ -574,7 +578,10 @@ class Replay:
                     doc := event.snapshot.mapping.document
                 ):
                     identifiers = Target(
-                        doi=doc.doi, pmid=doc.pmid, pmcid=doc.pmcid, openalex=doc.openalex
+                        doi=doc.doi,
+                        pmid=doc.pmid,
+                        pmcid=doc.pmcid,
+                        openalex=doc.openalex,
                     )
                     if identifiers.aliases:
                         self.visits.remember(identifiers, work, 0)
@@ -755,7 +762,10 @@ class Replay:
             raise ValueError("cannot mix unpriced source attempts and budgeted work")
         if isinstance(event, BudgetHold):
             Plan(priority=event.priority, steps=tuple(q.work for q in event.quotes))
-        if isinstance(event, BudgetRelease) and event.reason == "no_passage":
+        if isinstance(event, BudgetRelease) and event.reason in {
+            "no_passage",
+            "duplicate_capture",
+        }:
             plan = self.budget.plans.get(event.plan_id)
             capture = next(
                 (
@@ -774,11 +784,20 @@ class Replay:
                     q.work
                     for q in plan.quotes
                     if q.work.stage == "capture"
-                    and capture.work_key
-                    in {
-                        q.work.key,
-                        q.work.key.removesuffix("/1") + "/2",
-                    }
+                    and (
+                        capture.work_key
+                        in {
+                            q.work.key,
+                            q.work.key.removesuffix("/1") + "/2",
+                        }
+                        or any(
+                            s.quote.work.key == capture.work_key
+                            and s.quote.work.stage == "resolve"
+                            and s.quote.work.owner == q.work.owner
+                            and s.quote.work.index // 16 == q.work.index
+                            for s in self.budget.starts.values()
+                        )
+                    )
                 ),
                 None,
             )
@@ -791,7 +810,11 @@ class Replay:
                     for item, target in discovery.targets
                     if target.aliases
                     and any(item in batch for batch in discovery.batches)
-                    and target.url == capture.request.url
+                    and (
+                        target.url == capture.request.url
+                        or capture.snapshot.mapping.document
+                        and target.url in capture.snapshot.mapping.document.urls
+                    )
                 }
                 if isinstance(discovery, DiscoveryPlan)
                 else set()
@@ -802,7 +825,11 @@ class Replay:
                 if isinstance(pursuit, Pursuit)
                 and pursuit.action
                 and pursuit.action.action_id == capture_work.owner
-                and pursuit.target.location == capture.request.url
+                and (
+                    pursuit.target.location == capture.request.url
+                    or capture.snapshot.mapping.document
+                    and pursuit.target.location in capture.snapshot.mapping.document.urls
+                )
             )
             sources = {
                 q.work.owner for q in plan.quotes if q.work.stage in {"extractor", "analyst"}
@@ -816,6 +843,9 @@ class Replay:
             )
             if len(work_ids) != 1 or len(sources) != 1 or sources != expected:
                 raise ValueError("no-passage downstream source differs from captured target")
+            if event.reason == "duplicate_capture":
+                if not self.visits.capture_matches(capture.snapshot, self.assigned.values()):
+                    raise ValueError("duplicate capture requires an assigned matching work")
         if isinstance(event, BudgetRebind):
             Plan(
                 priority=event.hold.priority,

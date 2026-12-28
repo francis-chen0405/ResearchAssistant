@@ -13,6 +13,23 @@ export type ApiSchemas = {
     "product"?: string;
     "api_version"?: string;
   };
+  "Assessment": {
+    "review"?: (ApiSchemas["Review"] | null);
+    "finding_id": string;
+    "statement": string;
+    "relationship": "supports" | "challenges" | "qualifies" | "unresolved";
+    "limitations": Array<string>;
+    "axes": ApiSchemas["Axes"];
+    "addressed_gap_ids"?: Array<string>;
+    "verification"?: ("v2" | null);
+  };
+  "Axes": {
+    "entailment": number;
+    "evidence_quality": number;
+    "relevance": number;
+    "directness": number;
+    "quotation_usefulness": number;
+  };
   "BriefExportFormat": "markdown" | "pdf" | "docx";
   "CancelResponse": {
     "cancelled"?: boolean;
@@ -404,6 +421,11 @@ export type ApiSchemas = {
     "requested_metadata_depth"?: (number | null);
     "effective_metadata_depth"?: (number | null);
     "graph_action"?: (ApiSchemas["Supplemental__researchassistant.api.live_contracts.ResearchTrailItem__V2GraphNeighborAction"] | null);
+  };
+  "Review": {
+    "claim_fit": number;
+    "methodology": Array<string>;
+    "basis": "outcome" | "attributed" | "unrelated" | "bibliography" | "hypothesis" | "discovery" | "missing";
   };
   "RunLocator": {
     "db_path": string;
@@ -1521,6 +1543,15 @@ export type ApiSchemas = {
     "failed": number;
     "unknown": number;
   };
+  "V3AuditFinding": {
+    "finding_id": string;
+    "source_id": string;
+    "snapshot_id": string;
+    "snapshot_sha256": string;
+    "proposition": (string | null);
+    "assessment": (ApiSchemas["Assessment"] | null);
+    "quotes": Array<ApiSchemas["V3Quote"]>;
+  };
   "V3Balance": {
     "resource": string;
     "limit": string;
@@ -1771,6 +1802,7 @@ export type ApiSchemas = {
     "findings"?: Array<ApiSchemas["V3Finding"]>;
     "warnings"?: Array<string>;
     "originals"?: Array<ApiSchemas["V3Original"]>;
+    "audit_finding"?: (ApiSchemas["V3AuditFinding"] | null);
   };
   "V3RunRef": {
     "pipeline_identity": "researchassistant-v3";

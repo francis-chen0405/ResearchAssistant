@@ -73,6 +73,11 @@ class ScoutTerminalFailure(IncompatibleRun):
     """A frozen Scout request was never dispatched and cannot be repeated."""
 
 
+# Follow-up batches keep the protected first slot unchanged. Ten compact
+# decisions fit the response contract while reducing repeated request overhead.
+SCOUT_FOLLOWUP_SIZE = 10
+
+
 def _texts(item: NormalizedDiscoveryItem, pages: Sequence[ExcerptReceipt]) -> tuple[str, ...]:
     identities = {item.source_url}
     for entry in item.provider_metadata:
@@ -613,7 +618,8 @@ def prepare_scout(
         # receive independent admission against their actual serialized size.
         first = protected.size if protected else 6
         batches = ((order[:first],) if order else ()) + tuple(
-            order[i : i + 6] for i in range(first, len(order), 6)
+            order[i : i + SCOUT_FOLLOWUP_SIZE]
+            for i in range(first, len(order), SCOUT_FOLLOWUP_SIZE)
         )
     by_id = {i.item_id: i for i in clean}
     for vote in votes:

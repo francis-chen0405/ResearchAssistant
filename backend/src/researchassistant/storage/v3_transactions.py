@@ -49,6 +49,7 @@ from researchassistant.storage.v3_worker import active_run as active_run
 
 if TYPE_CHECKING:
     from researchassistant.contracts.v3_actions import Assignment
+    from researchassistant.contracts.v3_capture import MappedSnapshot
     from researchassistant.contracts.v3_pursuit import Target
     from researchassistant.storage.v3_metrics import V3Metrics
     from researchassistant.storage.v3_projection import Projection
@@ -287,6 +288,9 @@ class ActiveSnapshot:
             for a in self.state.assignments
             if self._visits.aliases["source:" + str(a.source.source_id)] == work
         ]
+
+    def capture_matches(self, snapshot: MappedSnapshot) -> list[Assignment]:
+        return self._visits.capture_matches(snapshot, self.state.assignments)
 
     @property
     def projection(self) -> Projection:

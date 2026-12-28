@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid5
 
-from researchassistant.contracts.v3_actions import Action, Proposal
+from researchassistant.contracts.v3_actions import Action, Assignment, Proposal
 from researchassistant.contracts.v3_capture import MappedSnapshot
 from researchassistant.contracts.v3_pursuit import Lead, Pursuit, Status, Target
 from researchassistant.contracts.v3_references import MappedReference
@@ -47,6 +48,48 @@ class Visits:
         self.depth.setdefault(work, depth)
         for alias in target.aliases:
             self.aliases[alias] = work
+
+    def capture_matches(
+        self, snapshot: MappedSnapshot, assignments: Iterable[Assignment]
+    ) -> list[Assignment]:
+        """Resolve captured identifiers against assigned works only.
+
+        A discovery-only alias can have a separate provisional work key. It
+        cannot override an existing assignment or bridge two assigned works.
+        """
+        from researchassistant.evidence.v3_document import captured_target
+
+        target = captured_target(snapshot)
+        assigned = tuple(assignments)
+        works = {
+            self.aliases["source:" + str(a.source.source_id)]
+            for a in assigned
+            if self.aliases.get("source:" + str(a.source.source_id))
+        }
+        found = {self.aliases[a] for a in target.aliases if self.aliases.get(a) in works}
+        if len(found) > 1:
+            raise ValueError("captured identifiers match multiple assigned works")
+        if not found:
+            return []
+        work = next(iter(found))
+        for alias in target.aliases:
+            prefix = alias.split(":")[0] + ":"
+            if prefix != "url:" and any(
+                value == work and key.startswith(prefix) and key != alias
+                for key, value in self.aliases.items()
+            ):
+                raise ValueError("conflicting captured stable identifiers")
+        matches = [
+            a for a in assigned if self.aliases.get("source:" + str(a.source.source_id)) == work
+        ]
+        for assignment in matches:
+            prior = assignment.snapshot
+            if not isinstance(prior, MappedSnapshot) or prior.source_url == snapshot.source_url:
+                continue
+            old, new = prior.mapping.document, snapshot.mapping.document
+            if not old or not new or old.version == "unknown" or old.version != new.version:
+                raise ValueError("captured work versions cannot be established as identical")
+        return matches
 
     def decide(self, r: Replay, lead: Lead, grant: UUID | None = None) -> Pursuit:
         source = lead.parent

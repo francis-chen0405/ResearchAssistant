@@ -25,6 +25,7 @@ from researchassistant.contracts.research_directions import ResearchDirection
 from researchassistant.contracts.research_discovery import ScoutBatch, ScoutDecision
 from researchassistant.contracts.scraping import ScrapeRequest
 from researchassistant.contracts.v3_actions import Action, Assignment, SourceRef
+from researchassistant.contracts.v3_capture import MappedSnapshot
 from researchassistant.contracts.v3_common import fingerprint
 from researchassistant.contracts.v3_pursuit import Pursuit, Target
 from researchassistant.contracts.v3_transition import (
@@ -32,6 +33,7 @@ from researchassistant.contracts.v3_transition import (
     OpenRound,
     SearchAction,
 )
+from researchassistant.evidence.v3_document import captured_target
 from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
 from researchassistant.providers.llm import LLMProvider
 from researchassistant.providers.run_scheduler import POLICY
@@ -278,18 +280,39 @@ class SourceFlow:
                     ):
                         return
                     if active:
-                        wait(active, timeout=POLICY.tick_seconds, return_when=FIRST_COMPLETED)
+                        wait(
+                            active,
+                            timeout=POLICY.tick_seconds,
+                            return_when=FIRST_COMPLETED,
+                        )
                 result = future.result()
                 captures.popleft()
                 if not result.capture:
                     self._release_failed_capture(quote)
                     had_failure = True
                     return
+                existing = self._existing_source(
+                    captured_target(result.capture.snapshot),
+                    settle=False,
+                    captured=result.capture.snapshot,
+                )
+                if existing is not None:
+                    self._release_unused_capture(quote, result, reason="duplicate_capture")
+                    ordered[position] = existing.source.source_id
+                    if existing.source.source_id not in pending:
+                        pending[existing.source.source_id] = existing
+                        rolling.submit(existing)
+                    return
                 try:
                     assignment = self._prepare(search.action, target.aliases[0], result)
                 except NoUsefulPassage as exc:
                     self._release_no_passage(quote, result, detail=exc.detail)
                     had_failure = True
+                    return
+                except AdmissionDenied as exc:
+                    self._raise_if_unsettled(exc)
+                    self._release_no_passage(quote, result, detail="budget_blocked")
+                    budget_blocked = True
                     return
                 ordered[position] = assignment.source.source_id
                 pending[assignment.source.source_id] = assignment
@@ -397,7 +420,9 @@ class SourceFlow:
         if exc.reason.reason in {"unknown_outcome", "wait_for_settlement"}:
             raise exc
 
-    def _existing_source(self, target: Target, *, settle: bool = True) -> Assignment | None:
+    def _existing_source(
+        self, target: Target, *, settle: bool = True, captured: MappedSnapshot | None = None
+    ) -> Assignment | None:
         """Resolve only journal-owned aliases across the entire run, independent of lane."""
         budget = self.owner.budget
         active = journal.active_snapshot(budget.path, budget.run.run_id)
@@ -405,7 +430,7 @@ class SourceFlow:
             state = active[1].state
             if state.identity != budget.run:
                 raise ValueError("replaced source journal")
-            matches = active[1].matches(target)
+            matches = active[1].capture_matches(captured) if captured else active[1].matches(target)
             completed = state.completed_sources
         else:
             with store.open_read_only_store(budget.path) as reader:
@@ -413,7 +438,7 @@ class SourceFlow:
             if snapshot is None or snapshot.identity != budget.run:
                 raise ValueError("missing or replaced source journal")
             saved = journal.ActiveSnapshot(journal.replay_snapshot(snapshot))
-            matches = saved.matches(target)
+            matches = saved.capture_matches(captured) if captured else saved.matches(target)
             completed = saved.state.completed_sources
         if len(matches) > 1:
             raise ValueError("target aliases identify multiple assigned sources")
@@ -528,9 +553,22 @@ class SourceFlow:
         quote: Work,
         result: ServiceResult,
         *,
-        detail: Literal["no_useful_passage", "no_complete_passage_fits"] = "no_useful_passage",
+        detail: Literal[
+            "no_useful_passage", "no_complete_passage_fits", "budget_blocked"
+        ] = "no_useful_passage",
     ) -> None:
-        """Release only the unused downstream pair for this settled capture."""
+        self._release_unused_capture(quote, result, reason="no_passage", detail=detail)
+
+    def _release_unused_capture(
+        self,
+        quote: Work,
+        result: ServiceResult,
+        *,
+        reason: Literal["no_passage", "duplicate_capture"],
+        detail: Literal["no_useful_passage", "no_complete_passage_fits", "budget_blocked"]
+        | None = None,
+    ) -> None:
+        """Release the downstream pair against its owned, settled capture."""
         budget = self.owner.budget
         if result.capture is None:
             raise ValueError("no-passage release requires a captured source")
@@ -559,7 +597,7 @@ class SourceFlow:
                     run=budget.run.ref,
                     plan_id=plan_id,
                     keys=keys,
-                    reason="no_passage",
+                    reason=reason,
                     detail=detail,
                     evidence_sha256=fingerprint(finish),
                 ),
@@ -689,11 +727,25 @@ class SourceFlow:
             self._release_failed_capture(quote)
             self.owner.complete(ActionDone(action_id=action.action_id, outcome="access"))
             return ()
+        existing = self._existing_source(
+            captured_target(result.capture.snapshot), settle=False, captured=result.capture.snapshot
+        )
+        if existing is not None:
+            self._release_unused_capture(quote, result, reason="duplicate_capture")
+            if existing.source.source_id not in self.owner.director.checkpoint().completed_sources:
+                analyze(budget, (existing,), self.model_factory)
+            self.owner.complete(ActionDone(action_id=action.action_id, outcome="settled"))
+            return (existing.source.source_id,)
         try:
             source_id = self._analyze(action, pursuit.work_id, result)
         except NoUsefulPassage as exc:
             self._release_no_passage(quote, result, detail=exc.detail)
             self.owner.complete(ActionDone(action_id=action.action_id, outcome="failure"))
+            return ()
+        except AdmissionDenied as exc:
+            self._raise_if_unsettled(exc)
+            self._release_no_passage(quote, result, detail="budget_blocked")
+            self.owner.complete(ActionDone(action_id=action.action_id, outcome="budget"))
             return ()
         self.owner.complete(ActionDone(action_id=action.action_id, outcome="settled"))
         return (source_id,)

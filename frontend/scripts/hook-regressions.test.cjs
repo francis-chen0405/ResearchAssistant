@@ -1836,6 +1836,45 @@ test("V3 terminal messages explain stops without exposing diagnostic details", (
   assert.match(message("unknown", "private diagnostic"), /outcome.*could not be confirmed/);
 });
 
+test("withheld V3 candidates show their reason and unverified source excerpts in the trail", async () => {
+  const row = {
+    section: "trail", work_id: "work", title: "Study", url: "https://example.org/study",
+    status: "rejected", reason: "numeric_mismatch",
+    audit_finding: {
+      finding_id: "finding", proposition: "Extracted claim",
+      assessment: { relationship: "supports", statement: "Unverified statement", limitations: [],
+        axes: { entailment: 4, evidence_quality: 3, relevance: 4, directness: 3, quotation_usefulness: 4 },
+        review: { basis: "outcome" } },
+      quotes: [{ role: "primary", text: "Actual source text", location: "page 2", start: 10, end: 28 }],
+    },
+  };
+  const h = hookHarness("features/research/ranked-sources.tsx", {
+    rankedSources: async () => ({ family: "researchassistant-v3", run_id: "run", revision: "r",
+      total: 1, next_cursor: null, status: "completed", items: [row] }),
+  }, { clock: { getSelection: () => null, setTimeout, clearTimeout },
+    environment: { document: { hidden: false, activeElement: null }, setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {} } });
+  const inventory = h.render("RankedSources", { runId: "run", database: "db", watching: false });
+  h.exports.InventoryForTest = inventory.type;
+  const render = () => {
+    const node = h.render("InventoryForTest", { ...inventory.props, scope: "trail" });
+    node.props.ref.current = { querySelector: () => null, querySelectorAll: () => [] };
+    return node;
+  };
+  render();
+  h.commitEffects();
+  await flushProgress();
+  const work = elementNodes(render()).find(n => n.props?.row === row);
+  assert.ok(work);
+  h.exports.WorkForTest = work.type;
+  const output = JSON.stringify(h.render("WorkForTest", work.props));
+  assert.match(output, /numbers did not match/);
+  assert.match(output, /Unverified candidate/);
+  assert.match(output, /Unverified assessment/);
+  assert.match(output, /Actual source text/);
+  assert.match(output, /https:\/\/example.org\/study/);
+  h.dispose();
+});
+
 test("V3 result status and counts use structured stops without private details", () => {
   const { runStatus } = hookHarness("features/results/result.tsx", {}).exports;
   const snapshot = { classification: "blocked", message: "Research is blocked.",

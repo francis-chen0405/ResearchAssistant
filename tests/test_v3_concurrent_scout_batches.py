@@ -36,7 +36,7 @@ def test_concurrent_scout_failure_preserves_sibling(
                         "costDollars": {"total": 0.007},
                         "results": [
                             {"url": f"https://example.org/report-{i}", "title": f"Study {i}"}
-                            for i in range(8)
+                            for i in range(18)
                         ],
                     },
                 )
@@ -46,7 +46,7 @@ def test_concurrent_scout_failure_preserves_sibling(
         page = owner.page(
             search, ExaSearchAdapter(ExaConfig(api_key=SecretStr("fake")), client=client)
         ).result()
-        work = owner.prepare_scout_pages(((search, page),), capacity=8)
+        work = owner.prepare_scout_pages(((search, page),), capacity=18)
         assert len(work.plan.batches) >= 3
         failed = set(work.plan.batches[1])
         sibling = set(work.plan.batches[2])
@@ -92,6 +92,10 @@ def test_concurrent_scout_failure_preserves_sibling(
 
         flow = SourceFlow(owner, SplitScout(owner.budget), lambda: None, None, quote)
         captured = []
+        monkeypatch.setattr(
+            "researchassistant.research.v3_source_flow.prioritize_frontier",
+            lambda *args, candidates, **kwargs: tuple(c.item_id for c in candidates),
+        )
         monkeypatch.setattr(flow, "_reserve_capture", lambda *_: None)
         monkeypatch.setattr(flow, "_release_failed_capture", lambda *_: None)
 
@@ -100,7 +104,7 @@ def test_concurrent_scout_failure_preserves_sibling(
             return ServiceResult(state="failed", cost_usd=Decimal(0))
 
         monkeypatch.setattr(flow, "_capture", capture)
-        result = flow.process_page(search, page, capacity=8)
+        result = flow.process_page(search, page, capacity=18)
         assert result.outcome == "failure"
         urls = {
             item.source_url

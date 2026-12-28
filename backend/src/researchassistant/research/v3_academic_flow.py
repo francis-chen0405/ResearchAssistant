@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from threading import Lock
 from time import monotonic, sleep
-from typing import Literal
+from typing import Literal, TypeVar
 from urllib.parse import quote, urlsplit
 from uuid import uuid5
 
@@ -73,6 +73,16 @@ from researchassistant.providers.v3_tei import TEIError, capture_tei
 
 _NCBI_LOCK = Lock()
 _NCBI_NEXT = 0.0
+_Result = TypeVar("_Result")
+
+
+class _SavedRouteMismatch(Exception):
+    """A candidate does not own the next recorded recovery slot."""
+
+
+def _matches_saved(work: Work, saved: Mapping[str, Work]) -> bool:
+    previous = saved.get(work.key)
+    return previous is None or previous == work
 
 
 def _mapped(doc: CapturedDocument, inputs: CaptureInput, source: str, media: str) -> MappedResponse:
@@ -222,6 +232,8 @@ class AcademicFlow:
         request_hash: str,
         cost: Decimal = Decimal(0),
         route: str | None = None,
+        *,
+        progressive: bool = False,
     ) -> Work:
         if not 0 <= step < 16:
             raise ValueError("academic request exceeds work allowance")
@@ -235,7 +247,7 @@ class AcademicFlow:
                 request_sha256=request_hash,
                 max_cost_usd=cost,
                 basis="configured_upper_bound" if cost else "documented_free",
-                route=route or provider,
+                route=("academic_v2:" if progressive else "") + (route or provider),
             ),
         )
 
@@ -257,6 +269,9 @@ class AcademicFlow:
         params: dict[str, str],
         parse: Callable[[bytes], LookupReceipt],
         request_hash: str,
+        *,
+        progressive: bool = False,
+        saved: Mapping[str, Work] | None = None,
     ) -> LookupReceipt | None:
         work = self._work(
             original,
@@ -264,7 +279,10 @@ class AcademicFlow:
             provider,
             request_hash,
             route="ncbi_idconv" if provider == "ncbi" else provider,
+            progressive=progressive,
         )
+        if saved and not _matches_saved(work, saved):
+            raise _SavedRouteMismatch
         from researchassistant.storage.v3_transactions import read_checkpoint
 
         state = read_checkpoint(budget.path, budget.run.run_id).budget
@@ -348,6 +366,9 @@ class AcademicFlow:
         target: Target,
         original_target: Target,
         kind: Literal["pubmed", "bioc"],
+        *,
+        progressive: bool = False,
+        saved: Mapping[str, Work] | None = None,
     ) -> ServiceResult | None:
         url, params = endpoint(
             target,
@@ -362,7 +383,16 @@ class AcademicFlow:
             else f"https://pmc.ncbi.nlm.nih.gov/articles/{target.pmcid}/"
         )
         inputs = self._inputs(original, request, budget, source, "ncbi")
-        work = self._work(original, step, "ncbi", fingerprint(inputs), route=kind)
+        work = self._work(
+            original,
+            step,
+            "ncbi",
+            fingerprint(inputs),
+            route=kind,
+            progressive=progressive,
+        )
+        if saved and not _matches_saved(work, saved):
+            raise _SavedRouteMismatch
         flow = self
 
         class Adapter:
@@ -433,15 +463,29 @@ class AcademicFlow:
             "openalex_pdf": ("OPENALEX_API_KEY",),
             "unpaywall": ("UNPAYWALL_EMAIL",),
         }
-        for start in read_checkpoint(budget.path, budget.run.run_id).budget.starts:
-            work = start.quote.work
+        ledger = read_checkpoint(budget.path, budget.run.run_id).budget
+        starts = ledger.starts
+        recorded = [s.quote.work for s in starts]
+        recorded.extend(q.work for hold in ledger.holds for q in hold.quotes)
+        owned_resolutions = []
+        for work in recorded:
             if (
                 work.stage == "resolve"
                 and work.owner == original.owner
                 and work.index // 16 == original.index
             ):
-                if any(not self.config.get(key) for key in required.get(work.bound.route, ())):
+                owned_resolutions.append(work)
+                route = (work.bound.route or "").removeprefix("academic_v2:")
+                if any(not self.config.get(key) for key in required.get(route, ())):
                     raise IncompatibleRun("restore academic credentials used by the saved capture")
+        # A saved route fixes the order for its whole recovery. Older journals
+        # have unprefixed routes and must replay with the original ordering.
+        progressive = (
+            all((w.bound.route or "").startswith("academic_v2:") for w in owned_resolutions)
+            if owned_resolutions
+            else not any(s.quote.work.key == original.key for s in starts)
+        )
+        saved = {work.key: work for work in owned_resolutions} if progressive else {}
 
         def accepted(result: ServiceResult | None) -> ServiceResult | None:
             if result and result.capture:
@@ -464,6 +508,16 @@ class AcademicFlow:
                 step += 1
             if step >= 16:
                 raise ValueError("academic request exceeds work allowance")
+
+        def run_saved(
+            call: Callable[..., _Result], *args: object, **kwargs: object
+        ) -> _Result | None:
+            try:
+                result = call(*args, **kwargs, progressive=progressive, saved=saved)
+            except _SavedRouteMismatch:
+                return None
+            advance()
+            return result
 
         current = target
         if (
@@ -488,20 +542,36 @@ class AcademicFlow:
                 def convert(body: bytes) -> LookupReceipt:
                     return LookupReceipt(request_sha256=rh, target=parse_idconv(body, current))
 
-                found = self._lookup(
-                    budget, original, step, "ncbi", current, url, params, convert, rh
+                found = run_saved(
+                    self._lookup,
+                    budget,
+                    original,
+                    step,
+                    "ncbi",
+                    current,
+                    url,
+                    params,
+                    convert,
+                    rh,
                 )
-                advance()
                 if found:
                     current = found.target
         tried_pmc = bool(current.pmcid)
         if current.pmcid and self._available(budget, "ncbi"):
-            result = self._structured(budget, original, step, request, current, target, "bioc")
+            result = run_saved(
+                self._structured,
+                budget,
+                original,
+                step,
+                request,
+                current,
+                target,
+                "bioc",
+            )
             if result and result.capture:
                 if result.capture.snapshot.mapping.document.access == "full_text":
                     return accepted(result)
                 excerpt = result
-            advance()
 
         identity = None
         if current.doi or current.openalex:
@@ -513,103 +583,185 @@ class AcademicFlow:
                 publication_year=current.year,
                 resolution="verified_identifiers" if current.doi else "provider_identity",
             )
-        locations = [
+        scholarly = bool(current.doi or current.pmid or current.pmcid or current.openalex)
+        original_host = (urlsplit(request.url).hostname or "").lower()
+        landing_hosts = {"pubmed.ncbi.nlm.nih.gov", "pmc.ncbi.nlm.nih.gov"}
+        identifier_hosts = landing_hosts | {"doi.org", "dx.doi.org", "openalex.org"}
+        discovered = [
             {
                 "url": url,
-                "kind": "landing",
+                "kind": "pdf"
+                if progressive and urlsplit(url).path.lower().endswith(".pdf")
+                else "landing",
                 "version": "unknown",
                 "provider": "discovery",
             }
             for url in current.alternate_urls[:8]
         ]
-        if identity and self.config.get("OPENALEX_API_KEY") and self._available(budget, "openalex"):
-            identifier = current.openalex or ("https://doi.org/" + current.doi)
-            url = "https://api.openalex.org/works/" + quote(identifier, safe="/:")
-            params = {}
-            if key := self.config.get("OPENALEX_API_KEY"):
-                params["api_key"] = key
-            rh = _lookup_hash("openalex", current)
+        kinds = {"tei": 0, "pdf": 1, "landing": 2}
+        versions = {"published": 0, "accepted": 1, "submitted": 2, "unknown": 3}
 
-            def openalex(body: bytes) -> LookupReceipt:
-                import json
-                from dataclasses import asdict
-
-                parsed = resolve_openalex(json.loads(body), identity)
-                return LookupReceipt(
-                    request_sha256=rh,
-                    target=current,
-                    locations=tuple(asdict(loc) for loc in parsed),
-                )
-
-            found = self._lookup(
-                budget, original, step, "openalex", current, url, params, openalex, rh
+        def ordered(locations: list[dict]) -> list[dict]:
+            return sorted(
+                locations,
+                key=lambda loc: (kinds[loc["kind"]], versions[loc["version"]]),
             )
-            advance()
-            if found:
-                locations.extend(found.locations)
-        if identity and current.doi and self._available(budget, "unpaywall"):
-            route = unpaywall_request(current.doi, self.config.get("UNPAYWALL_EMAIL"))
-            if route:
-                url, params = route
-                rh = _lookup_hash("unpaywall", current)
 
-                def unpaywall(body: bytes) -> LookupReceipt:
-                    import json
+        def ranked(locations: list[dict]) -> list[dict]:
+            # Try free files and repository copies before a keyed content
+            # download or a generic landing page.
+            return sorted(
+                locations,
+                key=lambda loc: (
+                    (urlsplit(loc["url"]).hostname or "").lower() == "content.openalex.org",
+                    {"tei": 0, "pdf": 1, "landing": 2}[loc["kind"]],
+                    {"repository": 0, "publisher": 1, "unknown": 2}.get(
+                        loc.get("host_type", "unknown"), 2
+                    ),
+                    versions[loc["version"]],
+                ),
+            )
+
+        def provider_locations() -> Iterator[dict[str, str]]:
+            paid_locations = []
+            if (
+                identity
+                and self.config.get("OPENALEX_API_KEY")
+                and self._available(budget, "openalex")
+            ):
+                identifier = current.openalex or ("https://doi.org/" + current.doi)
+                url = "https://api.openalex.org/works/" + quote(identifier, safe="/:")
+                params = {"api_key": self.config.get("OPENALEX_API_KEY")}
+                rh = _lookup_hash("openalex", current)
+
+                def openalex(body: bytes) -> LookupReceipt:
                     from dataclasses import asdict
 
-                    parsed = resolve_unpaywall(json.loads(body), identity)
+                    parsed = resolve_openalex(json.loads(body), identity)
                     return LookupReceipt(
                         request_sha256=rh,
                         target=current,
                         locations=tuple(asdict(loc) for loc in parsed),
                     )
 
-                found = self._lookup(
+                found = run_saved(
+                    self._lookup,
                     budget,
                     original,
                     step,
-                    "unpaywall",
+                    "openalex",
                     current,
                     url,
                     params,
-                    unpaywall,
+                    openalex,
                     rh,
                 )
-                advance()
                 if found:
-                    locations.extend(found.locations)
+                    locations = (ranked if progressive else ordered)(list(found.locations))
+                    if progressive:
+                        paid_locations.extend(
+                            loc
+                            for loc in locations
+                            if (urlsplit(loc["url"]).hostname or "").lower()
+                            == "content.openalex.org"
+                        )
+                        locations = [loc for loc in locations if loc not in paid_locations]
+                    yield from locations
+            if (
+                identity
+                and current.doi
+                and self._available(budget, "unpaywall")
+                and (not progressive or free_attempts < 3)
+            ):
+                route = unpaywall_request(current.doi, self.config.get("UNPAYWALL_EMAIL"))
+                if route:
+                    url, params = route
+                    rh = _lookup_hash("unpaywall", current)
+
+                    def unpaywall(body: bytes) -> LookupReceipt:
+                        from dataclasses import asdict
+
+                        parsed = resolve_unpaywall(json.loads(body), identity)
+                        return LookupReceipt(
+                            request_sha256=rh,
+                            target=current,
+                            locations=tuple(asdict(loc) for loc in parsed),
+                        )
+
+                    found = run_saved(
+                        self._lookup,
+                        budget,
+                        original,
+                        step,
+                        "unpaywall",
+                        current,
+                        url,
+                        params,
+                        unpaywall,
+                        rh,
+                    )
+                    if found:
+                        yield from (ranked if progressive else ordered)(list(found.locations))
+            yield from paid_locations
+
+        original_location = {
+            "url": request.url,
+            "kind": "pdf" if urlsplit(request.url).path.lower().endswith(".pdf") else "landing",
+            "version": "unknown",
+            "provider": "discovery",
+        }
+        if progressive:
+
+            def candidates() -> Iterator[dict[str, str]]:
+                # A discovered article URL can already contain the full text.
+                # Stop before paying for metadata when it does.
+                if scholarly and original_host not in identifier_hosts:
+                    yield original_location
+                yield from ranked(discovered)
+                yield from provider_locations()
+                if scholarly and original_host not in landing_hosts:
+                    yield original_location
+        else:
+            # Preserve the eager order and eight-location limit of saved journals.
+            locations = discovered + list(provider_locations())
+            locations = ordered(locations)[:8]
+            if scholarly and original_host not in landing_hosts:
+                locations.append({**original_location, "kind": "landing"})
+
+            def candidates() -> Iterator[dict[str, str]]:
+                yield from locations
 
         seen: set[str] = set()
-        # Source URLs are untrusted until the normal capture transport validates each hop.
-        kinds = {"tei": 0, "pdf": 1, "landing": 2}
-        versions = {"published": 0, "accepted": 1, "submitted": 2, "unknown": 3}
-        locations.sort(key=lambda loc: (kinds[loc["kind"]], versions[loc["version"]]))
-        locations = locations[:8]
-        scholarly = bool(current.doi or current.pmid or current.pmcid or current.openalex)
-        original_host = (urlsplit(request.url).hostname or "").lower()
-        if scholarly and original_host not in {
-            "pubmed.ncbi.nlm.nih.gov",
-            "pmc.ncbi.nlm.nih.gov",
-        }:
-            # The selected publisher URL can contain full text even when no
-            # provider supplied it as an alternate. Try it before an abstract.
-            locations.append(
-                {
-                    "url": request.url,
-                    "kind": "landing",
-                    "version": "unknown",
-                    "provider": "discovery",
-                }
-            )
+        seen_locations: set[tuple[str, str, str]] = set()
+        free_attempts = 0
+        paid_attempts = 0
         original_attempted = False
-        for location in locations:
+        for location in candidates():
             url = location["url"]
+            if progressive:
+                parsed_url = urlsplit(url)
+                location_key = (
+                    (parsed_url.hostname or "").lower(),
+                    parsed_url.path.rstrip("/") or "/",
+                    parsed_url.query,
+                )
+                if location_key in seen_locations:
+                    continue
+                host = location_key[0]
+                if host in {"doi.org", "dx.doi.org"} and original_attempted:
+                    continue
+                if host == "content.openalex.org":
+                    if paid_attempts >= 2:
+                        continue
+                elif free_attempts >= 3 and url != request.url:
+                    continue
             if url in seen:
                 continue
             host = (urlsplit(url).hostname or "").lower()
             if host in {"pubmed.ncbi.nlm.nih.gov", "pmc.ncbi.nlm.nih.gov"}:
                 continue
-            seen.add(url)
+            if not progressive:
+                seen.add(url)
             if host == "content.openalex.org":
                 if location["provider"] != "openalex" or location["kind"] not in {
                     "tei",
@@ -620,6 +772,9 @@ class AcademicFlow:
                     budget, "openalex_content"
                 ):
                     continue
+                if progressive:
+                    seen_locations.add(location_key)
+                seen.add(url)
                 inputs = self._inputs(original, request, budget, url, "openalex_content")
                 work = self._work(
                     original,
@@ -628,7 +783,10 @@ class AcademicFlow:
                     fingerprint(inputs),
                     Decimal(OPENALEX_CONTENT_COST_USD),
                     route="openalex_" + location["kind"],
+                    progressive=progressive,
                 )
+                if progressive and not _matches_saved(work, saved):
+                    continue
                 flow = self
 
                 class ContentAdapter:
@@ -682,11 +840,15 @@ class AcademicFlow:
                     )
                     if not decision.hold:
                         continue
+                paid_attempts += 1
                 result = capture_location(budget, work, inputs, ContentAdapter(), target=target)
                 if result.capture:
                     return accepted(result)
                 advance()
                 continue
+            if progressive:
+                seen_locations.add(location_key)
+            seen.add(url)
             alternate = ScrapeRequest(url=url, timeout_seconds=request.timeout_seconds)
             inputs = self.primary.capture_input(alternate, budget.run.raw_claim)
             work = self._work(
@@ -695,7 +857,10 @@ class AcademicFlow:
                 inputs.provider,
                 fingerprint(inputs),
                 route="alternate_" + location["kind"],
+                progressive=progressive,
             )
+            if progressive and not _matches_saved(work, saved):
+                continue
             primary = self.primary
 
             class Adapter:
@@ -723,6 +888,7 @@ class AcademicFlow:
                 )
                 if not decision.hold:
                     continue
+            free_attempts += 1
             result = capture_location(budget, work, inputs, Adapter(), target=target)
             if url == request.url:
                 original_attempted = True
@@ -762,7 +928,10 @@ class AcademicFlow:
                     fingerprint(alternate),
                     firecrawl_request_bound(configured),
                     route="firecrawl",
+                    progressive=progressive,
                 )
+                if progressive and not _matches_saved(fallback_work, saved):
+                    continue
                 if not self._started(budget, fallback_work):
                     decision = budget.choose(
                         (Plan(priority="capture", steps=(fallback_work,)),),
@@ -780,16 +949,31 @@ class AcademicFlow:
         # An abstract is a separate version and is considered only after
         # available full-text locations have been tried.
         if current.pmid and self._available(budget, "ncbi"):
-            abstract = self._structured(budget, original, step, request, current, target, "pubmed")
+            abstract = run_saved(
+                self._structured,
+                budget,
+                original,
+                step,
+                request,
+                current,
+                target,
+                "pubmed",
+            )
             if abstract and abstract.capture:
                 document = abstract.capture.snapshot.mapping.document
                 if document.pmcid and not tried_pmc:
-                    advance()
                     enriched = Target.model_validate(
                         current.model_copy(update={"pmcid": document.pmcid})
                     )
-                    full = self._structured(
-                        budget, original, step, request, enriched, target, "bioc"
+                    full = run_saved(
+                        self._structured,
+                        budget,
+                        original,
+                        step,
+                        request,
+                        enriched,
+                        target,
+                        "bioc",
                     )
                     if (
                         full
@@ -798,7 +982,9 @@ class AcademicFlow:
                     ):
                         return accepted(full)
                 return accepted(abstract)
-            advance()
+        next_key = f"{original.owner}/resolve/{original.index * 16 + step}/1"
+        if next_key in saved:
+            raise IncompatibleRun("saved academic route no longer matches the target")
         if excerpt:
             return accepted(excerpt)
         if original_attempted:

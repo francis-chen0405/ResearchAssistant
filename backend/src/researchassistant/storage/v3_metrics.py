@@ -105,7 +105,7 @@ def acquisition_route_metrics(state: Checkpoint) -> tuple[V3AcquisitionRouteMetr
         if work.stage not in {"capture", "resolve"}:
             continue
         provider = work.bound.provider
-        route = work.bound.route or provider
+        route = (work.bound.route or provider).removeprefix("academic_v2:")
         count = counts.setdefault((provider, route), Counter())
         count["attempts"] += 1
         finish = finishes.get(start.physical_id)

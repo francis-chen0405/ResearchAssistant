@@ -11,7 +11,11 @@ from researchassistant.contracts.discovery_v2 import V2PreviewResult
 from researchassistant.contracts.v3_actions import Assignment, Passage, SourceRef
 from researchassistant.contracts.v3_common import IncompatibleRun
 from researchassistant.contracts.v3_findings import FindingsResponse
-from researchassistant.contracts.v3_passages import NumberedInput, PassageQueries, PassageReceipt
+from researchassistant.contracts.v3_passages import (
+    NumberedInput,
+    PassageQueries,
+    PassageReceipt,
+)
 from researchassistant.contracts.v3_transition import OpenRound
 from researchassistant.evidence.v3_passages import rank_passages
 from researchassistant.providers.llm import (
@@ -20,7 +24,11 @@ from researchassistant.providers.llm import (
     LLMStage,
     load_prompt_file,
 )
-from researchassistant.providers.v3_admission import AdmissionDenied, Estimates, RunBudget
+from researchassistant.providers.v3_admission import (
+    AdmissionDenied,
+    Estimates,
+    RunBudget,
+)
 from researchassistant.providers.v3_budget import BudgetHold, BudgetRebind, Plan, Work
 from researchassistant.providers.v3_forecast import RequestBound
 from researchassistant.storage import v3_transactions as journal
@@ -50,10 +58,10 @@ def extraction_request(
     budget: RunBudget, source: SourceRef, selected: tuple[Passage, ...], limit: int
 ) -> LLMRequest:
     stage = LLMStage.EXTRACTOR
-    name = (
-        "v3_findings_v2.md"
-        if any(p.name == "v3_findings_v2.md" for p in budget.run.settings.prompts)
-        else "v3_findings_v1.md"
+    names = {p.name for p in budget.run.settings.prompts}
+    name = next(
+        (n for n in ("v3_findings_v3.md", "v3_findings_v2.md") if n in names),
+        "v3_findings_v1.md",
     )
     prompt = load_prompt_file(prompt_resource(name), expected_stage=stage)
     data = NumberedInput(
@@ -156,7 +164,14 @@ def prepare_source(
     if preview:
         preview.require_snapshot(snapshot)
         p = preview.request
-        if (p.run_id, p.exact_claim, p.source_id, p.snapshot_id, p.snapshot_hash, p.direction) != (
+        if (
+            p.run_id,
+            p.exact_claim,
+            p.source_id,
+            p.snapshot_id,
+            p.snapshot_hash,
+            p.direction,
+        ) != (
             run.run_id,
             run.raw_claim,
             source.source_id,
@@ -308,6 +323,9 @@ def prepare_source(
                 selected=selected,
                 finding_limit=limit,
                 retrieval=receipt,
+                admission_policy="front_matter_v1"
+                if any(p.name == "v3_findings_v3.md" for p in run.settings.prompts)
+                else None,
             )
             journal.publish(conn, replay, assignment, budget.clock())
             return assignment

@@ -3,9 +3,21 @@
 from typing import Literal
 
 from researchassistant.contracts.scraping import MappedResponse
-from researchassistant.contracts.v3_capture import DocumentProvenance
+from researchassistant.contracts.v3_capture import DocumentProvenance, MappedSnapshot
 from researchassistant.contracts.v3_common import fingerprint
 from researchassistant.contracts.v3_pursuit import Target
+
+
+def captured_target(snapshot: MappedSnapshot) -> Target:
+    """Use only identifiers sealed in this capture to resolve its work."""
+    doc = snapshot.mapping.document
+    return Target(
+        url=str(snapshot.source_url),
+        doi=doc.doi if doc else None,
+        pmid=doc.pmid if doc else None,
+        pmcid=doc.pmcid if doc else None,
+        openalex=doc.openalex if doc else None,
+    )
 
 
 def document_access(

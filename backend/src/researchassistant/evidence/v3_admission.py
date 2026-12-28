@@ -42,6 +42,11 @@ _DENIED_CONCLUSION = re.compile(
     r"(?:(?!\b(?:and|but|however|yet|nevertheless)\b)[^.!?;]){0,160}",
     re.I,
 )
+_DENIED_EVIDENCE = re.compile(
+    r"\bnot (?:evidence|proof) that\b"
+    r"(?:(?!\b(?:and|but|however|yet|nevertheless)\b)[^.!?;]){0,160}",
+    re.I,
+)
 _EXPLICIT_PROJECTION = re.compile(
     r"\b(?:projected (?:effects|outcomes|results|deaths|impacts)|"
     r"(?:study|model|simulation) projects|"
@@ -100,7 +105,13 @@ def numbers(text: str) -> tuple[str, ...]:
     return tuple(m.group().rstrip(",") for m in _NUMBER.finditer(text))
 
 
-def unsafe(c: Candidate, a: Assessment, *, source_author: str | None = None) -> str | None:
+def unsafe(
+    c: Candidate,
+    a: Assessment,
+    *,
+    source_author: str | None = None,
+    document_titles: frozenset[str] = frozenset(),
+) -> str | None:
     review = a.review
     if not review or review.basis not in {"outcome", "attributed"}:
         return "ineligible_basis"
@@ -123,7 +134,10 @@ def unsafe(c: Candidate, a: Assessment, *, source_author: str | None = None) -> 
         elif not any(q.role == "contextual" and q.location.text in a.limitations for q in c.quotes):
             return "missing_qualification"
     primary = next(q.location.text for q in c.quotes if q.role == "primary")
-    if (c.pointers or review.basis == "attributed" or _REPORT.search(primary)) and (
+    external_pointers = any(
+        p.kind != "title" or p.literal not in document_titles for p in c.pointers
+    )
+    if (external_pointers or review.basis == "attributed" or _REPORT.search(primary)) and (
         review.basis != "attributed"
         or not _REPORT.search(a.statement)
         or re.search(r"\b(?:verified|confirmed original)\b", a.statement, re.I)
@@ -131,6 +145,8 @@ def unsafe(c: Candidate, a: Assessment, *, source_author: str | None = None) -> 
         return "unverified_attribution"
     # A denial of a causal conclusion is not itself a causal assertion.
     asserted_statement = _DENIED_CONCLUSION.sub("", a.statement)
+    if document_titles:
+        asserted_statement = _DENIED_EVIDENCE.sub("", asserted_statement)
     if _CAUSE.search(asserted_statement) and (c.key.kind != "causal" or not _CAUSE.search(primary)):
         return "unsupported_causation"
     if a.verification == "v2":
@@ -204,6 +220,27 @@ class FindingPolicy:
         self.candidates = dict(zip(extraction.finding_ids, extraction.candidates, strict=True))
         self.owner = extraction.assignment_sha256
 
+    def document_titles(self, candidate: Candidate) -> frozenset[str]:
+        if self.view.assignment.admission_policy != "front_matter_v1":
+            return frozenset()
+        primary = next(q.location for q in candidate.quotes if q.role == "primary")
+        snapshot = self.view.snapshot
+        titles = set()
+        for pointer in candidate.pointers:
+            if pointer.kind != "title":
+                continue
+            passage = self.view.selected.get(pointer.sentence_id)
+            if not passage:
+                continue
+            block = snapshot.mapping.region(passage.start, passage.end)
+            if block.kind != "heading" or block.start >= 4096 or block.end >= primary.start:
+                continue
+            heading = snapshot.normalized_text[block.start : block.end].strip()
+            heading = re.sub(r"^Title:\s*", "", heading, flags=re.I)
+            if heading.casefold() == pointer.literal.strip().casefold():
+                titles.add(pointer.literal)
+        return frozenset(titles)
+
     def decide(self, assessment: Assessment) -> Admission | Withheld:
         a = Assessment.model_validate(assessment)
         fid = a.finding_id
@@ -212,7 +249,12 @@ class FindingPolicy:
             return Withheld(state="rejected", finding_id=fid, reason="foreign_finding")
         try:
             self.view.verify(c)
-            reason = unsafe(c, a, source_author=self.view.snapshot.mapping.author)
+            reason = unsafe(
+                c,
+                a,
+                source_author=self.view.snapshot.mapping.author,
+                document_titles=self.document_titles(c),
+            )
         except ValueError:
             reason = "unsafe_occurrence"
         if reason:

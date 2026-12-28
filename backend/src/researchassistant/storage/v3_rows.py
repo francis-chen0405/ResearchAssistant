@@ -6,7 +6,7 @@ from uuid import UUID
 from researchassistant.contracts.research_discovery import ScoutBatch
 from researchassistant.contracts.v3_capture import UnusableCapture
 from researchassistant.contracts.v3_common import V3Model, fingerprint
-from researchassistant.contracts.v3_evidence import display_ratio
+from researchassistant.contracts.v3_evidence import Assessment, Candidate, Withheld, display_ratio
 from researchassistant.contracts.v3_pursuit import Target
 from researchassistant.contracts.v3_transition import ActionDone
 from researchassistant.evidence.v3_ranking import VerifiedFinding
@@ -36,6 +36,18 @@ class V3Finding(V3Model):
     proposition: str
     placement: str | None = None
     limitations: tuple[str, ...]
+    quotes: tuple[V3Quote, ...]
+
+
+class V3AuditFinding(V3Model):
+    """Inspection only. These candidates have not been admitted to the Ledger."""
+
+    finding_id: str
+    source_id: UUID
+    snapshot_id: UUID
+    snapshot_sha256: str
+    proposition: str | None
+    assessment: Assessment | None
     quotes: tuple[V3Quote, ...]
 
 
@@ -70,6 +82,54 @@ class V3Row(V3Model):
     findings: tuple[V3Finding, ...] = ()
     warnings: tuple[str, ...] = ()
     originals: tuple[V3Original, ...] = ()
+    audit_finding: V3AuditFinding | None = None
+
+
+def _quote_rows(candidate: Candidate, snapshot_text: str | None = None) -> tuple[V3Quote, ...]:
+    quotes: list[V3Quote] = []
+    for q in candidate.quotes:
+        loc = q.location
+        if loc is None:
+            if snapshot_text is None:
+                raise ValueError("validated quote lacks location")
+            continue
+        # Audit excerpts are shown only when their offsets still match the frozen source.
+        if snapshot_text is not None and (
+            loc.start < 0
+            or loc.end > len(snapshot_text)
+            or snapshot_text[loc.start : loc.end] != loc.text
+        ):
+            continue
+        label = ", ".join(
+            x for x in (f"page {loc.page}" if loc.page else "", loc.section or "") if x
+        )
+        quotes.append(
+            V3Quote(
+                role=q.role,
+                text=loc.text,
+                location=", ".join(
+                    filter(
+                        None,
+                        (
+                            label,
+                            *(
+                                f"row {cell.value.row}, column {cell.value.column}: "
+                                f"{cell.row_label.value} / "
+                                + " / ".join(header.value for header in cell.headers)
+                                for cell in loc.tables
+                            ),
+                            *(name for _, _, name in loc.table_labels),
+                        ),
+                    )
+                ),
+                start=loc.start,
+                end=loc.end,
+                page=loc.page,
+                section=loc.section,
+                table_labels=loc.table_labels,
+            )
+        )
+    return tuple(quotes)
 
 
 def _safe_url(value: str) -> str | None:
@@ -109,7 +169,12 @@ def capture_diagnostics(state: Checkpoint) -> dict[str, str]:
         if (url := _safe_url(receipt.request.url)) and url not in successful
     }
     releases = {
-        r.evidence_sha256: r.detail or "no_useful_passage" for r in state.budget.no_passage_releases
+        r.evidence_sha256: (
+            "duplicate_capture"
+            if r.reason == "duplicate_capture"
+            else r.detail or "no_useful_passage"
+        )
+        for r in state.budget.no_passage_releases
     }
     if releases:
         for finish in state.budget.finishes:
@@ -165,40 +230,6 @@ def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
         assignment = assignments[findings[0].source.source_id]
         rendered: list[V3Finding] = []
         for f in findings:
-            quotes: list[V3Quote] = []
-            for q in f.candidate.quotes:
-                loc = q.location
-                if loc is None:
-                    raise ValueError("validated quote lacks location")
-                label = ", ".join(
-                    x for x in (f"page {loc.page}" if loc.page else "", loc.section or "") if x
-                )
-                quotes.append(
-                    V3Quote(
-                        role=q.role,
-                        text=loc.text,
-                        location=", ".join(
-                            filter(
-                                None,
-                                (
-                                    label,
-                                    *(
-                                        f"row {cell.value.row}, column {cell.value.column}: "
-                                        f"{cell.row_label.value} / "
-                                        + " / ".join(header.value for header in cell.headers)
-                                        for cell in loc.tables
-                                    ),
-                                    *(name for _, _, name in loc.table_labels),
-                                ),
-                            )
-                        ),
-                        start=loc.start,
-                        end=loc.end,
-                        page=loc.page,
-                        section=loc.section,
-                        table_labels=loc.table_labels,
-                    )
-                )
             rendered.append(
                 V3Finding(
                     finding_id=f.item.finding_id,
@@ -211,7 +242,7 @@ def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
                     proposition=f.item.assessment.statement,
                     placement=f.item.placement,
                     limitations=f.item.assessment.limitations,
-                    quotes=tuple(quotes),
+                    quotes=_quote_rows(f.candidate),
                 )
             )
         pending = any(
@@ -270,6 +301,46 @@ def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
 
     def metadata(url: str | None) -> Target | None:
         return next((t for t in targets if url and t.location in (url, origins.get(url))), None)
+
+    assignments_by_id = {a.source.source_id: a for a in state.assignments}
+    candidates = {
+        fid: (extraction.source, candidate)
+        for extraction in state.extractions
+        for fid, candidate in zip(extraction.finding_ids, extraction.candidates, strict=True)
+    }
+
+    def audit_row(item: Withheld, work_id: str) -> V3Row:
+        found = candidates.get(item.finding_id)
+        source = found[0] if found else None
+        assignment = assignments_by_id.get(source.source_id) if source else None
+        url = _safe_url(str(assignment.snapshot.source_url)) if assignment else None
+        target = metadata(url)
+        audit = None
+        if found and source and assignment and source.work_id == work_id:
+            candidate = found[1]
+            assessment = getattr(item, "assessment", None)
+            audit = V3AuditFinding(
+                finding_id=item.finding_id,
+                source_id=source.source_id,
+                snapshot_id=source.snapshot_id,
+                snapshot_sha256=source.snapshot_sha256,
+                proposition=candidate.proposition,
+                assessment=assessment
+                if assessment and assessment.finding_id == item.finding_id
+                else None,
+                quotes=_quote_rows(candidate, assignment.snapshot.normalized_text),
+            )
+        return V3Row(
+            section="trail",
+            work_id=work_id,
+            title=target.title if target else None,
+            date=str(target.year) if target and target.year else None,
+            url=url,
+            status=item.state,
+            audit_id=item.finding_id,
+            reason=item.reason,
+            audit_finding=audit,
+        )
 
     for index, row in enumerate(result):
         target = metadata(row.url)
@@ -385,15 +456,7 @@ def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
     for settlement in state.settlements:
         for item in settlement.items:
             if item.state != "admitted":
-                result.append(
-                    V3Row(
-                        section="trail",
-                        work_id=settlement.group.source.work_id,
-                        status=item.state,
-                        audit_id=item.finding_id,
-                        reason=item.reason,
-                    )
-                )
+                result.append(audit_row(item, settlement.group.source.work_id))
     recorded = {
         item.finding_id
         for settlement in state.settlements
@@ -403,15 +466,7 @@ def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
     owners = {fid: e.source.work_id for e in state.extractions for fid in e.finding_ids}
     for item in view.withheld:
         if item.finding_id not in recorded and item.finding_id in owners:
-            result.append(
-                V3Row(
-                    section="trail",
-                    work_id=owners[item.finding_id],
-                    status=item.state,
-                    audit_id=item.finding_id,
-                    reason=item.reason,
-                )
-            )
+            result.append(audit_row(item, owners[item.finding_id]))
     for outcome in state.outcomes:
         if outcome.state != "completed":
             result.append(

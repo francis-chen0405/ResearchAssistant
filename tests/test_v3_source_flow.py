@@ -37,7 +37,7 @@ class SkipScout(FakeScout):
         )
 
 
-@pytest.mark.parametrize(("size", "calls"), [(1, 1), (8, 3)])
+@pytest.mark.parametrize(("size", "calls"), [(1, 1), (8, 2)])
 def test_skipped_page_completes_without_capture(tmp_path: Path, size: int, calls: int) -> None:
     with session(tmp_path / "flow.db", uuid4()) as (owner, _):
         opened = next_round(owner, 1)
@@ -322,8 +322,6 @@ def test_page_capture_analysis_and_replay(
         if reverse:
             works = {a.source.source_id: a.source.work_id for a in submitted}
             assert [works[s] for s in first.source_ids] == [work_order[0], work_order[1]]
-        from researchassistant.contracts.v3_pursuit import Target
-
         assignment = owner.director.checkpoint().assignments[0]
         target = Target(url=assignment.source.work_id.removeprefix("url:"))
         assert flow._existing_source(target) == assignment

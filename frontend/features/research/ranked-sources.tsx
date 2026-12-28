@@ -70,6 +70,31 @@ const sourceStatus: Record<string, string> = {
   analysis_pending: "Waiting for analysis",
 };
 
+const exclusionReasons: Record<string, string> = {
+  ineligible_basis: "The passage does not establish an eligible outcome",
+  low_quality: "The evidence quality was below the admission threshold",
+  low_fit: "The finding did not sufficiently address the claim",
+  qualification_required: "A material qualification was required",
+  missing_qualification: "A required qualification was missing",
+  unverified_attribution: "The source attribution could not be verified",
+  unsupported_causation: "The passage did not establish causation",
+  scope_mismatch: "The finding exceeded the source's scope",
+  projection_lost: "The finding did not preserve the distinction between projection and observation",
+  absence_only: "The passage only established an absence of evidence",
+  table_association: "The table values could not be reliably associated",
+  table_qualification: "A table qualification was missing",
+  numeric_mismatch: "The numbers did not match the source passage",
+  period_mismatch: "The time period did not match the source passage",
+  unsafe_occurrence: "The quotation could not be verified against the source",
+  binding_mismatch: "The assessment could not be bound to the source",
+  projection_mismatch: "The saved finding could not be revalidated",
+  foreign_finding: "The assessment did not match a supplied candidate",
+  duplicate_id: "The assessment included duplicate decisions for this candidate",
+  invalid_assessment: "The assessment did not pass validation",
+  missing_assessment: "No assessment was returned for this candidate",
+  unsupplied_gap: "The assessment referred to a gap that was not supplied",
+};
+
 function readableRelationship(value: string) {
   switch (value) {
     case "supports": return "Supports the claim";
@@ -82,7 +107,7 @@ function readableRelationship(value: string) {
 function Work({ row, copying, live }: { row: Row; live: boolean; copying: (delta: number) => void }) {
   const [notice, setNotice] = useState("");
   const url = row.url && safeWebUrl(row.url);
-  const label = (value: string) => live ? value.replaceAll("_", " ") : value;
+  const label = (value: string) => value.replaceAll("_", " ");
   const direction = (value: string) => live && value === "support" ? "Supporting"
     : live && value === "challenge" ? "Challenging" : label(value);
   const ranks = row.rankings ?? [];
@@ -118,7 +143,7 @@ function Work({ row, copying, live }: { row: Row; live: boolean; copying: (delta
           row.publisher,
           row.date,
           row.partial ? "Analysis unfinished" : (live && sourceStatus[row.status]) || row.status.replaceAll("_", " "),
-          row.reason && label(row.reason),
+          row.reason && (exclusionReasons[row.reason] || label(row.reason)),
         ]
           .filter(Boolean)
           .join(" · ")}
@@ -140,6 +165,32 @@ function Work({ row, copying, live }: { row: Row; live: boolean; copying: (delta
           {[...o.discrepancies, ...o.incomplete].map((note) => " · " + label(note))}
         </p>
       ))}
+      {row.audit_finding && (
+        <details>
+          <summary>Unverified candidate</summary>
+          <p>This candidate was not admitted to the evidence ledger.</p>
+          {row.audit_finding.proposition && <p>Extracted proposition · {row.audit_finding.proposition}</p>}
+          {row.audit_finding.assessment && (
+            <section>
+              <strong>Unverified assessment · {row.audit_finding.assessment.relationship}</strong>
+              <p>{row.audit_finding.assessment.statement}</p>
+              <p>{axes.map((axis, i) => {
+                const a = row.audit_finding!.assessment!.axes;
+                const values = [a.entailment, a.evidence_quality, a.relevance, a.directness, a.quotation_usefulness];
+                return `${axis} ${values[i]}/5`;
+              }).join(" · ")}</p>
+              {row.audit_finding.assessment.limitations.map((l) => <p key={l}>{l}</p>)}
+              {row.audit_finding.assessment.review && <p>Review basis · {label(row.audit_finding.assessment.review.basis)}</p>}
+            </section>
+          )}
+          {row.audit_finding.quotes.map((q) => (
+            <figure key={q.role}>
+              <figcaption>Candidate {q.role} excerpt · {q.location || "Source text"} · characters {q.start}–{q.end}</figcaption>
+              <blockquote>{q.text}</blockquote>
+            </figure>
+          ))}
+        </details>
+      )}
       {row.section === "analyzed" && (
         <details>
           <summary>Findings</summary>

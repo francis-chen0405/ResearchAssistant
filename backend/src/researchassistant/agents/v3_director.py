@@ -310,13 +310,20 @@ class Director:
         return self.running
 
     def request(self, owner: UUID, data: Briefing, *, legacy: bool = False) -> LLMRequest:
+        name = (
+            "v3_director_v1.md"
+            if legacy
+            else "v3_director_v3.md"
+            if any(p.name == "v3_director_v3.md" for p in self.budget.run.settings.prompts)
+            else "v3_director_v2.md"
+        )
         return strategy_request(
             self.budget,
             owner,
             data,
             DirectorDecision,
             LLMStage.GAP_ANALYSIS,
-            "v3_director_v1.md" if legacy else "v3_director_v2.md",
+            name,
         )
 
     def _review(self, intent: ReviewIntent, start: float) -> ReviewResult:
@@ -384,7 +391,9 @@ class Director:
                 strategy_attempt(
                     self.budget,
                     self.request(
-                        rid, data, legacy=intent.policy == "researchassistant-director-v1"
+                        rid,
+                        data,
+                        legacy=intent.policy == "researchassistant-director-v1",
                     ),
                     self.provider,
                     owner=rid,

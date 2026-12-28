@@ -130,8 +130,8 @@ class Work(V3Model):
             raise ValueError("invalid Analyst group")
         if self.stage == "extractor" and self.index:
             raise ValueError("only one extraction per source")
-        if self.stage == "scout" and self.size > 6:
-            raise ValueError("Scout batch exceeds six")
+        if self.stage == "scout" and self.size > 10:
+            raise ValueError("Scout batch exceeds ten")
         return self
 
     def resources(self, estimate: StageForecast | None = None) -> dict[str, Decimal]:
@@ -328,6 +328,7 @@ class BudgetRelease(BudgetEvent):
         "capture_failed",
         "capture_replaced",
         "capture_unavailable",
+        "duplicate_capture",
         "cancelled",
         "planning_failed",
         "planned",
@@ -336,8 +337,8 @@ class BudgetRelease(BudgetEvent):
     ]
     keys: tuple[Text, ...] = Field(min_length=1)
     evidence_sha256: Digest
-    detail: Literal["no_useful_passage", "no_complete_passage_fits"] | None = Field(
-        default=None, exclude_if=lambda v: v is None
+    detail: Literal["no_useful_passage", "no_complete_passage_fits", "budget_blocked"] | None = (
+        Field(default=None, exclude_if=lambda v: v is None)
     )
 
     @model_validator(mode="after")
@@ -1017,7 +1018,7 @@ class BudgetLedger:
             for key in event.keys:
                 self._retire(key)
             return
-        if event.reason == "no_passage":
+        if event.reason in {"no_passage", "duplicate_capture"}:
             pages = tuple(q.work for q in plan.quotes if q.work.stage == "page")
             captures = tuple(q.work for q in plan.quotes if q.work.stage == "capture")
             downstream = tuple(

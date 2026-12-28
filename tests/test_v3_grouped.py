@@ -53,6 +53,61 @@ def judgment(fid: str) -> dict[str, Any]:
     )
 
 
+def test_front_matter_title_does_not_imply_external_attribution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    title = "Exact Claim Study"
+    html = f"<h1>{title}</h1>" + "".join(
+        f"<h2>Results {i}</h2><p>Exact Claim measured a {i}% effect in Zürich across the "
+        "participating sites during the complete study period, with researchers observing "
+        + "comparable groups and carefully recording outcomes for all participants. " * 21
+        + "</p>"
+        for i in range(1, 13)
+    )
+    with report(tmp_path / "title.db", monkeypatch, uuid4(), html=html) as (_, assignment):
+        from researchassistant.contracts.v3_actions import mapped_passages
+
+        assignment = assignment.model_copy(update={"admission_policy": "front_matter_v1"})
+        title_span = next(
+            p for p in mapped_passages(assignment.snapshot, subdivide=True) if p.text == title
+        )
+        if title_span not in assignment.selected:
+            receipt = assignment.retrieval
+            window = receipt.windows[0]
+            window = window.model_copy(
+                update={
+                    "sentence_ids": tuple(sorted((*window.sentence_ids, title_span.sentence_id)))
+                }
+            )
+            assignment = assignment.model_copy(
+                update={
+                    "selected": tuple(
+                        sorted((*assignment.selected, title_span), key=lambda p: p.start)
+                    ),
+                    "retrieval": receipt.model_copy(
+                        update={"windows": (window, *receipt.windows[1:])}
+                    ),
+                }
+            )
+        item = proposals(assignment)[0]
+        item["pointers"] = [dict(sentence_id=title_span.sentence_id, literal=title, kind="title")]
+        extraction = outcome(assignment, [item]).result
+        policy = FindingPolicy(assignment, extraction)
+        assessment = Assessment.model_validate_json(json.dumps(judgment(extraction.finding_ids[0])))
+        assert policy.decide(assessment).state == "admitted"
+        candidate = extraction.candidates[0]
+        assert unsafe(candidate, assessment) == "unverified_attribution"
+        footnote = candidate.pointers[0].model_copy(update={"kind": "footnote"})
+        assert (
+            unsafe(
+                candidate.model_copy(update={"pointers": (footnote,)}),
+                assessment,
+                document_titles=frozenset({title}),
+            )
+            == "unverified_attribution"
+        )
+
+
 def current_prompts(monkeypatch: pytest.MonkeyPatch) -> None:
     from test_v3_execution_settings import settings
 
