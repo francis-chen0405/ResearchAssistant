@@ -645,3 +645,41 @@ def test_cross_omission_and_unmapped_table() -> None:
     cell = next(p for p in web.all if p.text == "45")
     with pytest.raises(ValueError, match="ambiguous|unmapped"):
         web.bind("primary", Range(sentence_id=cell.sentence_id, end_id=cell.sentence_id))
+
+
+@pytest.mark.parametrize(
+    ("statement", "relationship", "expected"),
+    [
+        ("The study describes projected effects on crop yields.", "qualifies", None),
+        ("For a modeled scenario the study projects crop losses.", "qualifies", None),
+        (
+            "The study establishes crop losses in all settings.",
+            "qualifies",
+            "qualification_required",
+        ),
+        (
+            "The study reports estimates and does not establish that exposure would cause illness.",
+            "supports",
+            None,
+        ),
+        (
+            "The study does not establish that exposure causes illness, but exposure causes death.",
+            "supports",
+            "unsupported_causation",
+        ),
+    ],
+)
+def test_projection_qualifications_and_denied_causation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    statement: str,
+    relationship: str,
+    expected: str | None,
+) -> None:
+    with report(tmp_path / "projection.db", monkeypatch, uuid4()) as (_, assignment):
+        extraction = outcome(assignment, proposals(assignment)[:1]).result
+        candidate = extraction.candidates[0]
+        data = judgment(extraction.finding_ids[0])
+        data.update(verification="v2", statement=statement, relationship=relationship)
+        assessment = Assessment.model_validate_json(json.dumps(data))
+        assert unsafe(candidate, assessment) == expected

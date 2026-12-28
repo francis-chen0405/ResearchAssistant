@@ -37,6 +37,17 @@ _CAUSE = re.compile(
     r"\b(?:caus(?:e[ds]?|ing)|leads? to|led to|resulted in|because of|prevents?)\b",
     re.I,
 )
+_DENIED_CONCLUSION = re.compile(
+    r"\b(?:do|does|did) not (?:establish|demonstrate|prove|show|imply|confirm)\b"
+    r"(?:(?!\b(?:and|but|however|yet|nevertheless)\b)[^.!?;]){0,160}",
+    re.I,
+)
+_EXPLICIT_PROJECTION = re.compile(
+    r"\b(?:projected (?:effects|outcomes|results|deaths|impacts)|"
+    r"(?:study|model|simulation) projects|"
+    r"(?:for|in|under) (?:a|the|this) (?:modeled|modelled|simulated|hypothetical) scenario)\b",
+    re.I,
+)
 _PROJECT = re.compile(r"\b(?:project\w*|forecast\w*|estimated|expected|predicted)\b", re.I)
 _REPORT = re.compile(r"\b(?:reports?|reported|according to|attributed to)\b", re.I)
 _CAUSAL_DENIAL = re.compile(
@@ -98,7 +109,10 @@ def unsafe(c: Candidate, a: Assessment, *, source_author: str | None = None) -> 
     if review.claim_fit < 2:
         return "low_fit"
     if (review.claim_fit == 2 or c.material or a.relationship in {"qualifies", "unresolved"}) and (
-        not statement_has_required_qualification(a.statement)
+        not (
+            statement_has_required_qualification(a.statement)
+            or _EXPLICIT_PROJECTION.search(a.statement)
+        )
     ):
         return "qualification_required"
     if c.material:
@@ -115,10 +129,12 @@ def unsafe(c: Candidate, a: Assessment, *, source_author: str | None = None) -> 
         or re.search(r"\b(?:verified|confirmed original)\b", a.statement, re.I)
     ):
         return "unverified_attribution"
-    if _CAUSE.search(a.statement) and (c.key.kind != "causal" or not _CAUSE.search(primary)):
+    # A denial of a causal conclusion is not itself a causal assertion.
+    asserted_statement = _DENIED_CONCLUSION.sub("", a.statement)
+    if _CAUSE.search(asserted_statement) and (c.key.kind != "causal" or not _CAUSE.search(primary)):
         return "unsupported_causation"
     if a.verification == "v2":
-        if _CAUSE.search(a.statement) and _CAUSAL_DENIAL.search(primary):
+        if _CAUSE.search(asserted_statement) and _CAUSAL_DENIAL.search(primary):
             return "unsupported_causation"
         scope_text = primary + " " + (contextual_text(c) or "")
         if _SCOPE_LIMIT.search(scope_text) and any(
