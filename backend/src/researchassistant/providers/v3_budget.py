@@ -966,11 +966,20 @@ class BudgetLedger:
                 receipts.append((q.work.stage, finish))
         if event.reason == "capture_replaced":
             captures = [q.work for q in plan.quotes if q.work.stage == "capture"]
+            capture_owned = (
+                plan.priority == "capture"
+                and len(captures) == 1
+                and event.plan_id == uuid5(captures[0].owner, f"capture/{captures[0].index}")
+            )
+            round_owned = plan.priority in {"targeted", "broad"} and any(
+                q.work.stage == "page" for q in plan.quotes
+            )
             if (
                 len(captures) != 1
                 or event.keys != (captures[0].key,)
                 or captures[0].key not in remaining
-                or len(remaining) < 2
+                or not (capture_owned or round_owned)
+                or (capture_owned and len(remaining) < 2)
                 or not any(
                     s.quote.work.stage == "resolve"
                     and s.quote.work.owner == captures[0].owner

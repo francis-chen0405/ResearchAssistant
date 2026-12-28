@@ -38,10 +38,12 @@ def test_academic_budgets_require_credentials_and_paid_opt_in() -> None:
             academic_budgets({"OPENALEX_API_KEY": "fake", "OPENALEX_CONTENT_MAX_COST_USD": cost}, 4)
 
 
-def test_openalex_tei_receipt_is_paid_once_and_replayed(tmp_path: Path) -> None:
+@pytest.mark.parametrize("round_owned", [False, True])
+def test_openalex_tei_receipt_is_paid_once_and_replayed(tmp_path: Path, round_owned: bool) -> None:
     from uuid import uuid4, uuid5
 
-    from test_v3_budget import pair
+    from test_v3_budget import pair, service
+    from test_v3_budget import work as model_work
     from test_v3_execution_settings import settings
     from test_v3_handoffs import NOW, sample
     from test_v3_tei import TEI
@@ -50,6 +52,7 @@ def test_openalex_tei_receipt_is_paid_once_and_replayed(tmp_path: Path) -> None:
     from researchassistant.contracts.v3_settings import V3ProviderBudget
     from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
     from researchassistant.providers.config import CaptureConfig
+    from researchassistant.providers.llm import LLMStage
     from researchassistant.providers.model_choices import V3StageModelSelections
     from researchassistant.providers.v2_routing import V2RoutingConfig
     from researchassistant.providers.v3_budget import ServiceBound
@@ -120,9 +123,23 @@ def test_openalex_tei_receipt_is_paid_once_and_replayed(tmp_path: Path) -> None:
             ),
         )
         extraction, analyst = pair(budget)
+        plan = (
+            Plan(
+                priority="targeted",
+                steps=(
+                    service("page").model_copy(update={"round_number": 6}),
+                    model_work(budget, LLMStage.SCOUT),
+                    work,
+                    extraction,
+                    analyst,
+                ),
+            )
+            if round_owned
+            else Plan(priority="capture", steps=(work, extraction, analyst))
+        )
         assert budget.choose(
-            (Plan(priority="capture", steps=(work, extraction, analyst)),),
-            plan_id=uuid5(work.owner, "capture/0"),
+            (plan,),
+            plan_id=uuid4() if round_owned else uuid5(work.owner, "capture/0"),
         ).hold
         result = flow.capture(budget, work, request, target)
         assert (
