@@ -405,9 +405,9 @@ function Inventory({ runId, database, watching, paused, scope, final, releaseHas
               watching={false}
             />
           )}
-          <p role="status">
+          {(final || paused || page?.released) && <p role="status">
             {page?.released ? "Released evidence" : paused ? "Last confirmed sources" : "Live evidence · No released brief"}
-          </p>
+          </p>}
           {final && (
             <label>
               Relationship{" "}
@@ -457,10 +457,10 @@ function Inventory({ runId, database, watching, paused, scope, final, releaseHas
                 r.section === section && (!filter || r.findings?.some((f) => f.relationship === filter)),
             );
             return (
-              <section key={section}>
+              <section key={section} className="source-section" data-section={section}>
                 <h2>{section === "analyzed" ? "Analyzed" : "Promising"}</h2>
                 {matches.length ? (
-                  matches.map(show)
+                  final ? matches.map(show) : <div className="source-section-cards">{matches.map(show)}</div>
                 ) : (
                   <p>{page ? "No matching sources." : "Loading…"}</p>
                 )}

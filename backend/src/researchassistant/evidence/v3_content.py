@@ -27,13 +27,14 @@ _LOGIN = re.compile(
 )
 _NAV = re.compile(
     r"^(?:skip to (?:main )?content|home|menu|navigation|search|sign in|log in|login|"
-    r"register|subscribe|privacy policy|cookie (?:policy|settings)|"
+    r"register|subscribe|privacy|privacy policy|cookie (?:policy|settings)|"
     r"terms (?:of (?:use|service)|and conditions)|"
     r"all rights reserved|copyright(?:\s.*)?|disclosures?|conflicts? of interest|"
     r"competing interests|back to (?:top|search results)|share|advertisement|"
     r"accept (?:all )?cookies|manage (?:cookie )?preferences)[\s.!:©]*$",
     re.I,
 )
+_PRIVACY_BADGE = re.compile(r"^powered and protected by(?:\s+(?:privacy|recaptcha))?$", re.I)
 _DISCLOSURE = re.compile(
     r"^(?:(?:disclosures?|conflicts? of interest|competing interests|funding|acknowledg(?:e)?ments)"
     r"\s*(?:[:–—-]|\b(?:the authors?|none|no |this (?:work|study)|supported|declares?))|"
@@ -97,6 +98,7 @@ def unusable_reason(text: str, mapping: CaptureMap) -> str | None:
             continue
         if (
             _NAV.fullmatch(line)
+            or _PRIVACY_BADGE.fullmatch(line)
             or _NAV_LIST.fullmatch(line)
             or _DISCLOSURE.search(line)
             or _COOKIE.search(line)
@@ -135,7 +137,11 @@ def unusable_reason(text: str, mapping: CaptureMap) -> str | None:
     if login:
         return "unusable_login"
     if any(
-        _NAV.fullmatch(s) or _NAV_LIST.fullmatch(s) or _DISCLOSURE.search(s) or _COOKIE.search(s)
+        _NAV.fullmatch(s)
+        or _PRIVACY_BADGE.fullmatch(s)
+        or _NAV_LIST.fullmatch(s)
+        or _DISCLOSURE.search(s)
+        or _COOKIE.search(s)
         for s, _ in lines
     ):
         return "unusable_navigation"

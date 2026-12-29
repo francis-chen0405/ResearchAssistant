@@ -1,9 +1,14 @@
 """Seal document provenance into the exact capture map."""
 
+import re
 from typing import Literal
 
 from researchassistant.contracts.scraping import MappedResponse
-from researchassistant.contracts.v3_capture import DocumentProvenance, MappedSnapshot
+from researchassistant.contracts.v3_capture import (
+    CapturedDocument,
+    DocumentProvenance,
+    MappedSnapshot,
+)
 from researchassistant.contracts.v3_common import fingerprint
 from researchassistant.contracts.v3_pursuit import Target
 
@@ -20,26 +25,66 @@ def captured_target(snapshot: MappedSnapshot) -> Target:
     )
 
 
+_SECTION_NUMBER = re.compile(r"^\s*(?:\d+(?:\.\d+)*[.)]?|[ivxlcdm]+[.)])\s+", re.I)
+_END_SECTIONS = {"references", "bibliography", "footnotes", "acknowledgements", "acknowledgments"}
+_NON_BODY = {
+    "abstract",
+    "keywords",
+    "key words",
+    "article contents",
+    "information",
+    "topics structure",
+    "topic(s)",
+    "subtopic(s)",
+    "impact statement",
+    "funding",
+    "competing interests",
+    "conflict of interest statement",
+    "open peer review",
+}
+
+
 def document_access(
-    response: MappedResponse,
+    response: MappedResponse | CapturedDocument,
 ) -> Literal["full_text", "abstract_only", "excerpt_only"]:
     """Classify observed document structure without inferring missing sections."""
     if response.mapping.total_pages:
         return "full_text"
     headings = {
-        response.text[b.start : b.end].strip().casefold().strip(" .:")
+        _SECTION_NUMBER.sub("", response.text[b.start : b.end].strip()).casefold().strip(" .:")
         for b in response.mapping.blocks
         if b.kind == "heading"
     }
-    if headings & {
-        "methods",
-        "materials and methods",
-        "results",
-        "discussion",
-        "conclusions",
-    }:
-        if any(b.kind == "paragraph" for b in response.mapping.blocks):
-            return "full_text"
+    # An abstract can itself contain Methods and Results headings. Require a
+    # substantial introduction and another body section when an abstract exists.
+    section = ""
+    introduction = False
+    body_section = False
+    for block in response.mapping.blocks:
+        if block.kind == "heading":
+            section = (
+                _SECTION_NUMBER.sub("", response.text[block.start : block.end].strip())
+                .casefold()
+                .strip(" .:")
+            )
+            if section in _END_SECTIONS:
+                break
+        elif (
+            block.kind == "paragraph" and len(response.text[block.start : block.end].split()) >= 30
+        ):
+            if section == "introduction":
+                introduction = True
+            elif introduction and section and section not in _NON_BODY:
+                body_section = True
+    if introduction and body_section:
+        return "full_text"
+    if (
+        "abstract" not in headings
+        and headings
+        & {"methods", "materials and methods", "results", "discussion", "conclusion", "conclusions"}
+        and any(b.kind == "paragraph" for b in response.mapping.blocks)
+    ):
+        return "full_text"
     if "abstract" in headings:
         return "abstract_only"
     return "excerpt_only"

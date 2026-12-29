@@ -1111,11 +1111,22 @@ def _run_v3_production(
                 active_v3=True,
             )
             raise
-        except Exception:
+        except Exception as exc:
             # The executors have joined. Keep completed publication authoritative
             # even if a later inspection failed, and never clear unknown exposure.
+            from researchassistant.research.v3_failure import (
+                V3ExecutionError,
+                failure_detail,
+                record_failure,
+            )
+
             current = read_run(str(db_path), run_id)
             if current.status is RunStatus.RUNNING:
+                try:
+                    detail = record_failure(budget, exc)
+                except Exception:
+                    # A storage failure must never replace the original failure.
+                    detail = failure_detail(exc)
                 _set_run_state(
                     str(db_path),
                     run_id,
@@ -1124,6 +1135,7 @@ def _run_v3_production(
                     clock,
                     active_v3=True,
                 )
+                raise V3ExecutionError(detail) from None
             raise
         if not cp.release:
             stop = next((event for event in cp.rounds if isinstance(event, Stopping)), None)

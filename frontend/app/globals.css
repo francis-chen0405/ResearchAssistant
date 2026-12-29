@@ -461,6 +461,34 @@ blockquote { margin: 0; }
   [data-v3="true"] .counters > div { padding: var(--s2); grid-template-rows: 1fr auto; overflow-wrap: anywhere; }
 }
 .progress-page .v3-sources { overflow-wrap: anywhere; }
+.progress-page .progress-details {
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
+  padding: var(--s3) var(--s4);
+}
+.progress-page .progress-details > summary { color: var(--text); padding-block: var(--s1); }
+.progress-page .progress-details > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.progress-page .research-detail-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: var(--s2); margin: var(--s3) 0 0;
+}
+.progress-page .research-detail-metrics > div {
+  display: grid; align-content: space-between; gap: var(--s1); padding: var(--s3);
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2);
+}
+.progress-page .research-detail-metrics dt { font-size: var(--fs-sm); }
+.progress-page .research-detail-metrics dd { font-size: var(--fs-lg); }
+.progress-page .v3-sources > header { justify-content: flex-start; }
+.progress-page .source-section { gap: var(--s2); }
+.progress-page .source-section > h2 { font-size: var(--fs-md); color: var(--text-2); }
+.progress-page .source-section-cards {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  align-items: start; gap: var(--s3);
+}
+.progress-page .source-section > p {
+  padding: var(--s3) var(--s4); border: 1px solid var(--border);
+  border-radius: var(--r-md); color: var(--text-2); background: var(--surface);
+}
+.progress-page .source-section-cards .live-source-card { min-width: 0; }
 .usage-row .model-usage-details { border-top: 1px solid var(--border); padding-top: var(--s2); }
 .usage-row .model-usage-details > summary { cursor: pointer; font-weight: 600; color: var(--text-2); }
 .usage-row dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s2); margin: var(--s2) 0; }

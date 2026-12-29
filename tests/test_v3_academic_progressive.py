@@ -25,7 +25,9 @@ from researchassistant.research.v3_academic_flow import AcademicFlow
 from researchassistant.storage.v3_transactions import append, read_checkpoint
 
 
-@pytest.mark.parametrize("route", ["direct", "openalex", "unpaywall", "legacy", "denied", "held"])
+@pytest.mark.parametrize(
+    "route", ["direct", "openalex", "unpaywall", "legacy", "denied", "held", "redirect"]
+)
 def test_direct_and_openalex_routes_stop_before_later_lookups(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
 ) -> None:
@@ -52,12 +54,14 @@ def test_direct_and_openalex_routes_stop_before_later_lookups(
 
     def fetch_source(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.host)
+        if route == "redirect" and request.url.host == "publisher.org":
+            return httpx.Response(302, headers={"location": "https://repository.org/paper"})
         if request.url.host == "publisher.org":
             if route in {"denied", "held"}:
                 pytest.fail("a previously denied route was dispatched")
             html = full if route == "direct" else abstract
         elif request.url.host == "repository.org":
-            html = full
+            html = abstract if route == "redirect" else full
         else:
             pytest.fail(f"unexpected source: {request.url.host}")
         return httpx.Response(200, headers={"content-type": "text/html"}, text=html)
@@ -99,7 +103,11 @@ def test_direct_and_openalex_routes_stop_before_later_lookups(
     )
     flow = AcademicFlow(
         primary,
-        credentials={"OPENALEX_API_KEY": "fake", "UNPAYWALL_EMAIL": "test@example.org"},
+        credentials=(
+            {}
+            if route == "redirect"
+            else {"OPENALEX_API_KEY": "fake", "UNPAYWALL_EMAIL": "test@example.org"}
+        ),
         client=httpx.Client(transport=httpx.MockTransport(fetch_metadata)),
     )
     if route == "legacy":
@@ -126,7 +134,11 @@ def test_direct_and_openalex_routes_stop_before_later_lookups(
         url="https://doi.org/10.1234/paper" if route == "legacy" else "https://publisher.org/paper",
         timeout_seconds=10,
     )
-    target = Target(url=request.url, doi="10.1234/paper")
+    target = Target(
+        url=request.url,
+        doi="10.1234/paper",
+        alternate_urls=("https://repository.org/paper",) if route == "redirect" else (),
+    )
     path, run_id = tmp_path / "progressive.sqlite", uuid4()
     with _v3_budget_scope(path, run_id, "Exact Claim", config, lambda: NOW, routing) as budget:
         history, _, _ = sample(budget.run)
@@ -178,6 +190,15 @@ def test_direct_and_openalex_routes_stop_before_later_lookups(
                 result = flow.capture(budget, work, request, target)
         if route == "held":
             result = flow.capture(budget, work, request, target)
+        if route == "redirect":
+            assert (
+                result.capture
+                and result.capture.snapshot.mapping.document.access == "abstract_only"
+            )
+            assert calls == ["publisher.org", "repository.org"]
+            assert flow.capture(budget, work, request, target) == result
+            assert calls == ["publisher.org", "repository.org"]
+            return
         assert result.capture and result.capture.snapshot.mapping.document.access == "full_text"
         expected = [] if route in {"legacy", "denied", "held"} else ["publisher.org"]
         if route != "direct":

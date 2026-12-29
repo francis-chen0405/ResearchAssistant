@@ -1093,6 +1093,7 @@ def snapshot_from_v3_checkpoint(
 ) -> LiveRunSnapshot:
     """Project one validated checkpoint without executing or mutating research."""
     from researchassistant.api.application_services.v3_live import review_status
+    from researchassistant.contracts.v3_transition import Stopping
     from researchassistant.providers.run_scheduler import waiting_for_capacity
     from researchassistant.providers.v3_budget import ServiceBound
     from researchassistant.storage.v3_metrics import metrics, terminal_status
@@ -1119,6 +1120,12 @@ def snapshot_from_v3_checkpoint(
     controls = settings.product_controls
     resume_settings = _v3_resume_settings(settings)
     released = manifest.status is RunStatus.COMPLETED and publication is not None
+    stop = next((event for event in state.rounds if isinstance(event, Stopping)), None)
+    diagnostic = (
+        stop.detail
+        if stop and stop.detail.startswith("Internal V3 execution failure (")
+        else None
+    )
     classification: LiveClassification = {
         RunStatus.PLANNED: "starting",
         RunStatus.RUNNING: "running",
@@ -1141,7 +1148,7 @@ def snapshot_from_v3_checkpoint(
         persisted_status=manifest.status.value,
         stage=stage,
         current_research_round=max(1, values.rounds),
-        message=f"Research is {classification}.",
+        message=f"Research is {classification}." + (f" {diagnostic}" if diagnostic else ""),
         diagnostic_component="v3-production",
         progress_percent=100 if released else 0,
         exit_code={

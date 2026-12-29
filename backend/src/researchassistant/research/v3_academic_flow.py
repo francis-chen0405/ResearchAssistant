@@ -746,6 +746,8 @@ class AcademicFlow:
                     parsed_url.query,
                 )
                 if location_key in seen_locations:
+                    if url == request.url:
+                        original_attempted = True
                     continue
                 host = location_key[0]
                 if host in {"doi.org", "dx.doi.org"} and original_attempted:
@@ -895,6 +897,20 @@ class AcademicFlow:
             if result.capture:
                 if result.capture.snapshot.mapping.document.access == "full_text":
                     return accepted(result)
+                if progressive:
+                    # Redirects can lead back to a location already captured.
+                    # Remember only observed URLs, preserving each receipt's provenance.
+                    snapshot = result.capture.snapshot
+                    for resolved in (snapshot.source_url, snapshot.canonical_url):
+                        if resolved:
+                            parsed = urlsplit(resolved)
+                            seen_locations.add(
+                                (
+                                    (parsed.hostname or "").lower(),
+                                    parsed.path.rstrip("/") or "/",
+                                    parsed.query,
+                                )
+                            )
                 excerpt = excerpt or result
             advance()
             if url == request.url and fallback and result.state == "failed" and result.result_json:

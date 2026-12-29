@@ -10,7 +10,6 @@ import { LiveSourceShortlist } from "./live-sources";
 import { formatCost, readableStage } from "../shared/presentation";
 import { activitySentence, formatElapsed, phaseOf, phases } from "./phases";
 import { ModelUsageDisclosure } from "../shared/model-usage";
-import { V3EvidenceStatus } from "../results/v3-status";
 
 function useElapsed(startedAt: number | null): string | null {
   const [now, setNow] = useState(() => Date.now());
@@ -96,7 +95,6 @@ export function ProgressView({
         </div>
       </header>
 
-      {v3 && <V3EvidenceStatus evidence={metrics?.evidence_status} reviewStatus={snapshot.v3_review_status} reviewIssues={snapshot.v3_review_issues} />}
       {v3 ? <ResearchTimeline metrics={metrics} live={live && !stopping} /> : <ol className="phases" aria-label="Research phases">
         {phases.map((label, index) => (
           <li
@@ -122,7 +120,7 @@ export function ProgressView({
       <div className="usage-row">
         {metrics ? <details className="progress-details">
           <summary>Research details</summary>
-          <dl>
+          <dl className="research-detail-metrics">
             {[
               ["Actions", metrics.actions], ["Searches", metrics.logical_searches],
               ["Attempts", metrics.physical_attempts], ["Source captures", metrics.captures],
