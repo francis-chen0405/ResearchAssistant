@@ -9,7 +9,8 @@
     "test": "node --test shutdown.test.cjs",
     "smoke:shutdown": "node shutdown-smoke.cjs",
     "start": "electron .",
-    "package": "electron-builder --publish never"
+    "package": "electron-builder --publish never",
+    "package:local-mac": "electron-builder --config local-signing.cjs --mac --arm64 --dir --publish never"
   },
   "devDependencies": {
     "electron": "44.2.0",

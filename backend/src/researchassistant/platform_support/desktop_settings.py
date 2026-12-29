@@ -233,6 +233,13 @@ def read_v3_preferences(path: Path) -> V3Preferences:
 def _v3_preferences_from_payload(payload: object) -> V3Preferences:
     if isinstance(payload, dict) and isinstance(payload.get("interface"), dict):
         interface = payload["interface"]
+        if "settingsVersion" in interface and (
+            set(V3InterfaceSettings.model_fields) - set(interface) == {"useSerperScholar"}
+        ):
+            # Earlier V3 saves predate the independent Serper Scholar switch.
+            # Decode its historical default in memory and leave the file untouched.
+            interface = {**interface, "useSerperScholar": False}
+            payload = {**payload, "interface": interface}
         if (
             "settingsVersion" not in interface
             and interface.get("modelProfile") == "standard-2026-09"

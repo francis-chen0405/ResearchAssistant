@@ -1,5 +1,6 @@
 """Offline native V3 preference migration and concurrent edits."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from researchassistant.platform_support.desktop_settings import (
     CitationProvider,
     V3InterfaceSettings,
     V3PreferenceConflict,
+    read_provider_preferences,
     read_v3_preferences,
     update_v3_preferences,
 )
@@ -54,6 +56,39 @@ def test_v2_migration_preserves_choices_and_file(tmp_path: Path) -> None:
     assert saved.provider_settings == {"LUNA_MODEL": "gpt-5.6-luna"}
     assert saved.interface.useOpenAlex and not saved.interface.useExa
     assert read_v3_preferences(path) == saved
+
+
+def test_older_v3_save_without_serper_scholar_loads_without_rewriting(tmp_path: Path) -> None:
+    path = tmp_path / "preferences.json"
+    interface = V3InterfaceSettings(
+        maxCost="0.75",
+        maxCalls=42,
+        useExa=False,
+        useOpenAlex=True,
+        revision=3,
+    ).model_dump(mode="json")
+    del interface["useSerperScholar"]
+    payload = {"version": 1, "interface": interface, "provider_settings": {}}
+    original = json.dumps(payload)
+    path.write_text(original, encoding="utf-8")
+    for loaded in (read_v3_preferences(path), read_provider_preferences(path)):
+        assert loaded.interface.useSerperScholar is False
+        assert loaded.interface.maxCost == "0.75"
+        assert loaded.interface.maxCalls == 42
+        assert loaded.interface.revision == 3
+        assert not loaded.interface.useExa and loaded.interface.useOpenAlex
+    assert path.read_text(encoding="utf-8") == original
+
+    # Direct saves still require every current field.
+    with pytest.raises(ValueError, match="complete"):
+        V3InterfaceSettings.model_validate(interface).require_complete_save()
+    for invalid in (
+        {**interface, "maxCost": "21"},
+        {k: v for k, v in interface.items() if k != "maxCalls"},
+    ):
+        path.write_text(json.dumps({**payload, "interface": invalid}), encoding="utf-8")
+        with pytest.raises(ValueError):
+            read_v3_preferences(path)
 
 
 def test_stale_write_does_not_replace_newer_edit(tmp_path: Path) -> None:
