@@ -33,6 +33,8 @@ from researchassistant.contracts.query_compiler import V3_QUERY_COMPILER_ID
 from researchassistant.contracts.research_discovery import (
     NormalizedDiscoveryItem,
     ScoutBatch,
+    ScoutCandidate,
+    ScoutDecision,
     V2ScoutRequest,
 )
 from researchassistant.contracts.v3_common import IncompatibleRun, digest, fingerprint
@@ -44,6 +46,7 @@ from researchassistant.contracts.v3_discovery import (
     QueryContext,
     V3PageQuery,
     V3ScoutBatch,
+    V3ScoutItem,
     read_scout_batch,
 )
 from researchassistant.contracts.v3_excerpts import DiscoveryExcerpt, ExcerptReceipt
@@ -808,6 +811,20 @@ def prepare_scout(
     return ScoutWork(plan, requests)
 
 
+def _validate_scout_reference(candidate: ScoutCandidate, item: V3ScoutItem) -> None:
+    if item.estimate != "unclear" and not (candidate.snippet or candidate.abstract):
+        raise ValueError("missing Scout excerpt requires unclear estimate")
+    if item.reference_field is not None:
+        source = getattr(candidate, item.reference_field)
+        if not source or item.reference_text not in source:
+            raise ValueError("Scout reference is not present in candidate metadata")
+        if item.estimate != "unclear" and not any(
+            item.reference_text in part and "…" not in part and "..." not in part
+            for part in source.split("\n\n")
+        ):
+            raise ValueError("clipped Scout metadata requires unclear estimate")
+
+
 def _validated(request: LLMRequest, output: BaseModel) -> ScoutBatch:
     data = request.input_artifact
     if not isinstance(data, V2ScoutRequest) or not isinstance(output, ScoutBatch):
@@ -818,21 +835,38 @@ def _validated(request: LLMRequest, output: BaseModel) -> ScoutBatch:
             raise ValueError("missing Scout claim-fit estimates")
         candidates = {candidate.item_id: candidate for candidate in data.candidates}
         for item in output.items:
-            candidate = candidates[item.item_id]
-            if item.estimate != "unclear" and not (candidate.snippet or candidate.abstract):
-                raise ValueError("missing Scout excerpt requires unclear estimate")
-            if item.reference_field is not None:
-                source = getattr(candidate, item.reference_field)
-                if not source or item.reference_text not in source:
-                    raise ValueError("Scout reference is not present in candidate metadata")
-                if item.estimate != "unclear" and not any(
-                    item.reference_text in part and "…" not in part and "..." not in part
-                    for part in source.split("\n\n")
-                ):
-                    raise ValueError("clipped Scout metadata requires unclear estimate")
+            _validate_scout_reference(candidates[item.item_id], item)
     elif isinstance(output, V3ScoutBatch):
         raise ValueError("unexpected Scout claim-fit estimates")
     return output
+
+
+def _recover_scout_references(request: LLMRequest, output: BaseModel) -> BaseModel:
+    """Neutralize only individual invalid references in fresh typed responses."""
+    data = request.input_artifact
+    if request.requested_output_type is not V3ScoutBatch or not isinstance(output, V3ScoutBatch):
+        return output
+    if not isinstance(data, V2ScoutRequest):
+        raise ValueError("wrong Scout output")
+    _validate_scout_mapping(data, output)
+    candidates = {candidate.item_id: candidate for candidate in data.candidates}
+    items = []
+    for item in output.items:
+        try:
+            _validate_scout_reference(candidates[item.item_id], item)
+        except ValueError:
+            item = item.model_copy(
+                update={
+                    "decision": ScoutDecision.MAYBE,
+                    "rationale": "Metadata reference could not be verified",
+                    "estimate": "unclear",
+                    "reference_field": None,
+                    "reference_text": None,
+                }
+            )
+        items.append(item)
+    recovered = V3ScoutBatch.model_validate({"run_id": output.run_id, "items": items})
+    return _validated(request, recovered)
 
 
 def scout_batch(
@@ -909,6 +943,7 @@ def scout_batch(
                 index=index,
                 number=number,
                 reserved=reserved,
+                transform_output=lambda output: _recover_scout_references(request, output),
                 validate_output=lambda output: _validated(request, output),
                 count_usable=lambda output: sum(
                     item.decision.permits_capture for item in _validated(request, output).items

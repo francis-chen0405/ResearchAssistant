@@ -54,6 +54,18 @@ class CaptureAdapter(Protocol):
     ) -> MappedResponse: ...
 
 
+def _publisher_load_error(text: str) -> bool:
+    # Require a short, complete error screen, not a mention in article text.
+    text = " ".join(text.casefold().replace("’", "'").split())
+    return (
+        len(text) <= 300
+        and text.startswith("a required part of this site couldn't load.")
+        and "browser" in text
+        and "ad blocker" in text
+        and text.endswith("different browser.")
+    )
+
+
 def capture_location(
     budget: RunBudget,
     work: Work,
@@ -289,6 +301,17 @@ def _dispatch_capture(
         if bound.provider == "openalex_content":
             # A completed content download has the documented fixed unit price.
             cost = bound.max_cost_usd
+        if _publisher_load_error(result.text):
+            detail = (
+                CaptureFailure(request=inputs, code="extraction_failure").model_dump_json()
+                if work.number == 1
+                else CaptureDiagnostic(
+                    request=inputs,
+                    reason="text_mapping_failed",
+                    provider_code="extraction_failure",
+                ).model_dump_json()
+            )
+            return ServiceResult(state="failed", cost_usd=cost, result_json=detail)
         unusable = redirect_reason(result.original_url, result.resolved_url) or unusable_reason(
             result.text, result.mapping
         )

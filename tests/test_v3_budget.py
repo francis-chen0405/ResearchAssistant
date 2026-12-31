@@ -45,6 +45,7 @@ from researchassistant.providers.v3_budget import (
 )
 from researchassistant.research.v2_orchestrator import _v3_budget_scope
 from researchassistant.storage.v3_transactions import append, read_checkpoint
+from researchassistant.storage.v3_worker import lookup
 
 D = Decimal
 
@@ -316,6 +317,9 @@ def test_history_current_run_once_and_expensive_send(tmp_path: Path) -> None:
                 scout = next(q for q in hold.quotes if q.work.stage == "scout")
                 assert scout.forecast.sample_size == 10 and scout.forecast.basis == "compatible_p90"
                 assert scout.forecast.cost_usd < scout.work.bound.max_cost_usd
+                worker = lookup(b.path, b.run.run_id)
+                assert worker is not None and worker.replay is not None
+                replay = worker.replay
                 with pytest.raises(AdmissionDenied, match="model/usd"):
                     b.dispatch_model(
                         request(b, LLMStage.SCOUT, 300000),
@@ -323,6 +327,7 @@ def test_history_current_run_once_and_expensive_send(tmp_path: Path) -> None:
                         round_number=6,
                         provider=adapter,
                     )
+                assert worker.replay is replay
                 assert adapter.sends == 4
                 assert snapshot(b).balance("model/usd").held == D("0.070")
 

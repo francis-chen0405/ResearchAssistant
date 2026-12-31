@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time
+from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from threading import Lock
+from threading import Condition, Lock
 from typing import TYPE_CHECKING, TypeVar
 from uuid import UUID
 
@@ -67,6 +69,63 @@ class Transaction:
         return self._worker.pool.submit(perform).result()
 
 
+class _ProgressGate:
+    """Serve waiters in order, timing out only after a period without progress."""
+
+    def __init__(self) -> None:
+        self._condition = Condition()
+        self._waiters: deque[object] = deque()
+        self._held = False
+        self._generation = 0
+        self._progress_at = 0.0
+
+    def acquire(self, timeout: float | None = None) -> bool:
+        ticket = object()
+        with self._condition:
+            self._waiters.append(ticket)
+            generation = self._generation
+            deadline = None if timeout is None else time.monotonic() + timeout
+            try:
+                while self._held or self._waiters[0] is not ticket:
+                    if self._generation != generation:
+                        generation = self._generation
+                        deadline = None if timeout is None else self._progress_at + timeout
+                    remaining = None if deadline is None else deadline - time.monotonic()
+                    if remaining is not None and remaining <= 0:
+                        return False
+                    self._condition.wait(remaining)
+                self._waiters.popleft()
+                self._held = True
+                return True
+            finally:
+                if ticket in self._waiters:
+                    self._waiters.remove(ticket)
+                    self._condition.notify_all()
+
+    def progress(self) -> None:
+        """Record completed work without waking waiters for every journal row."""
+        with self._condition:
+            if self._waiters:
+                self._generation += 1
+                self._progress_at = time.monotonic()
+
+    def release(self) -> None:
+        with self._condition:
+            if not self._held:
+                raise RuntimeError("release unlocked gate")
+            self._held = False
+            self._generation += 1
+            self._progress_at = time.monotonic()
+            self._condition.notify_all()
+
+    def __enter__(self) -> _ProgressGate:
+        self.acquire()
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.release()
+
+
 class Worker:
     def __init__(self, path: Path, identity: V3Run) -> None:
         self.path = path
@@ -74,7 +133,7 @@ class Worker:
         self.lock_path = path.with_name(path.name + ".mvp5.lock")
         self.files = self._files()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="v3-store")
-        self.gate = Lock()
+        self.gate = _ProgressGate()
         self.current: Transaction | None = None
         self.valid = False
         self.cancelled = False
@@ -97,7 +156,7 @@ class Worker:
         )
         if self.replay is None or self.replay.revision != head:
             self.invalidate()
-            self.replay = _restore(self.connection, self.identity)
+            self.replay = _restore(self.connection, self.identity, progress=self.gate.progress)
         return self.replay
 
     def _files(self) -> tuple[tuple[int, int], tuple[int, int]]:

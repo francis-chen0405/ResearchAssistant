@@ -353,16 +353,19 @@ class RunBudget:
                 raise ValueError("work already started or closed")
             quote = Estimates(conn).quote(work)
             reason = replay.budget.check((quote,), converting=work.key)
-            if reason:
-                raise AdmissionDenied(reason)
-            start = BudgetStart(
-                run=self.run.ref,
-                physical_id=physical_id,
-                quote=quote,
-                attempt=attempt,
-            )
-            if not journal.publish(conn, replay, start, self.clock()).inserted:
-                raise ValueError("previously dispatched")
+            if not reason:
+                start = BudgetStart(
+                    run=self.run.ref,
+                    physical_id=physical_id,
+                    quote=quote,
+                    attempt=attempt,
+                )
+                if not journal.publish(conn, replay, start, self.clock()).inserted:
+                    raise ValueError("previously dispatched")
+        # A rejected check has not mutated the journal or its replay. Exit the
+        # transaction normally so the worker can keep its validated cache.
+        if reason:
+            raise AdmissionDenied(reason)
         return start
 
     def reconcile(self, finish: BudgetFinish) -> None:
@@ -435,6 +438,7 @@ class RunBudget:
         reserved: Callable[[], None] | None = None,
         count_usable: Callable[[BaseModel], int] | None = None,
         validate_output: Callable[[BaseModel], BaseModel] | None = None,
+        transform_output: Callable[[BaseModel], BaseModel] | None = None,
         pre_dispatch: Callable[[], None] | None = None,
     ) -> BaseModel:
         """Supply the raw routed adapter, never a second budgeted provider."""
@@ -492,8 +496,11 @@ class RunBudget:
                     raise
                 free()
                 self.scheduler.success(key)
+                raw_output = output
                 if validate_output:
                     try:
+                        if transform_output:
+                            output = transform_output(output)
                         validate_output(output)
                     except ValueError as exc:
                         self.reconcile(
@@ -503,7 +510,7 @@ class RunBudget:
                                 state="invalid_output",
                                 validation_code="semantic_validation",
                                 validation_field=_validation_field(exc, request),
-                                usage=_completed_usage(provider, request, output),
+                                usage=_completed_usage(provider, request, raw_output),
                             )
                         )
                         raise
@@ -514,7 +521,7 @@ class RunBudget:
                         physical_id=start.physical_id,
                         state=outcome.state if outcome else "completed",
                         outcome=outcome,
-                        usage=_completed_usage(provider, request, output),
+                        usage=_completed_usage(provider, request, raw_output),
                         result_json=None if outcome else output.model_dump_json(),
                         usable_results=count_usable(output) if count_usable else None,
                     )

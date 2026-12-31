@@ -447,6 +447,80 @@ def test_claim_fit_references_are_bound_to_candidate_metadata(tmp_path: Path) ->
         assert _validated(request, V3ScoutBatch(run_id=b.run.run_id, items=(uncertain,)))
 
 
+def test_fresh_scout_neutralizes_bad_reference_and_replays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from researchassistant.agents.v3_discovery import _recover_scout_references, _validated
+    from researchassistant.agents.v3_selection import early_read_eligible
+    from researchassistant.contracts.v3_discovery import V3ScoutBatch, V3ScoutItem
+    from researchassistant.contracts.v3_settings import V3Setting
+
+    config = settings().model_copy(
+        update={"ranking": (V3Setting(name="scout.claim_fit_v1", value=True),)}
+    )
+    monkeypatch.setattr(fixture, "settings", lambda: config)
+
+    class Mixed(FakeScout):
+        raw = None
+
+        def generate(self, r: LLMRequest) -> V3ScoutBatch:
+            self.sends += 1
+            self.raw = V3ScoutBatch(
+                run_id=r.run_id,
+                items=tuple(
+                    V3ScoutItem(
+                        item_id=c.item_id,
+                        decision=ScoutDecision.RETRIEVE,
+                        rationale="Relevant forecast",
+                        estimate="likely_direct_support",
+                        reference_field="snippet",
+                        reference_text="valid forecast" if i == 0 else "invented reference",
+                    )
+                    for i, c in enumerate(r.input_artifact.candidates)
+                ),
+            )
+            return self.raw
+
+        def usage_for(self, r: LLMRequest, out: BaseModel, record: object) -> ModelUsageMetadata:
+            assert out is self.raw
+            return fixture.usage()
+
+    with fixture.owner(tmp_path / "recovery.db") as b:
+        history, _, _ = sample(b.run)
+        for event in (*history.gaps, *history.actions):
+            append(b.path, b.run, event, NOW)
+        items = tuple(
+            _item(i).model_copy(
+                update={"run_id": b.run.run_id, "round_number": 6, "snippet": "A valid forecast."}
+            )
+            for i in range(2)
+        )
+        work = prepare_scout(b, history.actions[0].action_id, items, enhanced=False)
+        fake = Mixed(b)
+        result = scout_batch(b, work, 0, fake)
+        assert fake.sends == 1
+        assert result.items[0] == fake.raw.items[0]
+        neutral = result.items[1]
+        assert (
+            neutral.decision,
+            neutral.estimate,
+            neutral.reference_field,
+            neutral.reference_text,
+        ) == (ScoutDecision.MAYBE, "unclear", None, None)
+        assert not early_read_eligible(
+            work.requests[0].input_artifact.candidates[1], neutral, already_owned=False
+        )
+        finish = read_checkpoint(b.path, b.run.run_id).budget.finishes[-1]
+        assert finish.state == "completed" and finish.usage == fixture.usage()
+        assert scout_batch(b, work, 0, fake) == result and fake.sends == 1
+        with pytest.raises(ValueError, match="not present"):
+            _validated(work.requests[0], fake.raw)
+        with pytest.raises(ValueError, match="run_id"):
+            _recover_scout_references(
+                work.requests[0], fake.raw.model_copy(update={"run_id": uuid4()})
+            )
+
+
 def test_claim_fit_verified_copy_keeps_speaker_and_thin_abstract(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

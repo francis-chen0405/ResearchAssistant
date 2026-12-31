@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -11,9 +12,13 @@ from pydantic import SecretStr
 from test_v3_execution_settings import settings
 from test_v3_handoffs import NOW, sample
 
-from researchassistant.agents.v3_capture import capture_source
+from researchassistant.agents.v3_capture import _publisher_load_error, capture_source
 from researchassistant.contracts.scraping import ScrapeRequest
-from researchassistant.contracts.v3_capture import CaptureDiagnostic, UnusableCapture
+from researchassistant.contracts.v3_capture import (
+    CaptureDiagnostic,
+    CaptureFailure,
+    UnusableCapture,
+)
 from researchassistant.contracts.v3_common import fingerprint
 from researchassistant.contracts.v3_settings import V3ProviderBudget
 from researchassistant.evidence.v3_content import redirect_reason
@@ -27,6 +32,23 @@ from researchassistant.providers.v3_budget import Plan, ServiceBound, Work
 from researchassistant.providers.v3_firecrawl import V3FirecrawlAdapter
 from researchassistant.research.v2_orchestrator import _v3_budget_scope
 from researchassistant.storage.v3_transactions import append, read_checkpoint
+
+LOAD_ERROR = (
+    "A required part of this site couldn’t load. Check browser settings and "
+    "disable ad blockers, then try a different browser."
+)
+
+
+def test_publisher_load_error_is_a_whole_page_match() -> None:
+    text = LOAD_ERROR
+    assert _publisher_load_error("  " + text.replace(" browser ", " browser\n") + "  ")
+    assert _publisher_load_error(text.replace("’", "'"))
+    assert not _publisher_load_error("An article about errors. " + text)
+    assert not _publisher_load_error(text + " Further research appears here.")
+    assert not _publisher_load_error(text.replace("ad blockers", "extensions"))
+    assert not _publisher_load_error(
+        text.replace("Check browser", "Details. " * 40 + "Check browser")
+    )
 
 
 @pytest.mark.parametrize(
@@ -56,6 +78,7 @@ def test_access_redirects(url: str, reason: str | None) -> None:
         ("navigation_content", 10),
         ("primary_browser", 10),
         ("primary_login", 10),
+        ("primary_load_error", 10),
         ("interrupt", 10),
     ],
 )
@@ -142,6 +165,12 @@ def test_firecrawl_is_separately_admitted_per_capture_and_replayed(
         host_resolver=resolve,
     )
     fallback = V3FirecrawlAdapter(primary, fire, fire_config)
+    if failure == "primary_load_error":
+        monkeypatch.setattr(
+            primary,
+            "capture",
+            lambda *args, **kwargs: SimpleNamespace(text=LOAD_ERROR),
+        )
     routing = V2RoutingConfig.from_environment(
         {"LUNA_API_KEY": "fake"},
         repository_revision="fixture",
@@ -247,6 +276,12 @@ def test_firecrawl_is_separately_admitted_per_capture_and_replayed(
         checkpoint = read_checkpoint(path, run_id)
         assert len(checkpoint.budget.starts) == 2
         assert len(calls) == 1
+        if failure == "primary_load_error":
+            failed = next(f for f in checkpoint.budget.finishes if f.state == "failed")
+            assert (
+                CaptureFailure.model_validate_json(failed.result_json).code == "extraction_failure"
+            )
+            return
         paid = next(
             s for s in checkpoint.budget.starts if s.quote.work.bound.provider == "firecrawl"
         )

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -205,9 +205,13 @@ def _insert_run(conn: sqlite3.Connection, identity: V3Run, created_at: datetime)
 
 
 def _restore(
-    conn: sqlite3.Connection, identity: V3Run, *, damaged: set[str] | None = None
+    conn: sqlite3.Connection,
+    identity: V3Run,
+    *,
+    damaged: set[str] | None = None,
+    progress: Callable[[], None] | None = None,
 ) -> Replay:
-    return replay_snapshot(detach(conn, identity), damaged=damaged)
+    return replay_snapshot(detach(conn, identity), damaged=damaged, progress=progress)
 
 
 @dataclass(frozen=True)
@@ -229,7 +233,12 @@ def detach(conn: sqlite3.Connection, identity: V3Run) -> JournalSnapshot:
     )
 
 
-def replay_snapshot(snapshot: JournalSnapshot, *, damaged: set[str] | None = None) -> Replay:
+def replay_snapshot(
+    snapshot: JournalSnapshot,
+    *,
+    damaged: set[str] | None = None,
+    progress: Callable[[], None] | None = None,
+) -> Replay:
     replay = Replay(snapshot.identity)
     for row in snapshot.records:
         # Same canonical, hash-checked envelope as the historical journal. Type dispatch
@@ -245,6 +254,8 @@ def replay_snapshot(snapshot: JournalSnapshot, *, damaged: set[str] | None = Non
         ):
             raise ValueError("V3 checkpoint key or canonical payload mismatch")
         replay.apply(event)
+        if progress is not None:
+            progress()
     for table, records in snapshot.indexes:
         actual = {tuple(row) for row in records}
         mismatch = actual.symmetric_difference(replay.rows[table])
