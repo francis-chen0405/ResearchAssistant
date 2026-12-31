@@ -3,14 +3,15 @@
 from dataclasses import dataclass
 from uuid import UUID, uuid5
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from researchassistant.agents.v2_source_selection import protect_v3_source_queue
 from researchassistant.common.resources import prompt_resource
-from researchassistant.contracts.research_discovery import ScoutCandidate
+from researchassistant.contracts.research_discovery import ScoutCandidate, ScoutDecision
 from researchassistant.contracts.research_selection import V2SourceSelectionModelOutput
 from researchassistant.contracts.v3_actions import Assignment
 from researchassistant.contracts.v3_common import V3Model
+from researchassistant.contracts.v3_discovery import V3ScoutItem
 from researchassistant.evidence.report_identity import same_captured_body
 from researchassistant.providers.llm import (
     GenerationSettings,
@@ -28,6 +29,10 @@ from researchassistant.providers.v3_admission import (
 from researchassistant.providers.v3_budget import Work
 from researchassistant.storage.v3_transactions import read_checkpoint
 
+# Discovery plans contain at most 300 ranks. Keep early reservations disjoint
+# from the zero-based ordinary capture queue, including fallback attempts.
+EARLY_INDEX = 300
+
 
 def frontier_capacity(budget: RunBudget, steps: tuple[tuple[Work, ...], ...]) -> int:
     """Estimate the affordable prefix without reserving or dispatching work.
@@ -40,9 +45,29 @@ def frontier_capacity(budget: RunBudget, steps: tuple[tuple[Work, ...], ...]) ->
         estimates = Estimates(conn)
         quotes = ()
         count = 0
+        converting: tuple[str, ...] = ()
         for group in steps:
+            # The first ordinary winner from the protected search can use
+            # its round minimum. Credit it once, never for an early read.
+            if not converting and any(
+                flag.name == "source.parallel_v1" and flag.value is True
+                for flag in budget.run.settings.ranking
+            ):
+                capture = next(
+                    (w for w in group if w.stage == "capture" and w.index < EARLY_INDEX), None
+                )
+                if capture:
+                    protected = replay.budget.holds.get(f"{capture.owner}/capture/0/1")
+                    if protected:
+                        plan = replay.budget.plans[protected[0]]
+                        if plan.priority in {"targeted", "broad"}:
+                            converting = tuple(
+                                q.work.key
+                                for q in plan.quotes
+                                if q.work.stage in {"capture", "extractor", "analyst"}
+                            )
             trial = (*quotes, *(estimates.quote(w) for w in group))
-            if replay.budget.check(trial):
+            if replay.budget.check(trial, converting=converting):
                 break
             quotes = trial
             count += 1
@@ -53,6 +78,54 @@ class FrontierInput(V3Model):
     claim: str
     candidates: tuple[ScoutCandidate, ...]
     gaps: tuple[tuple[str, str], ...]
+    assessments: tuple[V3ScoutItem, ...] = Field(default=(), exclude_if=lambda value: not value)
+
+
+def _claim_fit_order(
+    candidates: tuple[ScoutCandidate, ...],
+    assessments: dict[UUID, V3ScoutItem],
+    *,
+    reviewed: bool = False,
+) -> tuple[UUID, ...]:
+    """Stable groups. Selector reasons refine quality/access within plausible matches."""
+
+    def priority(candidate: ScoutCandidate) -> tuple[int, bool, bool]:
+        item = assessments.get(candidate.item_id)
+        estimate = item.estimate if item else "unclear"
+        challenge = candidate.direction.value == "challenge"
+        direct = estimate == ("contrary" if challenge else "likely_direct_support")
+        narrower = not challenge and estimate == "narrower_support"
+        if direct or narrower:
+            # An uncertain prospect must not crowd out a credible, readable match.
+            tentative = item is None or item.decision != ScoutDecision.RETRIEVE
+            return (0, tentative, narrower)
+        if estimate == "unclear":
+            return (1, False, False)
+        return (3 if estimate == "unrelated" else 2, False, False)
+
+    return tuple(c.item_id for c in sorted(candidates, key=priority))
+
+
+def early_read_eligible(
+    candidate: ScoutCandidate, assessment: V3ScoutItem, *, already_owned: bool
+) -> bool:
+    """Assess one early read without scheduling, reserving, or dispatching it."""
+    expected = "contrary" if candidate.direction.value == "challenge" else "likely_direct_support"
+    reference = (
+        getattr(candidate, assessment.reference_field, None) if assessment.reference_field else None
+    )
+    return bool(
+        not already_owned
+        and assessment.item_id == candidate.item_id
+        and assessment.decision == ScoutDecision.RETRIEVE
+        and assessment.estimate == expected
+        and assessment.reference_field in {"snippet", "abstract"}
+        and assessment.reference_text
+        and reference
+        and "…" not in reference
+        and "..." not in reference
+        and assessment.reference_text in reference
+    )
 
 
 def prioritize_frontier(
@@ -66,6 +139,10 @@ def prioritize_frontier(
     provider: LLMProvider,
     limit: int | None = None,
     legacy_ids: tuple[UUID, ...] = (),
+    collection_owners: tuple[UUID, ...] = (),
+    after_early: bool = False,
+    ordinary_reserved: bool = False,
+    assessments: dict[UUID, V3ScoutItem] | None = None,
 ) -> tuple[UUID, ...]:
     """One bounded selection at the capture frontier when full protection cannot fit.
 
@@ -77,28 +154,63 @@ def prioritize_frontier(
         raise ValueError("invalid frontier")
     if len(ids) < 2:
         return ids
+    claim_fit = any(
+        setting.name == "scout.claim_fit_v1" and setting.value is True
+        for setting in budget.run.settings.ranking
+    )
+    assessments = assessments or {}
+    if not set(assessments) <= set(ids) or any(
+        item.item_id != sid for sid, item in assessments.items()
+    ):
+        raise ValueError("unknown frontier assessment")
+    fallback = _claim_fit_order(candidates, assessments) if claim_fit else ids
     stage = LLMStage.SOURCE_SELECTION
-    prompt = load_prompt_file(prompt_resource("v3_source_selection_v1.md"), expected_stage=stage)
+    name = "v3_source_selection_v2.md" if claim_fit else "v3_source_selection_v1.md"
+    prompt = load_prompt_file(prompt_resource(name), expected_stage=stage)
     # Discovery metadata may be large. Keep whole candidate records within the
     # input budget and leave the remaining candidates in their original order.
     compact = []
-    for candidate in candidates:
-        item = candidate.model_copy(
-            update={
-                "title": candidate.title[:200] if candidate.title else None,
-                "snippet": candidate.snippet[:300] if candidate.snippet else None,
-                "abstract": candidate.abstract[:500] if candidate.abstract else None,
-                "authors": tuple(a[:80] for a in candidate.authors[:3]),
-            }
+    by_candidate_id = {candidate.item_id: candidate for candidate in candidates}
+    for candidate in tuple(by_candidate_id[sid] for sid in fallback) if claim_fit else candidates:
+        item = (
+            candidate
+            if claim_fit
+            else candidate.model_copy(
+                update={
+                    "title": candidate.title[:200] if candidate.title else None,
+                    "snippet": candidate.snippet[:300] if candidate.snippet else None,
+                    "abstract": candidate.abstract[:500] if candidate.abstract else None,
+                    "authors": tuple(a[:80] for a in candidate.authors[:3]),
+                }
+            )
         )
-        trial = FrontierInput(claim=budget.run.raw_claim, candidates=(*compact, item), gaps=gaps)
+        trial_items = (*compact, item)
+        trial = FrontierInput(
+            claim=budget.run.raw_claim,
+            candidates=trial_items,
+            gaps=gaps,
+            assessments=tuple(
+                assessments[c.item_id] for c in trial_items if c.item_id in assessments
+            )
+            if claim_fit
+            else (),
+        )
         if len(trial.model_dump_json().encode()) > 24000:
+            if claim_fit:
+                continue
             break
         compact.append(item)
     if len(compact) < 2:
-        return ids
+        return fallback
     shown = tuple(c.item_id for c in compact)
-    data = FrontierInput(claim=budget.run.raw_claim, candidates=tuple(compact), gaps=gaps)
+    data = FrontierInput(
+        claim=budget.run.raw_claim,
+        candidates=tuple(compact),
+        gaps=gaps,
+        assessments=tuple(assessments[sid] for sid in shown if sid in assessments)
+        if claim_fit
+        else (),
+    )
     request = LLMRequest(
         run_id=budget.run.run_id,
         stage=stage,
@@ -122,7 +234,7 @@ def prioritize_frontier(
         if start.quote.work != selector:
             # Older runs selected from Retrieve decisions only. Reconstruct that
             # frontier when its physical selector already owns the request.
-            if len(legacy_ids) >= 2 and set(legacy_ids) < set(ids):
+            if not claim_fit and len(legacy_ids) >= 2 and set(legacy_ids) < set(ids):
                 by_id = dict(zip(ids, zip(candidates, steps, strict=True), strict=True))
                 return prioritize_frontier(
                     budget,
@@ -133,25 +245,39 @@ def prioritize_frontier(
                     steps=tuple(by_id[sid][1] for sid in legacy_ids),
                     provider=provider,
                     limit=limit,
+                    assessments={sid: assessments[sid] for sid in legacy_ids if sid in assessments},
                 )
             raise ValueError("changed frontier selection input")
         if not finish or finish.state == "unknown":
             raise RuntimeError("frontier selection outcome is unknown")
     else:
         # A replay of an all-fit page must not introduce a new selector call.
-        if any(
-            s.quote.work.stage == "capture" and s.quote.work.owner == action_id
+        if ordinary_reserved or any(
+            s.quote.work.stage in {"capture", "resolve"}
+            and s.quote.work.owner in (collection_owners or (action_id,))
+            and (
+                s.quote.work.index // 16 if s.quote.work.stage == "resolve" else s.quote.work.index
+            )
+            < EARLY_INDEX
             for s in state.budget.starts
         ):
-            return ids
-        count = frontier_capacity(budget, steps)
+            return fallback
+        by_step = dict(zip(ids, steps, strict=True))
+        count = frontier_capacity(budget, tuple(by_step[sid] for sid in fallback))
         if limit is not None:
             count = min(count, limit)
         if count == 0 or count == len(ids):
-            return ids
+            return fallback
+        # Reviewed order is a stable sort. Reversing the fallback reverses
+        # every tie, so equality proves no recommendation could change even
+        # the backfill order. Never apply this before a saved selector replay.
+        if after_early and claim_fit and len(assessments) == len(ids):
+            reverse = tuple(by_candidate_id[sid] for sid in reversed(fallback))
+            if _claim_fit_order(reverse, assessments, reviewed=True) == fallback:
+                return fallback
         # Only select if the selector and at least one useful source can fit.
         if not any(frontier_capacity(budget, ((selector, *step),)) for step in steps):
-            return ids
+            return fallback
 
         def validate(output: BaseModel) -> BaseModel:
             if not isinstance(output, V2SourceSelectionModelOutput) or any(
@@ -192,19 +318,26 @@ def prioritize_frontier(
                 raise
             if not start and not isinstance(exc, AdmissionDenied):
                 raise
-            return ids
+            return fallback
         state = read_checkpoint(budget.path, budget.run.run_id)
         start = next(s for s in state.budget.starts if s.quote.work.key == selector.key)
         finish = next(f for f in state.budget.finishes if f.physical_id == start.physical_id)
     if not finish or finish.state != "completed" or not finish.result_json:
-        return ids
+        return fallback
     output = V2SourceSelectionModelOutput.model_validate_json(finish.result_json)
     recommended = tuple(r.source_id for r in output.recommendations)
     if not set(recommended) <= set(shown) or any(
         not set(r.gap_ids) <= {g[0] for g in gaps} for r in output.recommendations
     ):
         raise ValueError("invalid saved frontier recommendations")
-    return (*recommended, *(sid for sid in ids if sid not in recommended))
+    ordered = (*recommended, *(sid for sid in fallback if sid not in recommended))
+    if claim_fit:
+        # The selector may break ties on quality and access, but cannot elevate
+        # generic diversity over the Scout's more direct claim-fit assessment.
+        return _claim_fit_order(
+            tuple(by_candidate_id[sid] for sid in ordered), assessments, reviewed=True
+        )
+    return ordered
 
 
 @dataclass(frozen=True)

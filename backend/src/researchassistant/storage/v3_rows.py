@@ -3,12 +3,25 @@
 from typing import Literal
 from uuid import UUID
 
-from researchassistant.contracts.research_discovery import ScoutBatch
-from researchassistant.contracts.v3_capture import UnusableCapture
-from researchassistant.contracts.v3_common import V3Model, fingerprint
-from researchassistant.contracts.v3_evidence import Assessment, Candidate, Withheld, display_ratio
+from pydantic import TypeAdapter
+
+from researchassistant.contracts.v3_capture import (
+    CaptureDiagnostic,
+    CaptureFailure,
+    UnusableCapture,
+)
+from researchassistant.contracts.v3_common import V3Model, digest, fingerprint
+from researchassistant.contracts.v3_discovery import read_scout_batch
+from researchassistant.contracts.v3_evidence import (
+    Assessment,
+    Candidate,
+    Withheld,
+    display_ratio,
+)
 from researchassistant.contracts.v3_pursuit import Target
 from researchassistant.contracts.v3_transition import ActionDone
+from researchassistant.evidence.evidence_core import END_MARKER, START_MARKER, TRUNCATED_END_MARKER
+from researchassistant.evidence.v3_quotes import Occurrences
 from researchassistant.evidence.v3_ranking import VerifiedFinding
 from researchassistant.storage.v3_checkpoint import Checkpoint
 from researchassistant.storage.v3_projection import Projection
@@ -23,6 +36,8 @@ class V3Quote(V3Model):
     page: int | None
     section: str | None
     table_labels: tuple[tuple[int, int, str], ...]
+    before: str = ""
+    after: str = ""
 
 
 class V3Finding(V3Model):
@@ -72,6 +87,8 @@ class V3Row(V3Model):
     work_id: str
     title: str | None = None
     publisher: str | None = None
+    author: str | None = None
+    access: str | None = None
     date: str | None = None
     url: str | None = None
     status: str
@@ -127,6 +144,10 @@ def _quote_rows(candidate: Candidate, snapshot_text: str | None = None) -> tuple
                 page=loc.page,
                 section=loc.section,
                 table_labels=loc.table_labels,
+                before="" if loc.before in {START_MARKER, "Block boundary"} else loc.before,
+                after=""
+                if loc.after in {END_MARKER, TRUNCATED_END_MARKER, "Block boundary"}
+                else loc.after,
             )
         )
     return tuple(quotes)
@@ -163,11 +184,33 @@ def capture_diagnostics(state: Checkpoint) -> dict[str, str]:
         for f in state.budget.finishes
         if f.capture and (url := _safe_url(f.capture.request.url))
     }
-    reasons = {
-        url: receipt.code
-        for receipt in unusable_captures(state)
-        if (url := _safe_url(receipt.request.url)) and url not in successful
+    reasons: dict[str, str] = {}
+    receipts = TypeAdapter(UnusableCapture | CaptureFailure | CaptureDiagnostic)
+    captures = {
+        s.physical_id: s.quote.work for s in state.budget.starts if s.quote.work.stage == "capture"
     }
+    # A fallback's terminal receipt supersedes the initial access failure.
+    for finish in sorted(
+        state.budget.finishes,
+        key=lambda f: captures[f.physical_id].number if f.physical_id in captures else 0,
+    ):
+        if finish.physical_id not in captures or finish.state != "failed" or not finish.result_json:
+            continue
+        try:
+            receipt = receipts.validate_json(finish.result_json)
+        except ValueError:
+            continue
+        url = _safe_url(receipt.request.url)
+        if not url or url in successful:
+            continue
+        if isinstance(receipt, UnusableCapture):
+            reasons[url] = receipt.code
+        elif isinstance(receipt, CaptureDiagnostic):
+            reasons[url] = receipt.reason
+        else:
+            reasons[url] = (
+                "text_mapping_failed" if receipt.code == "extraction_failure" else "access_failed"
+            )
     releases = {
         r.evidence_sha256: (
             "duplicate_capture"
@@ -201,7 +244,7 @@ def screening(state: Checkpoint) -> dict[UUID, str]:
         if finish.state != "completed" or not finish.result_json:
             decisions.update(dict.fromkeys(expected, "screening_failed"))
             continue
-        batch = ScoutBatch.model_validate_json(finish.result_json)
+        batch = read_scout_batch(finish.result_json)
         if (
             batch.run_id != state.identity.run_id
             or {item.item_id for item in batch.items} != expected
@@ -302,7 +345,6 @@ def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
     def metadata(url: str | None) -> Target | None:
         return next((t for t in targets if url and t.location in (url, origins.get(url))), None)
 
-    assignments_by_id = {a.source.source_id: a for a in state.assignments}
     candidates = {
         fid: (extraction.source, candidate)
         for extraction in state.extractions
@@ -312,23 +354,34 @@ def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
     def audit_row(item: Withheld, work_id: str) -> V3Row:
         found = candidates.get(item.finding_id)
         source = found[0] if found else None
-        assignment = assignments_by_id.get(source.source_id) if source else None
+        assignment = assignments.get(source.source_id) if source else None
         url = _safe_url(str(assignment.snapshot.source_url)) if assignment else None
         target = metadata(url)
         audit = None
         if found and source and assignment and source.work_id == work_id:
             candidate = found[1]
             assessment = getattr(item, "assessment", None)
+            try:
+                Occurrences(assignment).verify(candidate)
+                audit_quotes = _quote_rows(candidate, assignment.snapshot.normalized_text)
+                if len(audit_quotes) != len(candidate.quotes):
+                    audit_quotes = ()
+            except ValueError:
+                audit_quotes = ()
             audit = V3AuditFinding(
                 finding_id=item.finding_id,
                 source_id=source.source_id,
                 snapshot_id=source.snapshot_id,
                 snapshot_sha256=source.snapshot_sha256,
-                proposition=candidate.proposition,
+                proposition=None
+                if assignment.admission_policy == "context_v2"
+                else candidate.proposition,
                 assessment=assessment
-                if assessment and assessment.finding_id == item.finding_id
+                if assignment.admission_policy != "context_v2"
+                and assessment
+                and assessment.finding_id == item.finding_id
                 else None,
-                quotes=_quote_rows(candidate, assignment.snapshot.normalized_text),
+                quotes=audit_quotes,
             )
         return V3Row(
             section="trail",
@@ -346,7 +399,10 @@ def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
         target = metadata(row.url)
         if target:
             result[index] = row.model_copy(
-                update={"title": target.title, "date": str(target.year) if target.year else None}
+                update={
+                    "title": target.title,
+                    "date": str(target.year) if target.year else None,
+                }
             )
     seen = set(by_work)
     for a in state.assignments:
@@ -467,6 +523,115 @@ def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
     for item in view.withheld:
         if item.finding_id not in recorded and item.finding_id in owners:
             result.append(audit_row(item, owners[item.finding_id]))
+    # Keep the immutable audit history, and surface only relevant verification failures
+    # as one review lead per work. The review never carries the failed interpretation.
+    review_reasons = {
+        "unsafe_occurrence": "Quote mismatch",
+        "projection_mismatch": "Quote mismatch",
+        "invalid_range": "Quote mismatch",
+        "outside_selection": "Quote mismatch",
+        "unmapped_cell": "Figures differ",
+        "invalid_output": "Context mismatch",
+        "duplicate_id": "Context mismatch",
+        "invalid_assessment": "Context mismatch",
+        "missing_assessment": "Context mismatch",
+        "binding_mismatch": "Quote mismatch",
+        "unverified_attribution": "Attribution unclear",
+        "unbound_attribution": "Attribution unclear",
+        "numeric_mismatch": "Figures differ",
+        "table_association": "Figures differ",
+        "table_qualification": "Context mismatch",
+        "period_mismatch": "Context mismatch",
+        "scope_mismatch": "Context mismatch",
+        "unsupported_causation": "Context mismatch",
+        "unsupported_polarity": "Context mismatch",
+        "projection_lost": "Context mismatch",
+        "qualification_required": "Context mismatch",
+        "missing_qualification": "Context mismatch",
+    }
+    # A failed primary range can disappear before a finding ID exists. Keep
+    # only the source and the durable issue, never reconstruct a quotation.
+    for extraction in state.extractions:
+        assignment = assignments[extraction.source.source_id]
+        issues = extraction.issues
+        if extraction.failure and not issues:
+            issues = next(
+                (
+                    o.issues
+                    for o in reversed(state.outcomes)
+                    if o.attempt.source == extraction.source and not o.attempt.group_id and o.issues
+                ),
+                (),
+            )
+        for issue in issues:
+            if issue.reason not in review_reasons:
+                continue
+            if issue.reason == "invalid_range" and extraction.candidates:
+                # A repaired child can retain the first attempt's diagnostic.
+                prior = next(
+                    (
+                        o.partial
+                        for o in state.outcomes
+                        if o.attempt.source == extraction.source and o.partial
+                    ),
+                    None,
+                )
+                if (
+                    prior
+                    and len(extraction.candidates) > len(prior.candidates)
+                    and issue in prior.issues
+                ):
+                    continue
+            url = _safe_url(str(assignment.snapshot.source_url))
+            target = metadata(url)
+            result.append(
+                V3Row(
+                    section="trail",
+                    work_id=extraction.source.work_id,
+                    title=target.title if target else None,
+                    url=url,
+                    date=str(target.year) if target and target.year else None,
+                    status="rejected",
+                    reason=issue.reason,
+                    audit_id=digest(f"{extraction.assignment_sha256}/{fingerprint(issue)}"),
+                )
+            )
+
+    visible = {r.work_id: i for i, r in enumerate(result) if r.section != "trail"}
+    reviewed: set[str] = set()
+    for audit in tuple(result):
+        label = review_reasons.get(audit.reason or "")
+        if (
+            audit.section != "trail"
+            or not label
+            or not audit.audit_id
+            or not audit.url
+            or audit.work_id in reviewed
+        ):
+            continue
+        reviewed.add(audit.work_id)
+        index = visible.get(audit.work_id)
+        if index is not None and result[index].section == "analyzed":
+            result[index] = result[index].model_copy(
+                update={"audit_id": audit.audit_id, "reason": label}
+            )
+            continue
+        safe = audit.audit_finding
+        if safe:
+            safe = safe.model_copy(update={"proposition": None, "assessment": None})
+        review = audit.model_copy(
+            update={
+                "section": "promising",
+                "reason": label,
+                "audit_finding": safe,
+                "status": result[index].status if index is not None else "review_needed",
+                "partial": index is not None,
+            }
+        )
+        if index is None:
+            result.append(review)
+        else:
+            result[index] = review
     for outcome in state.outcomes:
         if outcome.state != "completed":
             result.append(
@@ -476,6 +641,22 @@ def rows(state: Checkpoint, view: Projection) -> tuple[V3Row, ...]:
                     status=outcome.state,
                     audit_id=str(outcome.attempt.physical_id),
                 )
+            )
+    sources = {
+        (a.source.work_id, _safe_url(str(a.snapshot.source_url))): a for a in state.assignments
+    }
+    for index, row in enumerate(result):
+        assignment = sources.get((row.work_id, row.url))
+        if assignment:
+            mapping = getattr(assignment.snapshot, "mapping", None)
+            document = getattr(mapping, "document", None)
+            target = metadata(row.url)
+            result[index] = row.model_copy(
+                update={
+                    "author": getattr(mapping, "author", None)
+                    or (target.first_author if target else None),
+                    "access": document.access if document else None,
+                }
             )
     order = {"analyzed": 0, "promising": 1, "trail": 2}
     return tuple(sorted(result, key=lambda row: order[row.section]))

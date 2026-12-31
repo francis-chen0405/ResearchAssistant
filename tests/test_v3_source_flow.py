@@ -323,6 +323,12 @@ def test_page_capture_analysis_and_replay(
             works = {a.source.source_id: a.source.work_id for a in submitted}
             assert [works[s] for s in first.source_ids] == [work_order[0], work_order[1]]
         assignment = owner.director.checkpoint().assignments[0]
+        assert assignment.retrieval
+        assert assignment.retrieval.inputs.query_ids == (search.action.action_id,)
+        assert assignment.retrieval.inputs.conceptual_query_ids == (
+            search.compiled.conceptual_query.artifact_id,
+        )
+        assert assignment.retrieval.inputs.terms == ("direct evidence",)
         target = Target(url=assignment.source.work_id.removeprefix("url:"))
         assert flow._existing_source(target) == assignment
         assert flow.process_page(search, page, capacity=count) == first
@@ -355,3 +361,199 @@ def test_page_capture_analysis_and_replay(
             assert flow.process_page(search, page, capacity=count) == first
             assert scout.sends == model.sends == 0
             assert len(captures) == count - int(mixed)
+
+
+def test_claim_fit_first_capture_reservation_and_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One affordable read. The selector recommends the denial for diversity."""
+    from uuid import UUID
+
+    from test_v3_coordinator import capacity
+    from test_v3_discovery_collection import collection_session
+
+    from researchassistant.agents import v3_selection
+    from researchassistant.contracts.research_selection import (
+        V2SourceSelectionModelOutput,
+        V2SourceSelectionRecommendation,
+    )
+    from researchassistant.contracts.v3_discovery import V3ScoutBatch, V3ScoutItem
+    from researchassistant.research import v3_source_flow
+    from researchassistant.research.v3_capacity import bounded_model_template
+    from researchassistant.storage.v3_rows import screening
+
+    denial = "The panel found that Exact Claim did not hold."
+    support = "The panel found that Exact Claim held."
+    records = [
+        {"url": f"https://example.org/{i}", "title": f"Panel report {i}", "description": text}
+        for i, text in enumerate((denial, support, None))
+    ]
+
+    class Scout(FakeScout):
+        def generate(self, request: LLMRequest) -> V3ScoutBatch:
+            self.sends += 1
+            assert request.requested_output_type is V3ScoutBatch
+            candidates = request.input_artifact.candidates
+            assert len(candidates) == 3
+            items = []
+            for candidate in candidates:
+                i = int(candidate.source_url.rsplit("/", 1)[1])
+                text = records[i]["description"]
+                assert not text or text in candidate.snippet
+                items.append(
+                    V3ScoutItem(
+                        item_id=candidate.item_id,
+                        decision=ScoutDecision.RETRIEVE if text else ScoutDecision.MAYBE,
+                        rationale=("Panel denial", "Panel confirmation", "Title only")[i],
+                        estimate=("contrary", "likely_direct_support", "unclear")[i],
+                        reference_field="snippet" if text else None,
+                        reference_text=text,
+                    )
+                )
+            return V3ScoutBatch(run_id=request.run_id, items=tuple(items))
+
+    class Selector(FakeScout):
+        def generate(self, request: LLMRequest) -> V2SourceSelectionModelOutput:
+            self.sends += 1
+            assert support in request.rendered_prompt and denial in request.rendered_prompt
+            opposite = next(
+                c for c in request.input_artifact.candidates if c.source_url.endswith("/0")
+            )
+            return V2SourceSelectionModelOutput(
+                recommendations=(
+                    V2SourceSelectionRecommendation(
+                        source_id=opposite.item_id, rationale="Diversity"
+                    ),
+                )
+            )
+
+    class StopBeforeTransport(Exception):
+        pass
+
+    with collection_session(tmp_path / "fit.db", uuid4(), claim_fit=True) as owner:
+        cap = capacity(owner.budget, 1)
+        template = bounded_model_template(
+            cap.scout.model_copy(update={"size": 3}), max_serialized_input_bytes=24000
+        )
+        search = (
+            owner.advance(cap.model_copy(update={"scout": template, "available": 3}))
+            .result()
+            .searches[0]
+        )
+        with httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200, json={"costDollars": {"total": 0.007}, "results": [*records, records[1]]}
+                )
+            ),
+            base_url="https://api.exa.ai",
+        ) as client:
+            page = owner.page(
+                search, ExaSearchAdapter(ExaConfig(api_key=SecretStr("fake")), client=client)
+            ).result()
+        scout, selector = Scout(owner.budget), Selector(owner.budget)
+        urls = {}
+
+        def quote(action: Action, index: int, request: ScrapeRequest) -> Work:
+            urls[index] = str(request.url)
+            return cap.capture.model_copy(
+                update={"owner": action.action_id, "index": index, "round_number": 1}
+            )
+
+        flow = SourceFlow(owner, scout, lambda: selector, None, quote)
+
+        def check_order(*args: object, **kwargs: object) -> tuple[UUID, ...]:
+            order = v3_selection.prioritize_frontier(*args, **kwargs)
+            by_id = {c.item_id: c.source_url for c in kwargs["candidates"]}
+            assert [by_id[key] for key in order] == [records[i]["url"] for i in (1, 2, 0)]
+            return order
+
+        monkeypatch.setattr(v3_source_flow, "prioritize_frontier", check_order)
+
+        def first_slot(work: Work, work_id: str) -> Never:
+            assert urls[work.index] == records[1]["url"]
+            raise StopBeforeTransport
+
+        monkeypatch.setattr(
+            v3_selection, "frontier_capacity", lambda b, groups: min(1, len(groups))
+        )
+        monkeypatch.setattr(flow, "_reserve_capture", first_slot)
+        for _ in range(2):
+            with pytest.raises(StopBeforeTransport):
+                flow.process_page(search, page, capacity=3)
+        assert scout.sends == selector.sends == 1
+        assert sorted(screening(owner.director.checkpoint()).values()) == [
+            "maybe",
+            "retrieve",
+            "retrieve",
+        ]
+
+
+@pytest.mark.parametrize("tie", [False, True])
+def test_after_early_selector_only_skips_an_invariant_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tie: bool
+) -> None:
+    from test_v3_budget import pair
+    from test_v3_discovery_collection import collection_session
+
+    from researchassistant.agents import v3_selection
+    from researchassistant.contracts.research_discovery import ScoutCandidate
+    from researchassistant.contracts.research_selection import (
+        V2SourceSelectionModelOutput,
+        V2SourceSelectionRecommendation,
+    )
+    from researchassistant.contracts.v3_discovery import V3ScoutItem
+
+    with collection_session(tmp_path / "remaining.db", uuid4(), claim_fit=True) as owner:
+        budget = owner.budget
+        candidates = tuple(
+            ScoutCandidate(
+                item_id=uuid4(),
+                direction="support",
+                source_url=f"https://example.org/{i}",
+                snippet="The panel found the effect.",
+            )
+            for i in range(2)
+        )
+        assessments = {
+            c.item_id: V3ScoutItem(
+                item_id=c.item_id,
+                decision="retrieve",
+                rationale="Panel evidence",
+                estimate="likely_direct_support" if i == 0 or tie else "contrary",
+                reference_field="snippet",
+                reference_text=c.snippet,
+            )
+            for i, c in enumerate(candidates)
+        }
+
+        class Selector(FakeScout):
+            def generate(self, request: LLMRequest) -> V2SourceSelectionModelOutput:
+                self.sends += 1
+                return V2SourceSelectionModelOutput(
+                    recommendations=(
+                        V2SourceSelectionRecommendation(
+                            source_id=candidates[1].item_id, rationale="Stronger"
+                        ),
+                    )
+                )
+
+        selector = Selector(budget)
+        monkeypatch.setattr(
+            v3_selection, "frontier_capacity", lambda b, groups: min(1, len(groups))
+        )
+        args = dict(
+            action_id=uuid4(),
+            round_number=1,
+            candidates=candidates,
+            assessments=assessments,
+            steps=tuple(pair(budget) for _ in candidates),
+            gaps=(),
+            provider=selector,
+            limit=1,
+            after_early=True,
+        )
+        order = v3_selection.prioritize_frontier(budget, **args)
+        assert order[0] == candidates[int(tie)].item_id
+        assert v3_selection.prioritize_frontier(budget, **args) == order
+        assert selector.sends == int(tie)

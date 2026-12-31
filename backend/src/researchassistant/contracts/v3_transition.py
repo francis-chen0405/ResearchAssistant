@@ -12,6 +12,7 @@ from researchassistant.contracts.discovery_v2 import (
 from researchassistant.contracts.model_contracts import DiscoveryProvider
 from researchassistant.contracts.query_planning import V2QueryConcepts
 from researchassistant.contracts.research_directions import ResearchDirection
+from researchassistant.contracts.research_planning import V2ScopeInterpretation
 from researchassistant.contracts.v3_actions import Action
 from researchassistant.contracts.v3_common import (
     Digest,
@@ -41,7 +42,13 @@ StopReason = Literal[
 
 
 class SearchBrief(V3Model):
-    version: Literal["researchassistant-search-v1"] = "researchassistant-search-v1"
+    version: Literal["researchassistant-search-v1", "researchassistant-search-v2"] = (
+        "researchassistant-search-v1"
+    )
+    scope_interpretations: tuple[V2ScopeInterpretation, ...] = Field(
+        default=(), max_length=4, exclude_if=lambda v: not v
+    )
+    confirmed_empty: tuple[str, ...] = Field(default=(), max_length=24, exclude_if=lambda v: not v)
     view: DirectorView
     gap_ids: tuple[Digest, ...]
     priorities: tuple[Objective, ...]

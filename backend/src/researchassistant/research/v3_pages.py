@@ -231,7 +231,7 @@ class _Observer:
             request.provider is not DiscoveryProvider.PUBMED or request_kind == "metadata"
         )
 
-        def parse(result: httpx.Response) -> ExcerptReceipt:
+        def parse(result: httpx.Response, *, parser_version: str | None = None) -> ExcerptReceipt:
             return parse_excerpts(
                 request.provider.value,
                 result.content,
@@ -240,6 +240,14 @@ class _Observer:
                 depth=request.limit,
                 include_extras=bool(extras.get("contents") or extras.get("extra_snippets")),
                 provider_failed=not 200 <= result.status_code < 300,
+                preserve_highlights=(
+                    parser_version == "discovery-excerpts-v2"
+                    if parser_version is not None
+                    else any(
+                        s.name == "scout.claim_fit_v1" and s.value is True
+                        for s in self.budget.run.settings.ranking
+                    )
+                ),
             )
 
         if found:
@@ -276,7 +284,7 @@ class _Observer:
                 raise ValueError("retained page hash mismatch")
             response = httpx.Response(saved["status"], content=raw)
             if has_excerpts:
-                receipt = parse(response)
+                receipt = parse(response, parser_version=saved["parser_version"])
                 if (receipt.status, receipt.parser_version) != (
                     saved["parser_status"],
                     saved["parser_version"],

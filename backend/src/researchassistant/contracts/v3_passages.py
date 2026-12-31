@@ -1,6 +1,7 @@
 """Immutable passage policy receipts, independent of model transport."""
 
 from typing import Literal, Self
+from uuid import UUID
 
 from pydantic import Field, model_validator
 
@@ -9,6 +10,10 @@ from researchassistant.contracts.v3_retrieval import RetrievalMode
 
 
 class PassageQueries(V3Model):
+    query_ids: tuple[UUID, ...] = Field(default=(), max_length=24, exclude_if=lambda v: not v)
+    conceptual_query_ids: tuple[UUID, ...] = Field(
+        default=(), max_length=24, exclude_if=lambda v: not v
+    )
     terms: tuple[Text, ...] = Field(default=(), max_length=24)
     measurements: tuple[Text, ...] = Field(default=(), max_length=12)
     comparisons: tuple[Text, ...] = Field(default=(), max_length=12)
@@ -17,7 +22,11 @@ class PassageQueries(V3Model):
 
 
 def weighted_score(
-    semantic: float | None, keyword: float | None, gap: float | None, cues: float, section: float
+    semantic: float | None,
+    keyword: float | None,
+    gap: float | None,
+    cues: float,
+    section: float,
 ) -> float:
     families = ((30, semantic), (25, keyword), (20, gap), (15, cues), (10, section))
     return sum(w * s for w, s in families if s is not None) / sum(
@@ -36,7 +45,9 @@ class WindowScore(V3Model):
 
 
 class PassageReceipt(V3Model):
-    policy: Literal["researchassistant-v3-passages-v1"] = "researchassistant-v3-passages-v1"
+    policy: Literal["researchassistant-v3-passages-v1", "researchassistant-v3-passages-v2"] = (
+        "researchassistant-v3-passages-v1"
+    )
     inputs: PassageQueries
     status: RetrievalMode
     band: Literal["low", "normal", "high", "exceptional"]
@@ -49,9 +60,12 @@ class PassageReceipt(V3Model):
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
-        lower, upper = {"low": (1, 2), "normal": (3, 5), "high": (6, 8), "exceptional": (9, 12)}[
-            self.band
-        ]
+        lower, upper = {
+            "low": (1, 2),
+            "normal": (3, 5),
+            "high": (6, 8),
+            "exceptional": (9, 12),
+        }[self.band]
         preview = self.inputs.preview
         if (
             not lower <= self.slots <= upper

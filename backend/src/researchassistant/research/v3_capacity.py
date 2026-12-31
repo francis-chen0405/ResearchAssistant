@@ -9,7 +9,7 @@ from uuid import uuid5
 
 from researchassistant.agents.v3_analysis import analyst_template
 from researchassistant.agents.v3_passages import extraction_request
-from researchassistant.agents.v3_search import Capacity, providers
+from researchassistant.agents.v3_search import Capacity, providers, round_plan_id
 from researchassistant.contracts.v3_actions import SourceRef
 from researchassistant.contracts.v3_common import digest
 from researchassistant.contracts.v3_director import (
@@ -44,7 +44,12 @@ def scout_minimum(budget: RunBudget, checkpoint: Checkpoint, round_number: int) 
     """
     from researchassistant.agents.v2_discovery import _scout_request
     from researchassistant.agents.v3_discovery import scout_request
+    from researchassistant.contracts.query_compiler import V3_QUERY_COMPILER_ID
     from researchassistant.contracts.research_discovery import ScoutCandidate
+    from researchassistant.contracts.v3_discovery import (
+        ContextualScoutRequest,
+        QueryContext,
+    )
 
     if checkpoint.identity != budget.run:
         raise ValueError("checkpoint belongs to a different run")
@@ -69,6 +74,21 @@ def scout_minimum(budget: RunBudget, checkpoint: Checkpoint, round_number: int) 
         budget.run.raw_claim,
         tuple(char * 500 for _ in range(6)),
     )
+    if budget.run.settings.compiler.version == V3_QUERY_COMPILER_ID:
+        # One candidate has one originating query. Price its full serialized context
+        # under the existing template checks, before any protected work is reserved.
+        context = QueryContext(
+            query_id=candidate.item_id,
+            conceptual_query_id=candidate.item_id,
+            terms=(char * 80,) * 8,
+            comparisons=(char * 80,) * 4,
+            measurements=(char * 80,) * 4,
+        )
+        data = ContextualScoutRequest(
+            **data.model_dump(),
+            query_context=(context,),
+            candidate_queries=((candidate.item_id, context.query_id),),
+        )
     try:
         return budget.model_work(
             scout_request(budget, data),
@@ -294,7 +314,7 @@ def authorized_path_hold(cp: Checkpoint, n: int) -> BudgetHold | None:
     )
     if intent is None:
         return None
-    final_id = uuid5(cp.identity.run_id, f"round/{n}")
+    final_id = round_plan_id(cp, n, auth)
     provisional_id = uuid5(owner, "minimum")
     for hold in cp.budget.holds:
         if hold.run != cp.identity.ref or hold.plan_id not in {

@@ -6,12 +6,12 @@ from decimal import Decimal
 from typing import Protocol
 from uuid import uuid5
 
-from researchassistant.contracts.research_discovery import ScoutBatch
 from researchassistant.contracts.scraping import MappedResponse, ScrapeRequest
 from researchassistant.contracts.v3_actions import Action
 from researchassistant.contracts.v3_capture import (
     FALLBACK_CODES,
     UNUSABLE_CAPTURE_CODES,
+    CaptureDiagnostic,
     CaptureFailure,
     CaptureInput,
     CaptureReceipt,
@@ -21,6 +21,7 @@ from researchassistant.contracts.v3_capture import (
     mapped_id,
 )
 from researchassistant.contracts.v3_common import fingerprint
+from researchassistant.contracts.v3_discovery import read_scout_batch
 from researchassistant.contracts.v3_pursuit import Target
 from researchassistant.evidence.v3_content import redirect_reason, unusable_reason
 from researchassistant.providers.acquisition import (
@@ -261,11 +262,29 @@ def _dispatch_capture(
                     cost_usd=cost,
                     result_json=UnusableCapture(request=inputs, code=exc.code).model_dump_json(),
                 )
-            detail = (
-                CaptureFailure(request=inputs, code=exc.code).model_dump_json()
-                if work.number == 1 and exc.code in FALLBACK_CODES
-                else exc.code
-            )
+            detail = exc.code
+            if work.number == 1 and exc.code in FALLBACK_CODES:
+                detail = CaptureFailure(request=inputs, code=exc.code).model_dump_json()
+            elif exc.code in {
+                "inaccessible",
+                "connection_failure",
+                "timeout",
+                "rate_limit",
+                "transient_outage",
+                "authentication_failure",
+                "paywalled",
+                "challenge_blocked",
+                "extraction_failure",
+                "unsupported_content",
+            }:
+                mapping_failed = exc.code == "extraction_failure" or (
+                    exc.code == "unsupported_content" and exc.verified_preflight is not None
+                )
+                detail = CaptureDiagnostic(
+                    request=inputs,
+                    reason="text_mapping_failed" if mapping_failed else "access_failed",
+                    provider_code=exc.code,
+                ).model_dump_json()
             return ServiceResult(state="failed", cost_usd=cost, result_json=detail)
         if bound.provider == "openalex_content":
             # A completed content download has the documented fixed unit price.
@@ -390,7 +409,7 @@ def require_capture_eligible(state: Checkpoint, action: Action) -> None:
                 or not finish.result_json
             ):
                 continue
-            result = ScoutBatch.model_validate_json(finish.result_json)
+            result = read_scout_batch(finish.result_json)
             approved = (
                 result.run_id == state.identity.run_id
                 and len(result.items) == 1

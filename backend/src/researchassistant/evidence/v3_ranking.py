@@ -162,6 +162,8 @@ def rank_evidence(
     directions: ResearchDirections,
     snapshots: Mapping[UUID, SourceSnapshot],
     lineage: tuple[StudyLineageNotice, ...],
+    *,
+    contextual: bool = False,
 ) -> tuple[RecommendationOrder, tuple[Ranking, ...]]:
     works: dict[str, list[VerifiedFinding]] = defaultdict(list)
     families = {}
@@ -263,7 +265,7 @@ def rank_evidence(
         for sid in ids:
             if studies.get(sid):
                 notes.add(f"Registered trial {studies[sid]}.")
-        if any(
+        if not contextual and any(
             r.item.assessment.review and r.item.assessment.review.basis == "attributed"
             for r in rows
         ):
@@ -290,5 +292,9 @@ def rank_evidence(
             )
         )
     return RecommendationOrder(
-        policy="researchassistant-v3-ranking-v2", combined=tuple(combined), limitations=limitations
+        policy="researchassistant-v3-ranking-v3"
+        if contextual
+        else "researchassistant-v3-ranking-v2",
+        combined=tuple(combined),
+        limitations=limitations,
     ), tuple(ranks)

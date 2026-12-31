@@ -171,3 +171,66 @@ def test_exa_publication_highlights_and_metadata_fallback(monkeypatch: pytest.Mo
     monkeypatch.setattr(exa, "scoped_optional_fields", lambda _: {})
     adapter.search(request)
     assert sent[1]["category"] == "publication" and "contents" not in sent[1]
+
+
+def test_complementary_discovery_passages_keep_qualifications_and_unknown_boundaries() -> None:
+    from researchassistant.providers.v3_excerpts import complementary_excerpts
+
+    passages = complementary_excerpts(
+        [
+            "The intervention improved outcomes.",
+            "The authors found the intervention did not improve outcomes, except in adults.",
+            "The authors found the intervention did not improve outcomes, except in adults.",
+            "The trial was small and the findings remain uncertain.",
+        ],
+        max_chars=300,
+    )
+    assert [p.text for p in passages] == [
+        "The intervention improved outcomes.",
+        "The authors found the intervention did not improve outcomes, except in adults.",
+        "The trial was small and the findings remain uncertain.",
+    ]
+    assert all(p.boundary == "unknown" for p in passages)
+
+
+def test_complementary_discovery_passages_do_not_cut_or_splice() -> None:
+    from researchassistant.providers.v3_excerpts import complementary_excerpts
+
+    passages = complementary_excerpts(
+        [
+            "Improved outcomes",
+            "The authors reported improved outcomes only in adults.",
+            "A" * 100,
+            "Small study.",
+        ],
+        max_passages=3,
+        max_chars=70,
+    )
+    assert [p.text for p in passages] == [
+        "The authors reported improved outcomes only in adults.",
+        "Small study.",
+    ]
+    assert complementary_excerpts(["partial text..."], max_chars=3) == ()
+    assert complementary_excerpts(["🚲" * 501]) == ()
+    with pytest.raises(ValueError):
+        complementary_excerpts(["text"], max_chars=-1)
+
+
+def test_parsed_provider_clipping_is_never_presented_as_complete() -> None:
+    from researchassistant.providers.v3_excerpts import complementary_excerpts
+
+    record = parse("exa", {"results": [{"url": "u", "highlights": ["a" * 600]}]}).records[0]
+    passage = complementary_excerpts(record.extras)[0]
+    assert len(passage.text) == 500
+    assert passage.boundary == "unknown"
+
+
+def test_exa_highlight_boundaries_are_versioned_for_claim_fit() -> None:
+    body = {
+        "results": [{"url": "u", "highlights": ["First finding.", "Second finding.", "x" * 600]}]
+    }
+    legacy = parse("exa", body)
+    separated = parse("exa", body, preserve_highlights=True)
+    assert legacy.records[0].extras == ("First finding. Second finding. " + "x" * 469,)
+    assert separated.parser_version == "discovery-excerpts-v2"
+    assert separated.records[0].extras == ("First finding.", "Second finding.", "x" * 500)

@@ -1,9 +1,9 @@
 """Frozen discovery ranking. Excerpt digests permit replay without persisting text."""
 
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import Field, TypeAdapter, model_validator
 
 from researchassistant.contracts.discovery_v2 import V3CompiledQueryAction
 from researchassistant.contracts.metadata_ranking import (
@@ -12,11 +12,81 @@ from researchassistant.contracts.metadata_ranking import (
 )
 from researchassistant.contracts.model_contracts import DiscoveryProvider
 from researchassistant.contracts.research_directions import ResearchDirection
+from researchassistant.contracts.research_discovery import (
+    ScoutBatch,
+    ScoutItem,
+    V2ClaimScoutRequest,
+)
 from researchassistant.contracts.search import SearchResult
 from researchassistant.contracts.v3_common import Digest, Round, V3Model, V3RunRef
 from researchassistant.contracts.v3_excerpts import ExcerptReceipt
 from researchassistant.contracts.v3_pursuit import Target
 from researchassistant.contracts.v3_retrieval import RetrievalMode
+
+
+class V3ScoutItem(ScoutItem):
+    """Unverified claim fit inferred from discovery metadata, not source evidence."""
+
+    estimate: Literal[
+        "likely_direct_support", "narrower_support", "unclear", "contrary", "unrelated"
+    ]
+    reference_field: Literal["title", "snippet", "abstract", "source_type"] | None
+    reference_text: Annotated[str, Field(min_length=1, max_length=240)] | None
+
+    @model_validator(mode="after")
+    def reference_pair(self) -> Self:
+        if (self.reference_field is None) != (self.reference_text is None):
+            raise ValueError("Scout reference requires both field and text")
+        if self.estimate != "unclear" and self.reference_text is None:
+            raise ValueError("Scout estimate requires a metadata reference")
+        return self
+
+
+class V3ScoutBatch(ScoutBatch):
+    items: tuple[V3ScoutItem, ...] = Field(min_length=1, max_length=30)
+
+
+_SCOUT_READER = TypeAdapter(V3ScoutBatch | ScoutBatch)
+
+
+def read_scout_batch(raw: str) -> ScoutBatch:
+    """Read either frozen historical decisions or current claim-fit decisions."""
+    return _SCOUT_READER.validate_json(raw)
+
+
+class QueryContext(V3Model):
+    """Bounded generated search guidance, never source evidence."""
+
+    query_id: UUID
+    conceptual_query_id: UUID
+    terms: tuple[Annotated[str, Field(min_length=1, max_length=80)], ...] = Field(max_length=8)
+    comparisons: tuple[Annotated[str, Field(min_length=1, max_length=80)], ...] = Field(
+        max_length=4
+    )
+    measurements: tuple[Annotated[str, Field(min_length=1, max_length=80)], ...] = Field(
+        max_length=4
+    )
+
+
+class ContextualScoutRequest(V2ClaimScoutRequest):
+    """V3 generated context kept separate from provider metadata."""
+
+    context_version: Literal["v3-scout-context-v1"] = "v3-scout-context-v1"
+    query_context: tuple[QueryContext, ...] = Field(max_length=10)
+    candidate_queries: tuple[tuple[UUID, UUID], ...] = Field(
+        default=(), max_length=10, exclude_if=lambda value: not value
+    )
+
+    @model_validator(mode="after")
+    def valid_candidate_queries(self) -> Self:
+        pairs = dict(self.candidate_queries)
+        if (
+            len(pairs) != len(self.candidate_queries)
+            or not set(pairs) <= {candidate.item_id for candidate in self.candidates}
+            or not set(pairs.values()) <= {context.query_id for context in self.query_context}
+        ):
+            raise ValueError("invalid Scout candidate query mapping")
+        return self
 
 
 class DiscoveryWindow(V3Model):
@@ -126,6 +196,9 @@ class DiscoveryPlan(V3Model):
     targets: tuple[tuple[UUID, Target], ...] = Field(
         default=(), max_length=300, exclude_if=lambda v: not v
     )
+    query_context: tuple[tuple[UUID, QueryContext], ...] = Field(
+        default=(), max_length=300, exclude_if=lambda v: not v
+    )
     metadata: tuple[MetadataRank, ...] = Field(max_length=300)
     ranks: tuple[MetadataRank, ...] = Field(max_length=300)
     votes: tuple[ExcerptVote, ...] = Field(max_length=300)
@@ -140,7 +213,9 @@ class DiscoveryPlan(V3Model):
         votes = {v.item_id: v for v in self.votes}
         ordered = [i for batch in self.batches for i in batch]
         if (
-            len(dict(self.targets)) != len(self.targets)
+            len(dict(self.query_context)) != len(self.query_context)
+            or not set(dict(self.query_context)) <= items.keys()
+            or len(dict(self.targets)) != len(self.targets)
             or not set(dict(self.targets)) <= items.keys()
             or any(not t.aliases for _, t in self.targets)
             or len(items) != len(self.metadata)

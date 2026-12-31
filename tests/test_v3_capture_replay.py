@@ -21,7 +21,7 @@ from researchassistant.contracts.scraping import ScrapeRequest
 from researchassistant.contracts.v3_actions import Assignment, SourceRef, mapped_passages
 from researchassistant.contracts.v3_capture import MappedSnapshot, UnusableCapture
 from researchassistant.contracts.v3_common import fingerprint
-from researchassistant.contracts.v3_discovery import DiscoveryPlan, ExcerptVote
+from researchassistant.contracts.v3_discovery import DiscoveryPlan, ExcerptVote, QueryContext
 from researchassistant.contracts.v3_pursuit import Target
 from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
 from researchassistant.providers.config import CaptureConfig
@@ -35,6 +35,8 @@ from researchassistant.storage.v3_transactions import append, read_checkpoint
 @pytest.mark.parametrize(
     "html,reason",
     [
+        ("inaccessible", "access_failed"),
+        ("extraction_failure", "text_mapping_failed"),
         ("<h1>Just a moment...</h1><p>Checking your browser</p>", "unusable_browser_check"),
         ("<h1>Login required</h1><p>Sign in to continue</p>", "unusable_login"),
         ("<h1>Disclosure</h1><p>All rights reserved</p>", "unusable_navigation"),
@@ -44,7 +46,7 @@ from researchassistant.storage.v3_transactions import append, read_checkpoint
     ],
 )
 def test_capture_rejects_shells_but_keeps_short_abstract(
-    tmp_path: Path, html: str, reason: str | None
+    tmp_path: Path, html: str, reason: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "content.sqlite"
     adapter = WigoloAcquisitionAdapter(
@@ -56,6 +58,13 @@ def test_capture_rejects_shells_but_keeps_short_abstract(
         ),
         host_resolver=lambda _: ("93.184.216.34",),
     )
+    if html in {"inaccessible", "extraction_failure"}:
+        from researchassistant.providers.scraper import ScraperProviderError
+
+        def fail(*args: object, **kwargs: object) -> None:
+            raise ScraperProviderError(html, "synthetic capture failure")
+
+        monkeypatch.setattr(adapter, "capture", fail)
     request = ScrapeRequest(url="https://example.org/study", timeout_seconds=10)
     with owner(path) as b:
         history, _, _ = sample(b.run)
@@ -73,7 +82,8 @@ def test_capture_rejects_shells_but_keeps_short_abstract(
         result = capture_source(b, work, adapter, request)
         if reason:
             assert result.state == "failed" and result.capture is None
-            assert UnusableCapture.model_validate_json(result.result_json).code == reason
+            if reason.startswith("unusable_"):
+                assert UnusableCapture.model_validate_json(result.result_json).code == reason
             assert capture_diagnostics(read_checkpoint(path, b.run.run_id))[request.url] == reason
         else:
             assert (
@@ -85,8 +95,9 @@ def test_capture_rejects_shells_but_keeps_short_abstract(
 
 
 @pytest.mark.parametrize("foreign_source", [False, True])
+@pytest.mark.parametrize("origin", ["collection", "query", "foreign"])
 def test_no_passage_releases_only_unused_source_holds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, foreign_source: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, foreign_source: bool, origin: str
 ) -> None:
     path = tmp_path / "no-passage.sqlite"
     adapter = WigoloAcquisitionAdapter(
@@ -110,6 +121,9 @@ def test_no_passage_releases_only_unused_source_holds(
         template = service("capture")
         inputs = adapter.capture_input(request, b.run.raw_claim)
         action = history.actions[0]
+        actual_action = action.model_copy(update={"action_id": uuid4()})
+        if origin != "collection":
+            append(path, b.run, actual_action, NOW)
         target = Target(url=request.url, title="Study")
         item = _item(0)
         rank = rank_metadata(
@@ -122,6 +136,18 @@ def test_no_passage_releases_only_unused_source_holds(
             input_sha256=fingerprint(action),
             status=None,
             targets=((item.item_id, target),),
+            query_context=(
+                (
+                    item.item_id,
+                    QueryContext(
+                        query_id=actual_action.action_id if origin == "query" else action.action_id,
+                        conceptual_query_id=uuid4(),
+                        terms=(),
+                        comparisons=(),
+                        measurements=(),
+                    ),
+                ),
+            ),
             metadata=(rank,),
             ranks=(rank,),
             votes=(
@@ -138,9 +164,10 @@ def test_no_passage_releases_only_unused_source_holds(
             gap_ids=(),
         )
         append(path, b.run, discovery, NOW)
+        capture_action = action if origin == "collection" else actual_action
         work = template.model_copy(
             update={
-                "owner": action.action_id,
+                "owner": capture_action.action_id,
                 "bound": template.bound.model_copy(update={"request_sha256": fingerprint(inputs)}),
             }
         )
@@ -166,10 +193,10 @@ def test_no_passage_releases_only_unused_source_holds(
             lambda *_: SimpleNamespace(windows=()),
         )
         with pytest.raises(NoUsefulPassage):
-            prepare_source(b, source, (action.action_id,), analyst)
+            prepare_source(b, source, (capture_action.action_id,), analyst)
         flow = object.__new__(SourceFlow)
         flow.owner = SimpleNamespace(budget=b)
-        if foreign_source:
+        if foreign_source or origin == "foreign":
             with pytest.raises(ValueError, match="downstream source differs"):
                 flow._release_no_passage(work, result)
             assert read_checkpoint(path, b.run.run_id).budget.holds

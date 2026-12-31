@@ -21,6 +21,17 @@ class DiscoveryExcerpt(V3Model):
     extras: Annotated[tuple[BoundedText, ...], Field(max_length=5)]
 
 
+class DiscoveryPassage(V3Model):
+    """A discovery lead, whose source boundaries cannot be verified here.
+
+    This is not a captured source passage and must never be admitted as evidence.
+    Provider responses may already be clipped even when their text ends in punctuation.
+    """
+
+    text: BoundedText
+    boundary: Literal["unknown"] = "unknown"
+
+
 class ExcerptReceipt(V3Model):
     provider: Provider
     query: Annotated[str, Field(min_length=1, max_length=16000)]
@@ -30,7 +41,9 @@ class ExcerptReceipt(V3Model):
     status: ExcerptStatus
     records: Annotated[tuple[DiscoveryExcerpt, ...], Field(max_length=1000)]
     raw_base64: Annotated[str, Field(max_length=13333336)] | None = None
-    parser_version: Literal["discovery-excerpts-v1"] = "discovery-excerpts-v1"
+    parser_version: Literal["discovery-excerpts-v1", "discovery-excerpts-v2"] = (
+        "discovery-excerpts-v1"
+    )
 
     @model_validator(mode="after")
     def validate_receipt(self) -> Self:

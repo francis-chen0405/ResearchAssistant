@@ -250,12 +250,18 @@ def run(tmp_path: Path) -> dict[str, object]:
         calls[kind] += 1
         if kind == "V2InitialPlannerConceptsOutput":
             answer = dict(
+                scope_interpretations=[
+                    dict(
+                        description="A study measuring course completion in the regional program",
+                        impact="Reported completion may differ from the program's causal effect",
+                    )
+                ],
                 queries=[
                     concepts(lane["strategy"].replace("_", " ")).model_dump(mode="json")
                     for lane in data["search_lanes"]
-                ]
+                ],
             )
-        elif kind == "ScoutBatch":
+        elif kind in {"ScoutBatch", "V3ScoutBatch"}:
             answer = dict(
                 run_id=data["run_id"],
                 items=[
@@ -263,6 +269,11 @@ def run(tmp_path: Path) -> dict[str, object]:
                         item_id=c["item_id"],
                         decision="retrieve",
                         rationale="Relevant fixture",
+                    )
+                    | (
+                        dict(estimate="unclear", reference_field=None, reference_text=None)
+                        if kind == "V3ScoutBatch"
+                        else {}
                     )
                     for c in data["candidates"]
                 ],

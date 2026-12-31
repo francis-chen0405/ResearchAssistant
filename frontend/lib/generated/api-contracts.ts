@@ -425,7 +425,7 @@ export type ApiSchemas = {
   "Review": {
     "claim_fit": number;
     "methodology": Array<string>;
-    "basis": "outcome" | "attributed" | "unrelated" | "bibliography" | "hypothesis" | "discovery" | "missing";
+    "basis": "outcome" | "attributed" | "expert" | "unrelated" | "bibliography" | "hypothesis" | "discovery" | "missing";
   };
   "RunLocator": {
     "db_path": string;
@@ -1760,6 +1760,8 @@ export type ApiSchemas = {
     "page": (number | null);
     "section": (string | null);
     "table_labels": Array<[number, number, string]>;
+    "before"?: string;
+    "after"?: string;
   };
   "V3Rank": {
     "direction": string;
@@ -1792,6 +1794,8 @@ export type ApiSchemas = {
     "work_id": string;
     "title"?: (string | null);
     "publisher"?: (string | null);
+    "author"?: (string | null);
+    "access"?: (string | null);
     "date"?: (string | null);
     "url"?: (string | null);
     "status": string;

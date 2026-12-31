@@ -43,13 +43,15 @@ from researchassistant.storage.v3_transactions import read_checkpoint
 
 
 @pytest.mark.parametrize(
-    "expansion,stop,multi,via_cli,via_api",
+    "expansion,stop,multi,via_cli,via_api,review",
     [
-        (False, True, False, False, False),
-        (True, False, False, False, False),
-        (True, True, True, False, False),
-        (False, True, True, True, False),
-        pytest.param(False, True, True, False, True, id="desktop-api"),
+        (False, True, False, False, False, "passed"),
+        (True, False, False, False, False, "passed"),
+        (True, True, True, False, False, "passed"),
+        (False, True, True, True, False, "passed"),
+        pytest.param(False, True, False, False, False, "failed", id="failed-review"),
+        pytest.param(False, True, False, False, False, "unknown", id="unknown-review"),
+        pytest.param(False, True, True, False, True, "passed", id="desktop-api"),
     ],
 )
 def test_factory_to_offline_release(
@@ -60,6 +62,7 @@ def test_factory_to_offline_release(
     multi: bool,
     via_cli: bool,
     via_api: bool,
+    review: str,
 ) -> None:
     linked = expansion and not stop
     stopped = Event()
@@ -91,16 +94,27 @@ def test_factory_to_offline_release(
         calls[kind] += 1
         if kind == "V2InitialPlannerConceptsOutput":
             answer = dict(
+                scope_interpretations=[
+                    dict(
+                        description="A study measuring the claimed effect across sites",
+                        impact="Baseline similarity alone does not show a measured effect",
+                    )
+                ],
                 queries=[
                     concepts(lane["strategy"].replace("_", " ")).model_dump(mode="json")
                     for lane in data["search_lanes"]
-                ]
+                ],
             )
-        elif kind == "ScoutBatch":
+        elif kind in {"ScoutBatch", "V3ScoutBatch"}:
             answer = dict(
                 run_id=data["run_id"],
                 items=[
                     dict(item_id=c["item_id"], decision="retrieve", rationale="Relevant fixture")
+                    | (
+                        dict(estimate="unclear", reference_field=None, reference_text=None)
+                        if kind == "V3ScoutBatch"
+                        else {}
+                    )
                     for c in data["candidates"]
                 ],
             )
@@ -167,13 +181,15 @@ def test_factory_to_offline_release(
                 else None,
             ).model_dump(mode="json")
         elif kind == "ReviewResponse":
+            if review == "unknown":
+                raise httpx.ReadTimeout("unconfirmed reviewer outcome")
             answer = dict(
                 draft_sha256=data["draft_sha256"],
                 statements=[
                     dict(statement_id=sid, failed=[], reason="Checked against the passages")
                     for sid in data["statement_ids"]
                 ],
-                global_failures=[],
+                global_failures=["causality"] if review == "failed" else [],
                 reason="Checked the complete draft",
             )
         else:
@@ -343,12 +359,37 @@ def test_factory_to_offline_release(
                 "--no-seed-expansion",
             ]
 
+            def fail(*args: object, **kwargs: object) -> None:
+                raise RuntimeError("fixture failure before dispatch")
+
+            failed_argv = argv.copy()
+            failed_argv[failed_argv.index("--db-path") + 1] = str(tmp_path / "failed.db")
+            failed_id = uuid4()
+            failed_argv[failed_argv.index("--run-id") + 1] = str(failed_id)
+            with monkeypatch.context() as patch:
+                patch.setattr(RoundCoordinator, "drive", fail)
+                assert (
+                    cli.main(failed_argv, identity_provider=lambda: "fixture")
+                    == cli.CLIExitCode.FAILED
+                )
+            from researchassistant.storage.store import read_run
+
+            assert read_run(str(tmp_path / "failed.db"), failed_id).status.value == "failed"
+            assert (
+                cli.main(failed_argv, identity_provider=lambda: "fixture") == cli.CLIExitCode.FAILED
+            )
+            assert not calls
+
+            class AbruptInterruption(BaseException):
+                """Simulate process interruption without recording a handled failure."""
+
             def interrupt(*args: object, **kwargs: object) -> None:
-                raise RuntimeError("fixture interruption before dispatch")
+                raise AbruptInterruption("fixture interruption before dispatch")
 
             with monkeypatch.context() as patch:
                 patch.setattr(RoundCoordinator, "drive", interrupt)
-                assert cli.main(argv, identity_provider=lambda: "fixture") == cli.CLIExitCode.FAILED
+                with pytest.raises(AbruptInterruption, match="before dispatch"):
+                    cli.main(argv, identity_provider=lambda: "fixture")
             assert not calls
             assert read_checkpoint(path, rid).identity.raw_claim == "Exact Claim"
             changed = argv.copy()
@@ -387,6 +428,21 @@ def test_factory_to_offline_release(
             if f.result_json and "v3-page-physical-v1" in f.result_json
         )
 
+        if review != "passed":
+            from researchassistant.storage.store import read_run
+            from researchassistant.storage.v3_projection import validated
+            from researchassistant.storage.v3_release import ReviewBlocked, compile_release
+
+            saved = read_checkpoint(path, rid)
+            assert not saved.release and validated(saved).evidence
+            assert read_run(str(path), rid).status.value == (
+                "failed" if review == "unknown" else "blocked"
+            )
+            assert bool(saved.budget.unresolved) == (review == "unknown")
+            assert calls["ReviewResponse"] == (1 if review == "unknown" else 2)
+            with pytest.raises(ReviewBlocked):
+                compile_release(saved)
+            return
         assert result.release is not None, (
             tuple(
                 (type(r).__name__, getattr(r, "reason", None), getattr(r, "outcome", None))
@@ -422,7 +478,7 @@ def test_factory_to_offline_release(
         assert calls["capture"] == len(result.completed_sources) == expected
         assert len(result.linked) == int(linked)
         assert calls["V2InitialPlannerConceptsOutput"] == 1
-        assert calls["ScoutBatch"] == expected
+        assert calls["V3ScoutBatch"] == expected and not calls["ScoutBatch"]
         assert calls["FindingsResponse"] == calls["AnalysisResponse"] == expected
         assert calls["Draft"] == calls["ReviewResponse"] == 1
         assert result.release.review_status == "passed"

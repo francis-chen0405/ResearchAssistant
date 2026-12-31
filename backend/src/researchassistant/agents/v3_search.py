@@ -16,6 +16,12 @@ from researchassistant.agents.v2_initial_planner import (
 )
 from researchassistant.agents.v3_director import Director, open_gaps, strategy_request
 from researchassistant.agents.v3_director_view import build_director_view
+from researchassistant.agents.v3_initial_planner import (
+    PlannerInput,
+    V3InitialPlan,
+    assemble_v3_initial_plan,
+    load_v3_initial_planner_prompt,
+)
 from researchassistant.agents.v3_strategy_attempt import strategy_attempt
 from researchassistant.contracts.discovery_v2 import (
     V2CompiledQueryAction,
@@ -26,6 +32,8 @@ from researchassistant.contracts.discovery_v2 import (
 )
 from researchassistant.contracts.model_contracts import DiscoveryProvider, SearchIntent
 from researchassistant.contracts.query_compiler import (
+    QUERY_COMPILER_ID,
+    V3_QUERY_COMPILER_ID,
     compile_query,
     conceptual_signature,
 )
@@ -39,6 +47,7 @@ from researchassistant.contracts.research_planning import (
     V2InitialPlannerInput,
     V2InitialPlannerOutput,
     V2InitialPlannerPolicy,
+    V2ScopeInterpretation,
 )
 from researchassistant.contracts.search import (
     SearchRequest,
@@ -54,6 +63,7 @@ from researchassistant.contracts.v3_common import (
 )
 from researchassistant.contracts.v3_director import Authorization
 from researchassistant.contracts.v3_transition import (
+    ActionDone,
     DiscoveryQuotaSkip,
     OpenRound,
     SearchAction,
@@ -176,14 +186,16 @@ def initial(
     if not enabled:
         raise Unavailable("capacity")
     directions = run.settings.directions
-    data = V2InitialPlannerInput(
+    lanes_input = V2InitialPlannerInput(
         run_id=run.run_id,
         raw_claim=run.raw_claim,
         directions=directions,
         discovery_providers=enabled,
         search_lanes=V2InitialPlannerPolicy().search_lanes(directions, enabled, expanded_web=True),
     )
-    prompt = load_initial_planner_prompt()
+    legacy = run.settings.compiler.version == QUERY_COMPILER_ID
+    data = lanes_input if legacy else PlannerInput.from_lanes(lanes_input)
+    prompt = load_initial_planner_prompt() if legacy else load_v3_initial_planner_prompt()
     stage = LLMStage.PLANNER
     request = LLMRequest(
         run_id=run.run_id,
@@ -196,7 +208,7 @@ def initial(
         model_alias=b.routing.preflight().for_stage(stage).logical_alias,
         generation=GenerationSettings(temperature=None),
     )
-    plan: V2InitialPlannerOutput | None = None
+    plan: V3InitialPlan | V2InitialPlannerOutput | None = None
 
     def validate(output: BaseModel) -> BaseModel:
         nonlocal plan
@@ -205,11 +217,19 @@ def initial(
         )
         # Check lane alignment and executable query uniqueness before settling
         # the model call, so a measured invalid answer can be retried once.
-        plan = _assemble_initial_plan(
+        if isinstance(data, V2InitialPlannerInput):
+            plan = _assemble_initial_plan(
+                planner_input=data,
+                response=response,
+                prompt_version=prompt.version,
+                planned_at=b.clock(),
+                query_modes={p: mode(b, p) for p in enabled},
+                discovery_policy=policy(cp),
+            )
+            return response
+        plan = assemble_v3_initial_plan(
             planner_input=data,
             response=response,
-            prompt_version=prompt.version,
-            planned_at=b.clock(),
             query_modes={p: mode(b, p) for p in enabled},
             discovery_policy=policy(cp),
         )
@@ -243,10 +263,14 @@ def initial(
     # Admission funds a prefix. Visit each provider/direction once before
     # repeating a strategy so a tight provider cap cannot starve later lanes.
     lanes: dict[tuple[DiscoveryProvider, ResearchDirection], list[V2CompiledQueryAction]] = {}
-    for search in plan.searches:
-        if compiled := search.compiled_query:
-            query = compiled.conceptual_query
-            lanes.setdefault((query.provider, query.direction), []).append(compiled)
+    compiled_searches = (
+        plan.searches
+        if isinstance(plan, V3InitialPlan)
+        else tuple(s.compiled_query for s in plan.searches if s.compiled_query)
+    )
+    for compiled in compiled_searches:
+        query = compiled.conceptual_query
+        lanes.setdefault((query.provider, query.direction), []).append(compiled)
     return tuple(
         lane[index]
         for index in range(max(map(len, lanes.values()), default=0))
@@ -385,6 +409,56 @@ def path_hold(
     return decision.hold
 
 
+def _planner_scope(cp: Checkpoint) -> tuple[V2ScopeInterpretation, ...]:
+    """Reuse the settled Planner response without another call or mutable state."""
+    planner_ids = {s.physical_id for s in cp.budget.starts if s.quote.work.stage == "planner"}
+    for finish in cp.budget.finishes:
+        if finish.physical_id in planner_ids and finish.state == "completed" and finish.result_json:
+            return V2InitialPlannerConceptsOutput.model_validate_json(
+                finish.result_json
+            ).scope_interpretations
+    return ()
+
+
+def _confirmed_empty(cp: Checkpoint) -> tuple[str, ...]:
+    """An empty source flow can also mean all returned candidates were screened out."""
+    done = {e.action_id for e in cp.rounds if isinstance(e, ActionDone) and e.outcome == "empty"}
+    pages = {p.owner: p for p in cp.pages if p.number == 1}
+    starts = {
+        s.physical_id: s.quote.work.owner
+        for s in cp.budget.starts
+        if s.quote.work.stage == "page" and s.quote.work.index == 0
+    }
+    completed = {
+        starts[f.physical_id]: f.usable_results
+        for f in cp.budget.finishes
+        if f.physical_id in starts and f.state == "completed"
+    }
+    # arXiv and PubMed ID searches have no excerpt count. In normalized mode
+    # successful pages always have a receipt, even if all candidates were skipped.
+    # Only the adapter's EMPTY_RESULTS can settle a completed search empty without one.
+    normalized = {s.name for s in cp.identity.settings.ranking if s.value is True}
+
+    def empty(key: UUID, provider: DiscoveryProvider) -> bool:
+        if key in pages:
+            return not pages[key].results
+        if key not in completed:
+            return False
+        return completed[key] == 0 or (
+            completed[key] is None
+            and provider in {DiscoveryProvider.ARXIV, DiscoveryProvider.PUBMED}
+            and f"discovery.{provider.value}.normalized_v1" in normalized
+        )
+
+    return tuple(
+        f"{s.compiled.conceptual_query.provider.value}: {s.compiled.query_text}"
+        for o in cp.rounds
+        if isinstance(o, OpenRound)
+        for s in o.searches
+        if (key := s.action.action_id) in done and empty(key, s.compiled.conceptual_query.provider)
+    )[-24:]
+
+
 def adaptive(
     d: Director,
     provider: LLMProvider,
@@ -426,7 +500,11 @@ def adaptive(
             if isinstance(o, OpenRound)
             for s in o.searches
         )
+        legacy = b.run.settings.compiler.version == QUERY_COMPILER_ID
         brief = SearchBrief(
+            version="researchassistant-search-v1" if legacy else "researchassistant-search-v2",
+            scope_interpretations=() if legacy else _planner_scope(cp),
+            confirmed_empty=() if legacy else _confirmed_empty(cp),
             view=view,
             gap_ids=tuple(g.gap_id for g in view.gaps),
             priorities=auth.decision.priorities,
@@ -439,8 +517,14 @@ def adaptive(
         journal.append(b.path, b.run, record, b.clock())
     if record.review_id != auth.review_id:
         raise Unavailable("stale")
+    legacy = record.brief.version == "researchassistant-search-v1"
     request = strategy_request(
-        b, owner, record.brief, SearchAnswer, LLMStage.SEARCH_AGENT, "v3_search_v1.md"
+        b,
+        owner,
+        record.brief,
+        SearchAnswer,
+        LLMStage.SEARCH_AGENT,
+        "v3_search_v1.md" if legacy else "v3_search_v2.md",
     )
     plan_id = uuid5(owner, "minimum")
     search = b.model_work(request, owner=owner, round_number=n)
@@ -516,6 +600,7 @@ def adaptive(
                     mode=query_mode,
                     requested_depth=query_policy.metadata_depth,
                     policy=query_policy,
+                    _compiler_version=QUERY_COMPILER_ID if legacy else V3_QUERY_COMPILER_ID,
                 )
             except IncompatibleRun:
                 raise
@@ -558,6 +643,18 @@ def adaptive(
     return tuple(compiled)
 
 
+def round_plan_id(cp: Checkpoint, number: int, auth: Authorization | None) -> UUID:
+    """A replacement decision must never claim the stale decision's page holds."""
+    if auth and any(
+        isinstance(event, SearchIntentRecord)
+        and event.brief.round_number == number
+        and event.review_id != auth.review_id
+        for event in cp.rounds
+    ):
+        return uuid5(auth.review_id, f"round/{number}")
+    return uuid5(cp.identity.run_id, f"round/{number}")
+
+
 def transition(
     d: Director, provider: LLMProvider, capacity: Capacity, auth: Authorization | None
 ) -> OpenRound:
@@ -589,8 +686,8 @@ def transition(
     if n == 1 and auth:
         raise ValueError("initial plan cannot consume a Director decision")
     plans = adaptive(d, provider, auth, cp, capacity) if auth else initial(b, provider, cp)
-    plan_id = uuid5(b.run.run_id, f"round/{n}")
     cp = d.checkpoint()
+    plan_id = round_plan_id(cp, n, auth)
     prior = [s.compiled for o in opened for s in o.searches]
 
     joint = _joint_discovery(cp)

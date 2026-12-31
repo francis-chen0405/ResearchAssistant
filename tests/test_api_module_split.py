@@ -27,7 +27,9 @@ from researchassistant.api.application_services import result_reads
 from researchassistant.api.constants import API_VERSION
 from researchassistant.api.http_contracts import ResearchStartInput
 from researchassistant.contracts.models import ValidationError
+from researchassistant.contracts.v3_evidence import Assessment, Axes, Review
 from researchassistant.storage.store import ReadOnlyStore, insert_v2_artifact
+from researchassistant.storage.v3_rows import V3AuditFinding
 
 
 def test_firecrawl_start_budget_defaults_to_zero_and_enforces_bounds() -> None:
@@ -145,6 +147,18 @@ def test_routes_schemas_and_offline_responses_match_before_split(
     normalize_approved_additive_fields(
         after["openapi"]["components"]["schemas"], reference_root="components/schemas"
     )
+    # The V3 audit row brings its own assessment schemas into OpenAPI. Verify
+    # each complete component before excluding the V3 projection from the older
+    # pre-split inventory. FastAPI omits explicit null defaults in OpenAPI.
+    for model in (V3AuditFinding, Assessment, Axes, Review):
+        expected_schema = model.model_json_schema(
+            mode="serialization", ref_template="#/components/schemas/{model}"
+        )
+        expected_schema.pop("$defs", None)
+        if model is Assessment:
+            for field in ("review", "verification"):
+                assert expected_schema["properties"][field].pop("default") is None
+        assert schemas.pop(model.__name__) == expected_schema
     # V3 adds a separate read-only projection while legacy responses stay unchanged.
     v3_field = schemas["LiveRunSnapshot"]["properties"].pop("v3_metrics")
     assert v3_field == {"anyOf": [{"$ref": "#/components/schemas/V3Metrics"}, {"type": "null"}]}

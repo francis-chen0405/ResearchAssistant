@@ -8,6 +8,7 @@ from researchassistant.contracts.discovery_v2 import (
     V2ConceptGroup,
     V2ConceptualQuery,
     V2DiscoveryPolicy,
+    V3ConceptualQuery,
     discovery_id,
 )
 from researchassistant.contracts.model_contracts import DiscoveryProvider
@@ -251,3 +252,97 @@ def test_camera_placement_query_reaches_web_provider_unquoted(provider: Discover
     assert next(item.value for item in action.parameters if item.name == "q") == (
         "automated license plate reader camera placement neighborhood poverty"
     )
+
+
+def _v3_query(
+    provider: DiscoveryProvider, concepts: tuple[tuple[str, tuple[str, ...]], ...]
+) -> V3ConceptualQuery:
+
+    base = _query(provider, concepts)
+    return V3ConceptualQuery(
+        **{
+            **base.model_dump(),
+            "artifact_id": discovery_id(base.run_id, "V3ConceptualQuery", base.identity_key),
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [
+        DiscoveryProvider.OPENALEX,
+        DiscoveryProvider.PUBMED,
+        DiscoveryProvider.ARXIV,
+        DiscoveryProvider.BRAVE,
+    ],
+)
+def test_v5_long_concept_retains_middle_subject_in_executable_query(
+    provider: DiscoveryProvider,
+) -> None:
+    query = _v3_query(
+        provider,
+        (("measuring public perceptions of bus safety among low income urban transit riders", ()),),
+    )
+    action = compile_query(query, _compiler_version="source-query-compiler-v5")
+    assert "bus" in action.query_text
+    assert "safety" in action.query_text
+    assert (
+        '"measuring public perceptions of bus safety among low income urban transit riders"'
+        not in action.query_text
+    )
+    assert action.compiler_identity == "source-query-compiler-v5"
+    assert compile_query(query).compiler_identity == "source-query-compiler-v4"
+
+
+def test_v5_bus_actual_and_perceived_queries_remain_distinct_and_replayable() -> None:
+    from researchassistant.contracts.query_compiler import validate_compiled_action
+
+    actual = _v3_query(
+        DiscoveryProvider.OPENALEX, (("real-time bus arrivals", ()), ("actual waiting time", ()))
+    )
+    perceived = _v3_query(
+        DiscoveryProvider.OPENALEX, (("real-time bus arrivals", ()), ("perceived waiting time", ()))
+    )
+    actions = [
+        compile_query(q, _compiler_version="source-query-compiler-v5") for q in (actual, perceived)
+    ]
+    assert actions[0].query_text != actions[1].query_text
+    assert actions[0].artifact_id != actions[1].artifact_id
+    for action in actions:
+        validate_compiled_action(action)
+        assert '"real-time bus arrivals"' in action.query_text
+
+
+def test_v5_semantic_query_keeps_natural_phrasing() -> None:
+    phrase = "measuring public perceptions of bus safety among low income urban transit riders"
+    action = compile_query(
+        _v3_query(DiscoveryProvider.OPENALEX, ((phrase, ()),)),
+        mode="semantic",
+        _compiler_version="source-query-compiler-v5",
+    )
+    assert action.query_text == phrase
+
+
+def test_v5_compiles_and_replays_v3_sixth_round() -> None:
+    from researchassistant.contracts.discovery_v2 import V3CompiledQueryAction, V3ConceptualQuery
+    from researchassistant.contracts.query_compiler import validate_compiled_action
+
+    base = _query(
+        DiscoveryProvider.OPENALEX, (("real-time bus arrivals", ()), ("perceived waiting time", ()))
+    )
+    data = base.model_dump()
+    data.update(
+        round_number=6,
+        artifact_id=discovery_id(base.run_id, "V3ConceptualQuery", base.identity_key),
+    )
+    query = V3ConceptualQuery(**data)
+    action = compile_query(query, _compiler_version="source-query-compiler-v5")
+    assert isinstance(action, V3CompiledQueryAction)
+    validate_compiled_action(action)
+
+
+def test_arxiv_first_search_keeps_measured_outcome() -> None:
+    query = _v3_query(DiscoveryProvider.ARXIV, (("bus arrivals", ()), ("actual waiting time", ())))
+    action = compile_query(query, _compiler_version="source-query-compiler-v5")
+    assert 'abs:"actual waiting time"' in action.query_text
+    assert 'ti:"bus arrivals"' in action.query_text

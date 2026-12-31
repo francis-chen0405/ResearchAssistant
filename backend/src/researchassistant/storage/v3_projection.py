@@ -88,8 +88,12 @@ def validated(
         targets = [
             t
             for plan in state.discovery
+            for item, t in plan.targets
             if plan.owner in a.origin_ids
-            for _, t in plan.targets
+            or any(
+                key == item and context.query_id in a.origin_ids
+                for key, context in plan.query_context
+            )
             if urls.intersection((t.url, *t.alternate_urls))
         ]
         targets.extend(
@@ -179,12 +183,17 @@ def validated(
     if legacy:
         from researchassistant.evidence.v3_ranking_legacy import rank_evidence as rank_legacy
 
-        ranker = rank_legacy
+        recommendations, rankings = rank_legacy(
+            tuple(rows), state.identity.settings.directions, snapshots, lineage
+        )
     else:
-        ranker = rank_evidence
-    recommendations, rankings = ranker(
-        tuple(rows), state.identity.settings.directions, snapshots, lineage
-    )
+        recommendations, rankings = rank_evidence(
+            tuple(rows),
+            state.identity.settings.directions,
+            snapshots,
+            lineage,
+            contextual=state.identity.settings.admission_policy == "context_v2",
+        )
     from researchassistant.storage.v3_evidence_status import evidence_status
 
     coverage = evidence_status(state, tuple(rows))

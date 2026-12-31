@@ -323,6 +323,14 @@ class UnusableCapture(V3Model):
         return self
 
 
+class CaptureDiagnostic(V3Model):
+    """Terminal acquisition detail, never authority for alternate acquisition."""
+
+    request: CaptureInput
+    reason: Literal["access_failed", "text_mapping_failed"]
+    provider_code: Text
+
+
 class CaptureReceipt(V3Model):
     request: CaptureInput
     work_key: Text

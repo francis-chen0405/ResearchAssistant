@@ -9,7 +9,7 @@ from uuid import uuid5
 from pydantic import BaseModel, ValidationError
 
 from researchassistant.common.resources import prompt_resource
-from researchassistant.contracts.v3_actions import Assignment, SourceRef
+from researchassistant.contracts.v3_actions import Assignment, Passage, SourceRef
 from researchassistant.contracts.v3_analysis import (
     AnalysisInput,
     AnalysisResponse,
@@ -20,6 +20,7 @@ from researchassistant.contracts.v3_evidence import (
     AnalysisGroup,
     Assessment,
     Attempt,
+    Candidate,
     Extraction,
     Outcome,
     Settlement,
@@ -41,7 +42,9 @@ from researchassistant.storage.v3_checkpoint import GroupSchedule
 def analyst_request(budget: RunBudget, source: SourceRef, data: AnalysisInput) -> LLMRequest:
     stage = LLMStage.ANALYST
     name = (
-        "v3_analysis_v3.md"
+        "v3_analysis_v4.md"
+        if any(p.name == "v3_analysis_v4.md" for p in budget.run.settings.prompts)
+        else "v3_analysis_v3.md"
         if any(p.name == "v3_analysis_v3.md" for p in budget.run.settings.prompts)
         else (
             "v3_analysis_v2.md"
@@ -91,6 +94,43 @@ class GroupTask:
     index: int
 
 
+def _nearby_passages(a: Assignment, findings: tuple[Candidate, ...]) -> tuple[Passage, ...]:
+    """Supply separate original context beyond the quote's own before/after."""
+    if not a.retrieval or a.retrieval.policy != "researchassistant-v3-passages-v2":
+        return ()
+    quotes = [q for c in findings for q in c.quotes]
+    covered = {i for q in quotes for i in range(q.sentence_id, q.location.end_id + 1)}
+    supplied = {v for q in quotes for v in (q.location.before, q.location.after)}
+    same_window = {
+        i
+        for w in a.retrieval.windows
+        if covered.intersection(w.sentence_ids)
+        for i in w.sentence_ids
+    }
+    same_window -= covered
+    eligible = [p for p in a.selected if p.sentence_id in same_window and p.text not in supplied]
+    result = []
+    remaining = 2048
+    for p in sorted(
+        eligible,
+        key=lambda p: (
+            not re.search(
+                r"\b(?:notes?|limitations?|only|unless|excludes?|defined|definitions?|however)\b",
+                p.text,
+                re.I,
+            ),
+            min(abs(p.sentence_id - i) for i in covered),
+        ),
+    ):
+        size = len(p.model_dump_json().encode())
+        if size <= remaining:
+            result.append(p)
+            remaining -= size
+        if len(result) == 6:
+            break
+    return tuple(sorted(result, key=lambda p: p.sentence_id))
+
+
 def prepare_groups(budget: RunBudget, a: Assignment, e: Extraction) -> tuple[GroupTask, ...]:
     state = journal.read_checkpoint(budget.path, budget.run.run_id)
     if a not in state.assignments or e not in state.extractions or e.source != a.source:
@@ -124,6 +164,7 @@ def prepare_groups(budget: RunBudget, a: Assignment, e: Extraction) -> tuple[Gro
             published=a.snapshot.mapping.published,
             gaps=gaps,
             methods=methods,
+            nearby_passages=_nearby_passages(a, tuple(by_id[fid] for fid in g.members)),
             findings=tuple((fid, by_id[fid]) for fid in g.members),
         )
         request = analyst_request(budget, a.source, data)
@@ -182,13 +223,23 @@ def assess_group(task: GroupTask, output: BaseModel) -> Outcome:
             assessment = Assessment.model_validate_json(value.model_dump_json()).model_copy(
                 update={"verification": None}
             )
-            if task.request.prompt.version == "researchassistant-v3-analysis-v3":
+            if task.request.prompt.version in {
+                "researchassistant-v3-analysis-v3",
+                "researchassistant-v3-analysis-v4",
+            }:
                 assessment = assessment.model_copy(
                     update={
                         "verification": "v2",
                         "limitations": normalize_limitations(candidate, assessment.limitations),
                     }
                 )
+            if (
+                task.assignment.admission_policy == "context_v2"
+                and assessment.review
+                and (candidate.material or assessment.review.claim_fit < 4)
+                and assessment.relationship in {"supports", "challenges"}
+            ):
+                assessment = assessment.model_copy(update={"relationship": "qualifies"})
             parsed[fid] = assessment
         except ValidationError:
             malformed.add(fid)
@@ -216,7 +267,8 @@ def assess_group(task: GroupTask, output: BaseModel) -> Outcome:
             items.append(Withheld(finding_id=fid, state="rejected", reason=reason))
     settlement = Settlement(group=task.group, items=tuple(items), issues=tuple(issues))
     if (
-        task.request.prompt.version == "researchassistant-v3-analysis-v3"
+        task.request.prompt.version
+        in {"researchassistant-v3-analysis-v3", "researchassistant-v3-analysis-v4"}
         and task.attempt.number == 1
         and any(counts[fid] == 1 for fid in malformed)
     ):

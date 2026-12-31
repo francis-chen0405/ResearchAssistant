@@ -124,3 +124,134 @@ def test_rejects_changed_assignment_and_round(tmp_path: Path) -> None:
             select_v3_sources(
                 budget, plan_id=uuid4(), ordered=((assignment, wrong, analyst),), selector=selector
             )
+
+
+def test_claim_fit_order_preserves_sparse_and_distinct_leads() -> None:
+    from researchassistant.agents.v3_selection import _claim_fit_order, early_read_eligible
+    from researchassistant.contracts.research_directions import ResearchDirection
+    from researchassistant.contracts.research_discovery import ScoutCandidate
+    from researchassistant.contracts.v3_discovery import V3ScoutItem
+
+    candidates = tuple(
+        ScoutCandidate(item_id=uuid4(), direction=direction, source_url=f"https://example.org/{i}")
+        for i, direction in enumerate(
+            (
+                ResearchDirection.SUPPORT,
+                ResearchDirection.SUPPORT,
+                ResearchDirection.SUPPORT,
+                ResearchDirection.CHALLENGE,
+                ResearchDirection.SUPPORT,
+            )
+        )
+    )
+
+    def assessment(index: int, estimate: str) -> V3ScoutItem:
+        return V3ScoutItem(
+            item_id=candidates[index].item_id,
+            decision="retrieve",
+            rationale="Claim fit",
+            estimate=estimate,
+            reference_field="snippet",
+            reference_text="A study",
+        )
+
+    assessments = {
+        candidates[i].item_id: assessment(i, estimate)
+        for i, estimate in (
+            (0, "narrower_support"),
+            (1, "likely_direct_support"),
+            (3, "contrary"),
+            (4, "likely_direct_support"),
+        )
+    }
+    ordered = _claim_fit_order(candidates, assessments)
+    assert ordered == tuple(candidates[i].item_id for i in (1, 3, 4, 0, 2))
+    assert _claim_fit_order(candidates, assessments, reviewed=True) == ordered
+    direct = candidates[1].model_copy(update={"title": "A study", "snippet": "A study"})
+    assert early_read_eligible(direct, assessments[direct.item_id], already_owned=False)
+    assert not early_read_eligible(direct, assessments[direct.item_id], already_owned=True)
+    assert not early_read_eligible(candidates[1], assessments[direct.item_id], already_owned=False)
+    assert not early_read_eligible(
+        candidates[0], assessments[candidates[0].item_id], already_owned=False
+    )
+
+
+def test_one_slot_does_not_invert_direct_claim_fit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import test_v3_budget
+    from test_v3_budget import Adapter
+
+    from researchassistant.agents import v3_selection
+    from researchassistant.contracts.research_discovery import ScoutCandidate
+    from researchassistant.contracts.research_selection import (
+        V2SourceSelectionModelOutput,
+        V2SourceSelectionRecommendation,
+    )
+    from researchassistant.contracts.v3_discovery import V3ScoutItem
+    from researchassistant.contracts.v3_settings import V3Setting, V3Settings
+
+    original_settings = test_v3_budget.settings
+
+    def claim_fit_settings() -> V3Settings:
+        settings = original_settings()
+        return settings.model_copy(
+            update={
+                "ranking": (V3Setting(name="scout.claim_fit_v1", value=True),),
+            }
+        )
+
+    monkeypatch.setattr(test_v3_budget, "settings", claim_fit_settings)
+    with owner(tmp_path / "one-slot.db") as budget:
+        direction = budget.run.settings.directions.enabled_directions[0]
+        candidates = tuple(
+            ScoutCandidate(
+                item_id=uuid4(),
+                direction=direction,
+                title="A study",
+                snippet=("A study found no effect." if i == 0 else "A study found an effect."),
+                source_url=f"https://example.org/{i}",
+            )
+            for i in range(2)
+        )
+        assessments = {
+            candidate.item_id: V3ScoutItem(
+                item_id=candidate.item_id,
+                decision="retrieve",
+                rationale="Claim fit",
+                estimate=estimate,
+                reference_field="snippet",
+                reference_text=candidate.snippet,
+            )
+            for candidate, estimate in zip(
+                candidates, ("contrary", "likely_direct_support"), strict=True
+            )
+        }
+
+        class Selector(Adapter):
+            def generate(self, request: LLMRequest) -> V2SourceSelectionModelOutput:
+                self.sends += 1
+                return V2SourceSelectionModelOutput(
+                    recommendations=(
+                        V2SourceSelectionRecommendation(
+                            source_id=candidates[0].item_id, rationale="More diverse"
+                        ),
+                    )
+                )
+
+        provider = Selector(budget)
+        monkeypatch.setattr(
+            v3_selection, "frontier_capacity", lambda b, groups: min(1, len(groups))
+        )
+        order = v3_selection.prioritize_frontier(
+            budget,
+            action_id=uuid4(),
+            round_number=6,
+            candidates=candidates,
+            gaps=(),
+            steps=tuple(pair(budget) for _ in candidates),
+            provider=provider,
+            assessments=assessments,
+        )
+        assert order == (candidates[1].item_id, candidates[0].item_id)
+        assert provider.sends == 1

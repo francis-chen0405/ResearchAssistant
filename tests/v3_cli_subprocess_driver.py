@@ -13,6 +13,7 @@ import httpx
 from test_v3_coordinator import concepts
 from test_v3_grouped import judgment
 
+from researchassistant.contracts.v3_synthesis import Draft, Interpretation, Statement
 from researchassistant.providers.clients import ProviderClients
 from researchassistant.providers.v2_factory import (
     V2ProductionFactoryConfig,
@@ -34,7 +35,7 @@ socket.socket.connect = no_network
 
 
 def interrupt(*args: object, **kwargs: object) -> None:
-    raise RuntimeError("fixture interruption before dispatch")
+    raise SystemExit(11)
 
 
 if scenario == "interrupt":
@@ -67,12 +68,18 @@ def model(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503, json={"error": "offline provider unavailable"})
     if kind == "V2InitialPlannerConceptsOutput":
         answer = {
+            "scope_interpretations": [
+                {
+                    "description": "Direct evidence for the exact claim",
+                    "impact": "An adjacent topic alone is insufficient",
+                }
+            ],
             "queries": [
                 concepts(lane["strategy"].replace("_", " ")).model_dump(mode="json")
                 for lane in data["search_lanes"]
-            ]
+            ],
         }
-    elif kind == "ScoutBatch":
+    elif kind in {"ScoutBatch", "V3ScoutBatch"}:
         answer = {
             "run_id": data["run_id"],
             "items": [
@@ -81,6 +88,11 @@ def model(request: httpx.Request) -> httpx.Response:
                     "decision": "retrieve",
                     "rationale": "Relevant fixture",
                 }
+                | (
+                    {"estimate": "unclear", "reference_field": None, "reference_text": None}
+                    if kind == "V3ScoutBatch"
+                    else {}
+                )
                 for item in data["candidates"]
             ],
         }
@@ -118,6 +130,40 @@ def model(request: httpx.Request) -> httpx.Response:
             "justification": None,
             "extension": None,
         }
+    elif kind == "Draft":
+        findings = data["findings"] if "findings" in data else data["evidence"]["findings"]
+        evidence = data if "findings" in data else data["evidence"]
+        answer = Draft(
+            statements=tuple(
+                Statement(
+                    finding_id=f["finding_id"],
+                    ledger_id=UUID(f["ledger_id"]),
+                    source_id=UUID(f["source_id"]),
+                    passage_indexes=(0,),
+                    relationship=f["relationship"],
+                    text=f["passages"][0]["text"][:1000],
+                    qualifiers=tuple(f["qualifiers"]),
+                )
+                for f in findings
+            ),
+            gap_ids=tuple(evidence["evidence_status"]["unresolved_gap_ids"]),
+            interpretation=Interpretation(
+                finding_ids=tuple(f["finding_id"] for f in findings),
+                text="The findings describe the measured effect within the study scope.",
+            )
+            if evidence["evidence_status"]["status"] != "insufficient"
+            else None,
+        ).model_dump(mode="json")
+    elif kind == "ReviewResponse":
+        answer = dict(
+            draft_sha256=data["draft_sha256"],
+            statements=[
+                dict(statement_id=sid, failed=[], reason="Checked against the passages")
+                for sid in data["statement_ids"]
+            ],
+            global_failures=[],
+            reason="Checked the complete draft",
+        )
     else:
         raise AssertionError(kind)
     return httpx.Response(

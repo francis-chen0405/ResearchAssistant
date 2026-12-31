@@ -45,3 +45,24 @@ def test_structured_abstract_is_not_full_text() -> None:
 def test_privacy_badge_and_real_abstract(html: str, reason: str | None) -> None:
     doc = capture_web(html.encode(), policy=POLICY)
     assert unusable_reason(doc.text, doc.mapping) == reason
+
+
+def test_full_article_without_introduction() -> None:
+    html = (
+        "<h1>Study</h1><h2>Abstract</h2><p>"
+        + BODY
+        + "</p>"
+        + "".join(
+            f"<h2>{section}</h2><p>{BODY} {BODY}</p>"
+            for section in ("Methods", "Results", "Discussion")
+        )
+    )
+    assert document_access(capture_web(html.encode(), policy=POLICY)) == "full_text"
+
+
+def test_long_structured_abstract_is_not_full_text() -> None:
+    html = "<h1>Study</h1><h2>Abstract</h2>" + "".join(
+        f"<h3>{section}</h3><p>{BODY} {BODY}</p>"
+        for section in ("Methods", "Results", "Discussion")
+    )
+    assert document_access(capture_web(html.encode(), policy=POLICY)) == "abstract_only"

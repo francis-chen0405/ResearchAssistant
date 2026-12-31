@@ -132,7 +132,7 @@ class Assignment(V3Model):
     selected: tuple[Passage, ...] = Field(min_length=1)
     finding_limit: Literal[3, 5, 8]
     retrieval: PassageReceipt | None = Field(default=None, exclude_if=lambda v: v is None)
-    admission_policy: Literal["front_matter_v1"] | None = Field(
+    admission_policy: Literal["front_matter_v1", "context_v2"] | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
 

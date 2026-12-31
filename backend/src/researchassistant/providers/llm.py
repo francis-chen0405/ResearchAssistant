@@ -800,7 +800,9 @@ def _allowed_output_types(stage: LLMStage) -> tuple[type[BaseModel], ...]:
             V2InitialPlannerConceptsOutput,
         )
     if stage is LLMStage.SCOUT:
-        return (ScoutBatch,)
+        from researchassistant.contracts.v3_discovery import V3ScoutBatch
+
+        return (ScoutBatch, V3ScoutBatch)
     if stage is LLMStage.GAP_ANALYSIS:
         from researchassistant.contracts.v3_director import DirectorDecision
 

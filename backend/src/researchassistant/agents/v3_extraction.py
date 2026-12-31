@@ -36,7 +36,11 @@ def parse_findings(a: Assignment, attempt: Attempt, output: BaseModel) -> Outcom
     accepted: dict[tuple[ResultKey, str, tuple[str, ...]], Candidate] = {}
     issues = []
     for index, raw in enumerate(output.candidates):
-        data = json.loads(raw)
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError):
+            issues.append(Issue(index=index, reason="invalid_child"))
+            continue
         if not isinstance(data, dict):
             issues.append(Issue(index=index, reason="invalid_child"))
             continue

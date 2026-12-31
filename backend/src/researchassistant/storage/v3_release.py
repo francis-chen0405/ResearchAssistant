@@ -15,6 +15,10 @@ from researchassistant.storage.v3_projection import validated
 from researchassistant.storage.v3_rows import rows
 
 
+class ReviewBlocked(ValueError):
+    """A settled research frontier has no publishable, independently checked brief."""
+
+
 def compile_release(state: Checkpoint) -> FinalOrder:
     final = state.rounds[-1] if state.rounds else None
     actions = {a.action_id for a in state.history.actions}
@@ -47,6 +51,11 @@ def compile_release(state: Checkpoint) -> FinalOrder:
     studies = totals.confirmed_studies
     draft, review = final_result(state) if final_enabled(state) else (None, None)
     status = (review.status if review else "unavailable") if final_enabled(state) else None
+    if any(
+        flag.name == "release.review_required_v1" and flag.value is True
+        for flag in state.identity.settings.ranking
+    ) and (not inventory or state.budget.unresolved or not draft or status != "passed"):
+        raise ReviewBlocked("Verified evidence and a passed final review are required")
     lines = [
         "# Research brief",
         "",

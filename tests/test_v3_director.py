@@ -402,13 +402,19 @@ def test_initial_planner_repairs_wrong_lane_count(
                 if self.sends == 1:
                     lanes = lanes[:1]
                 return V2InitialPlannerConceptsOutput(
+                    scope_interpretations=(
+                        {
+                            "description": "Direct evidence for the exact claim",
+                            "impact": "An adjacent topic alone is insufficient",
+                        },
+                    ),
                     queries=tuple(
                         V2QueryConcepts(
                             purpose="broad",
                             required_concepts=(V2QueryConceptGroup(concept=lane.strategy),),
                         )
                         for lane in lanes
-                    )
+                    ),
                 )
 
         adapter = Planner(b)

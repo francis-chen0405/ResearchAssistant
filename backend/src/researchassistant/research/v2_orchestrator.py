@@ -1097,7 +1097,16 @@ def _run_v3_production(
                     and settlement.reason not in {"unknown", "cancelled", "invalid", "failure"}
                     and validated(cp).evidence
                 ):
-                    owner.release()
+                    from researchassistant.storage.v3_release import ReviewBlocked
+
+                    try:
+                        owner.release()
+                    except ReviewBlocked:
+                        # Preserve the checked source inventory. Only an actual
+                        # publication can mark this run completed.
+                        cp = owner.director.checkpoint()
+                        if cp.release:
+                            raise
                 cp = owner.director.checkpoint()
 
         except V2CancellationRequested:
@@ -1117,20 +1126,21 @@ def _run_v3_production(
             from researchassistant.research.v3_failure import (
                 V3ExecutionError,
                 failure_detail,
-                record_failure,
+                record_failure_state,
             )
 
             current = read_run(str(db_path), run_id)
             if current.status is RunStatus.RUNNING:
                 try:
-                    detail = record_failure(budget, exc)
+                    detail, cancellation_cleanup = record_failure_state(budget, exc)
                 except Exception:
                     # A storage failure must never replace the original failure.
                     detail = failure_detail(exc)
+                    cancellation_cleanup = False
                 _set_run_state(
                     str(db_path),
                     run_id,
-                    RunStatus.FAILED,
+                    RunStatus.CANCELLED if cancellation_cleanup else RunStatus.FAILED,
                     Stage.DISCOVERY,
                     clock,
                     active_v3=True,
@@ -1144,7 +1154,7 @@ def _run_v3_production(
                     RunStatus.CANCELLED
                     if stop.reason == "cancelled"
                     else RunStatus.FAILED
-                    if stop.reason in {"unknown", "invalid", "failure"}
+                    if cp.budget.unresolved or stop.reason in {"unknown", "invalid", "failure"}
                     else RunStatus.BLOCKED
                 )
                 _set_run_state(str(db_path), run_id, status, Stage.DISCOVERY, clock, active_v3=True)

@@ -11,6 +11,7 @@ from researchassistant.contracts.model_contracts import DiscoveryProvider
 from researchassistant.contracts.query_planning import V2QueryConceptGroup, V2QueryConcepts
 from researchassistant.contracts.v3_transition import SearchAnswer, SearchProposal
 from researchassistant.providers.llm import LLMRequest, LLMStage
+from researchassistant.storage.v3_checkpoint import Checkpoint
 
 
 def test_long_initial_claim_uses_a_bounded_exact_focus() -> None:
@@ -225,3 +226,210 @@ def test_exhausted_director_releases_existing_evidence(tmp_path: Path) -> None:
         assert provider.sends == 2
         assert owner.reconcile().reason == "no_path"
         assert owner.release().publication
+
+
+def test_initial_planner_preserves_claim_and_valid_siblings() -> None:
+    from researchassistant.agents.v3_initial_planner import PlannerInput, assemble_v3_initial_plan
+    from researchassistant.contracts.discovery_v2 import V2ProductDiscoveryPolicy
+    from researchassistant.contracts.query_planning import V2InitialPlannerConceptsOutput
+    from researchassistant.contracts.research_directions import ResearchDirections
+    from researchassistant.contracts.research_planning import (
+        V2InitialPlannerInput,
+        V2InitialPlannerPolicy,
+        V2ScopeInterpretation,
+    )
+
+    claim = "Real-time bus arrivals may reduce actual waiting time."
+    directions = ResearchDirections()
+    providers = (DiscoveryProvider.EXA,)
+    data = V2InitialPlannerInput(
+        run_id=uuid4(),
+        raw_claim=claim,
+        directions=directions,
+        discovery_providers=providers,
+        search_lanes=V2InitialPlannerPolicy().search_lanes(directions, providers),
+    )
+
+    def query(subject: str, outcome: str) -> V2QueryConcepts:
+        return V2QueryConcepts(
+            purpose="broad",
+            required_concepts=(
+                V2QueryConceptGroup(concept=subject),
+                V2QueryConceptGroup(concept=outcome),
+            ),
+        )
+
+    response = V2InitialPlannerConceptsOutput(
+        scope_interpretations=(
+            V2ScopeInterpretation(
+                description="Possible reduction of actual waiting time with real-time bus arrivals",
+                impact="Perceived waiting alone is a plausible near miss",
+            ),
+        ),
+        queries=(
+            query("real-time bus arrivals", "actual waiting time"),
+            query(" ".join(["invalid"] * 17), "actual safety"),
+            query("real-time transit information", "observed wait duration"),
+        ),
+    )
+    plan = assemble_v3_initial_plan(
+        planner_input=PlannerInput.from_lanes(data),
+        response=response,
+        query_modes={DiscoveryProvider.EXA: "provider_default"},
+        discovery_policy=V2ProductDiscoveryPolicy(),
+    )
+    assert len(plan.searches) == 2
+    assert [a.conceptual_query.identity_key.rsplit("/", 1)[-1] for a in plan.searches] == [
+        "direct_evidence",
+        "direct_comparison",
+    ]
+    assert "actual waiting time" in plan.searches[0].query_text
+    assert all("perceived" not in a.query_text for a in plan.searches)
+    assert plan.scope_interpretations == response.scope_interpretations
+    assert plan.claim_coverage_focus[0].claim_component == claim
+
+
+def test_initial_planner_prompt_covers_nonempirical_and_tight_search() -> None:
+    from researchassistant.agents.v3_initial_planner import load_v3_initial_planner_prompt
+
+    prompt = load_v3_initial_planner_prompt()
+    assert prompt.version == "researchassistant-v3-initial-planner-v1"
+    assert "nonempirical" in prompt.text
+    assert "tight one-search lane" in prompt.text
+    assert "possibility, prediction, causation" in prompt.text
+
+
+def test_initial_tight_nonempirical_lane_keeps_subject_and_question() -> None:
+    from researchassistant.agents.v3_initial_planner import PlannerInput, assemble_v3_initial_plan
+    from researchassistant.contracts.discovery_v2 import V2ProductDiscoveryPolicy
+    from researchassistant.contracts.query_planning import V2InitialPlannerConceptsOutput
+    from researchassistant.contracts.research_directions import ResearchDirections
+    from researchassistant.contracts.research_planning import (
+        V2InitialPlannerInput,
+        V2InitialPlannerPolicy,
+    )
+
+    directions = ResearchDirections()
+    providers = (DiscoveryProvider.BRAVE,)
+    data = V2InitialPlannerInput(
+        run_id=uuid4(),
+        raw_claim="Cities should make bus travel free.",
+        directions=directions,
+        discovery_providers=providers,
+        search_lanes=V2InitialPlannerPolicy().search_lanes(directions, providers),
+    )
+    response = V2InitialPlannerConceptsOutput(
+        scope_interpretations=(
+            {
+                "description": "Normative case for fare-free bus transport",
+                "impact": "Ridership counts alone do not answer the question",
+            },
+        ),
+        queries=(
+            V2QueryConcepts(
+                purpose="broad",
+                required_concepts=(
+                    V2QueryConceptGroup(concept="bus travel"),
+                    V2QueryConceptGroup(concept="fare free public transport"),
+                ),
+            ),
+        ),
+    )
+    plan = assemble_v3_initial_plan(
+        planner_input=PlannerInput.from_lanes(data),
+        response=response,
+        query_modes={DiscoveryProvider.BRAVE: "lexical"},
+        discovery_policy=V2ProductDiscoveryPolicy(),
+    )
+    assert len(plan.searches) == 1
+    assert "bus travel" in plan.searches[0].query_text
+    assert "fare free public transport" in plan.searches[0].query_text
+
+
+def test_authorized_followup_preserves_target_and_planner_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from researchassistant.agents.v3_search import _confirmed_empty
+    from researchassistant.contracts.query_planning import V2InitialPlannerConceptsOutput
+    from researchassistant.contracts.v3_transition import ActionDone
+
+    with session(
+        tmp_path / "bus.db", uuid4(), claim="Real-time bus arrivals may reduce actual waiting time."
+    ) as (owner, roles):
+        original = roles.generate
+
+        def generate(request: LLMRequest) -> BaseModel:
+            if request.stage == LLMStage.PLANNER:
+                assert all(
+                    lane.strategy != "mechanism" for lane in request.input_artifact.search_lanes
+                )
+                return V2InitialPlannerConceptsOutput(
+                    scope_interpretations=(
+                        {
+                            "description": "Real-time bus arrivals may shorten observed waits.",
+                            "impact": "Perceived waiting alone is a near miss.",
+                        },
+                    ),
+                    queries=tuple(
+                        V2QueryConcepts(
+                            purpose="broad",
+                            required_concepts=(
+                                V2QueryConceptGroup(concept="real-time bus arrivals"),
+                                V2QueryConceptGroup(concept="actual waiting time"),
+                                V2QueryConceptGroup(concept="field trial"),
+                            ),
+                        )
+                        for _ in request.input_artifact.search_lanes
+                    ),
+                )
+            if request.stage != LLMStage.SEARCH_AGENT:
+                return original(request)
+            brief = request.input_artifact
+            assert brief.scope_interpretations[0].impact.startswith("Perceived waiting")
+            assert request.prompt.version == brief.version == "researchassistant-search-v2"
+            assert not brief.confirmed_empty
+            return SearchAnswer(
+                queries=(
+                    SearchProposal(
+                        gap_id=brief.priorities[0].gap_id,
+                        provider=DiscoveryProvider.EXA,
+                        concepts=V2QueryConcepts(
+                            purpose="gap",
+                            required_concepts=(
+                                V2QueryConceptGroup(
+                                    concept=(
+                                        "observed effects of real-time bus arrivals "
+                                        "on actual waiting time at stops"
+                                    )
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            )
+
+        monkeypatch.setattr(roles, "generate", generate)
+        first = next_round(owner, 1)
+        search = first.searches[0]
+        assert "actual waiting time" in search.compiled.query_text
+        key = search.action.action_id
+        cp = owner.director.checkpoint()
+
+        def history(outcome: str, results: tuple[str, ...]) -> Checkpoint:
+            return cp.model_copy(
+                update={
+                    "rounds": (*cp.rounds, ActionDone(action_id=key, outcome=outcome)),
+                    "pages": (SimpleNamespace(owner=key, number=1, results=results),),
+                }
+            )
+
+        assert _confirmed_empty(history("empty", ())) == (f"exa: {search.compiled.query_text}",)
+        assert not _confirmed_empty(history("empty", ("screened out",)))
+        assert not _confirmed_empty(history("access", ()))
+        assert not _confirmed_empty(history("failure", ()))
+        second = next_round(owner, 2)
+        text = second.searches[0].compiled.query_text
+        assert "bus arrivals" in text and "actual waiting time" in text
+        assert "perceived" not in text

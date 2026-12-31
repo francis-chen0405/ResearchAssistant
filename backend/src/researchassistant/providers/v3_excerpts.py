@@ -6,11 +6,13 @@ import base64
 import hashlib
 import json
 import re
+from collections.abc import Iterable
 from html.parser import HTMLParser
 from typing import Any
 
 from researchassistant.contracts.v3_excerpts import (
     DiscoveryExcerpt,
+    DiscoveryPassage,
     ExcerptReceipt,
     ExcerptStatus,
 )
@@ -50,6 +52,51 @@ def sanitize_excerpt(value: object, limit: int = 2000) -> str | None:
     # A UTF-8 byte ceiling also supplies a conservative token-byte ceiling.
     text = text.encode("utf-8", "replace")[:2000].decode("utf-8", "ignore")
     return text or None
+
+
+def complementary_excerpts(
+    values: Iterable[str | None], *, max_passages: int = 3, max_chars: int = 800
+) -> tuple[DiscoveryPassage, ...]:
+    """Select whole discovery leads within a shared character budget.
+
+    The caller must establish that leads belong to the same work. Provider text
+    can already be clipped, so even punctuation cannot establish completeness.
+    Do not splice, summarize, or cut it: that could detach a negation, speaker,
+    condition, or limitation. These leads remain untrusted discovery metadata.
+    """
+    if max_passages < 0 or max_chars < 0:
+        raise ValueError("excerpt bounds must be nonnegative")
+    candidates: list[str] = []
+    for raw in values:
+        if not isinstance(raw, str) or len(raw) > 16000:
+            continue
+        # Detect sanitizer truncation before it occurs. Do not accidentally turn
+        # an oversized input into an apparently complete passage.
+        parser = _Text()
+        try:
+            parser.feed(raw)
+            parser.close()
+        except (ValueError, AssertionError):
+            continue
+        value = re.sub(r"\s+", " ", "".join(parser.parts)).strip()
+        value = value.encode("utf-8", "replace").decode("utf-8")
+        if not value or len(value) > 2000 or len(value.encode("utf-8")) > 2000:
+            continue
+        folded = value.casefold()
+        if any(folded in existing.casefold() for existing in candidates):
+            continue
+        # Prefer a fuller version of a lead to its embedded shorter version.
+        candidates = [existing for existing in candidates if existing.casefold() not in folded]
+        candidates.append(value)
+    selected: list[DiscoveryPassage] = []
+    remaining = max_chars
+    for value in candidates:
+        if len(selected) >= max_passages:
+            break
+        if len(value) <= remaining:
+            selected.append(DiscoveryPassage(text=value))
+            remaining -= len(value)
+    return tuple(selected)
 
 
 def optional_request_fields(
@@ -107,6 +154,7 @@ def parse_excerpts(
     include_extras: bool = True,
     retain_raw: bool = False,
     provider_failed: bool = False,
+    preserve_highlights: bool = False,
 ) -> ExcerptReceipt:
     """Parse a bounded page, preserving field classes and explicit outcome state."""
     if depth < 1 or depth > 1000:
@@ -125,6 +173,9 @@ def parse_excerpts(
             status=status,
             records=records,
             raw_base64=base64.b64encode(raw_bytes).decode("ascii") if retain_raw else None,
+            parser_version="discovery-excerpts-v2"
+            if preserve_highlights
+            else "discovery-excerpts-v1",
         )
 
     if len(raw_bytes) > 10_000_000:
@@ -207,7 +258,7 @@ def parse_excerpts(
                     seen.add(value.casefold())
                     if len(extras) == 5:
                         break
-        if provider == "exa" and extras:
+        if provider == "exa" and extras and not preserve_highlights:
             extras = [sanitize_excerpt(" ".join(extras), 500) or ""]
         records.append(
             DiscoveryExcerpt(

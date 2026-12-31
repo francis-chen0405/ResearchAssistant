@@ -9,6 +9,7 @@ from uuid import UUID, uuid5
 from researchassistant.common.resources import prompt_resource
 from researchassistant.contracts.discovery_v2 import V2PreviewResult
 from researchassistant.contracts.v3_actions import Assignment, Passage, SourceRef
+from researchassistant.contracts.v3_capture import MappedSnapshot
 from researchassistant.contracts.v3_common import IncompatibleRun
 from researchassistant.contracts.v3_findings import FindingsResponse
 from researchassistant.contracts.v3_passages import (
@@ -55,7 +56,12 @@ class PassageTask:
 
 
 def extraction_request(
-    budget: RunBudget, source: SourceRef, selected: tuple[Passage, ...], limit: int
+    budget: RunBudget,
+    source: SourceRef,
+    selected: tuple[Passage, ...],
+    limit: int,
+    *,
+    snapshot: MappedSnapshot | None = None,
 ) -> LLMRequest:
     stage = LLMStage.EXTRACTOR
     names = {p.name for p in budget.run.settings.prompts}
@@ -74,6 +80,10 @@ def extraction_request(
                 or selected[i - 1].sentence_id + 1 == s.sentence_id
                 and selected[i - 1].page == s.page
                 and selected[i - 1].section == s.section
+                and (
+                    snapshot is None
+                    or selected[i - 1].start >= snapshot.mapping.region(s.start, s.end).start
+                )
             )
             else f"[separate passage] [{s.sentence_id}] {s.text}"
             for i, s in enumerate(selected)
@@ -99,7 +109,13 @@ def frozen_request(budget: RunBudget, assignment: Assignment) -> LLMRequest:
     """Repair uses exactly the same view and route. No retrieval on this path."""
     r = assignment.retrieval
     request = extraction_request(
-        budget, assignment.source, assignment.selected, assignment.finding_limit
+        budget,
+        assignment.source,
+        assignment.selected,
+        assignment.finding_limit,
+        snapshot=assignment.snapshot
+        if r and r.policy == "researchassistant-v3-passages-v2"
+        else None,
     )
     work = budget.model_work(
         request, owner=assignment.source.source_id, round_number=assignment.round_number
@@ -123,6 +139,8 @@ def prepare_source(
     terms: tuple[str, ...] = (),
     measurements: tuple[str, ...] = (),
     comparisons: tuple[str, ...] = (),
+    query_ids: tuple[UUID, ...] = (),
+    conceptual_query_ids: tuple[UUID, ...] = (),
     input_limit: int = 32000,
 ) -> Assignment:
     run = budget.run
@@ -184,6 +202,8 @@ def prepare_source(
             relevance = preview.relevance_score
     gaps = {g for key in origin_ids for g in actions[key].proposal.gap_ids}
     inputs = PassageQueries(
+        query_ids=query_ids,
+        conceptual_query_ids=conceptual_query_ids,
         terms=terms,
         measurements=measurements,
         comparisons=comparisons,
@@ -200,7 +220,7 @@ def prepare_source(
         windows = ranking.windows[:count]
         ids = sorted(i for w in windows for i in w.sentence_ids)
         selected = tuple(ranking.spans[i - 1] for i in ids)
-        request = extraction_request(budget, source, selected, limit)
+        request = extraction_request(budget, source, selected, limit, snapshot=snapshot)
         if len(request.rendered_prompt.encode()) > min(input_limit, 32000):
             continue
         work = budget.model_work(request, owner=source.source_id, round_number=action.round_number)
@@ -304,6 +324,7 @@ def prepare_source(
             if len(windows) < len(ranking.windows):
                 omissions += ("whole_windows_trimmed_for_budget_or_context",)
             receipt = PassageReceipt(
+                policy="researchassistant-v3-passages-v2",
                 inputs=inputs,
                 status=ranking.status,
                 band=ranking.band,
@@ -323,9 +344,7 @@ def prepare_source(
                 selected=selected,
                 finding_limit=limit,
                 retrieval=receipt,
-                admission_policy="front_matter_v1"
-                if any(p.name == "v3_findings_v3.md" for p in run.settings.prompts)
-                else None,
+                admission_policy=run.settings.admission_policy,
             )
             journal.publish(conn, replay, assignment, budget.clock())
             return assignment

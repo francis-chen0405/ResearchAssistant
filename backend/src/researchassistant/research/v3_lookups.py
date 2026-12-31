@@ -362,10 +362,14 @@ def expand(
         field, value = parent.work_id.split(":", 1)
         seed = Target(**{field: value})
     for plan in cp.discovery:
-        if plan.owner in assignment.origin_ids:
-            for item, target in plan.targets:
-                if target.url in urls and any(item in batch for batch in plan.batches):
-                    seed = target
+        for item, target in plan.targets:
+            if plan.owner not in assignment.origin_ids and not any(
+                key == item and context.query_id in assignment.origin_ids
+                for key, context in plan.query_context
+            ):
+                continue
+            if target.url in urls and any(item in batch for batch in plan.batches):
+                seed = target
     admitted = tuple(
         i
         for s in cp.settlements

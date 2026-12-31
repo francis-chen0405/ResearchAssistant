@@ -13,6 +13,12 @@ from researchassistant.contracts.v3_synthesis import (
     ReviewResult,
     SynthesisInput,
 )
+from researchassistant.evidence.v3_admission import (
+    condition_in_statement,
+    polarity_mismatch,
+    reversed_causation,
+    swapped_number_associations,
+)
 from researchassistant.evidence.v3_study_lineage import registered_study
 
 if TYPE_CHECKING:
@@ -63,7 +69,8 @@ def synthesis_input(
                 work_id=row.source.work_id,
                 study_id=row.item.study_id
                 or registered_study(
-                    snapshot, primary_outcome=bool(a.review and a.review.basis == "outcome")
+                    snapshot,
+                    primary_outcome=bool(a.review and a.review.basis == "outcome"),
                 ),
                 source_url=snapshot.source_url,
                 author=getattr(mapping, "author", None),
@@ -80,6 +87,9 @@ def synthesis_input(
             )
         )
     return SynthesisInput(
+        version="v3-synthesis-input-v2"
+        if cp.identity.settings.admission_policy == "context_v2"
+        else "v3-synthesis-input-v1",
         run=cp.identity.ref,
         exact_claim=cp.identity.raw_claim,
         directions=status.requested_directions,
@@ -108,6 +118,28 @@ def check_draft(data: SynthesisInput, draft: Draft) -> tuple[CheckIssue, ...]:
     """Check exact bindings and conservative literal facts. Semantics need review."""
     issues = []
     by_id = {f.finding_id: f for f in data.findings}
+    conditions = {
+        f.finding_id: p.text
+        for f in data.findings
+        for p in f.passages
+        if data.version == "v3-synthesis-input-v2"
+        and p.role == "contextual"
+        and p.text in f.qualifiers
+    }
+
+    def check_facts(finding: BoundFinding, text: str, statement_id: str) -> None:
+        if data.version != "v3-synthesis-input-v2":
+            return
+        for passage in finding.passages:
+            if passage.role != "primary":
+                continue
+            if swapped_number_associations(passage.text, text):
+                issues.append(CheckIssue(statement_id=statement_id, code="unsupported_number"))
+            if polarity_mismatch(passage.text, text):
+                issues.append(CheckIssue(statement_id=statement_id, code="unsupported_polarity"))
+            if reversed_causation(passage.text, text):
+                issues.append(CheckIssue(statement_id=statement_id, code="unsupported_causation"))
+
     seen = set()
     for s in draft.statements:
 
@@ -121,6 +153,7 @@ def check_draft(data: SynthesisInput, draft: Draft) -> tuple[CheckIssue, ...]:
         if s.finding_id in seen:
             issue("duplicate_finding")
         seen.add(s.finding_id)
+        check_facts(f, s.text, s.statement_id)
         if (s.ledger_id, s.source_id, s.relationship) != (
             f.ledger_id,
             f.source_id,
@@ -135,7 +168,10 @@ def check_draft(data: SynthesisInput, draft: Draft) -> tuple[CheckIssue, ...]:
         passages = tuple(f.passages[i].text for i in s.passage_indexes)
         if s.quote is not None and (not s.quote.strip() or not any(s.quote in p for p in passages)):
             issue("quote_not_verbatim")
-        if s.qualifiers != f.qualifiers:
+        if s.qualifiers != f.qualifiers or (
+            s.finding_id in conditions
+            and not condition_in_statement(conditions[s.finding_id], s.text)
+        ):
             issue("missing_or_changed_caveat")
         # Never join passages: a quotation or number cannot bridge an omission.
         available = set().union(*(_numbers(p) for p in passages))
@@ -161,6 +197,19 @@ def check_draft(data: SynthesisInput, draft: Draft) -> tuple[CheckIssue, ...]:
                 )
             )
         else:
+            for fid in refs:
+                check_facts(by_id[fid], interpretation.text, interpretation.statement_id)
+            if any(
+                fid in conditions
+                and not condition_in_statement(conditions[fid], interpretation.text)
+                for fid in refs
+            ):
+                issues.append(
+                    CheckIssue(
+                        statement_id=interpretation.statement_id,
+                        code="missing_or_changed_caveat",
+                    )
+                )
             available = set().union(
                 *(_numbers(p.text) for fid in refs for p in by_id[fid].passages)
             )

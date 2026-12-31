@@ -581,6 +581,12 @@ unresolved. A failed parse or a page without readable text is an access limit.
   original offsets, segment and parent sentence IDs, component scores, preview,
   mode, omissions and exact adapter hash. `frozen_request` supplies the identical
   extraction view for repair. Never rebuild it from a search index.
+- Passage policy v2 classifies mapped structure before scoring, retains the
+  original claim alongside item-specific guidance, and marks mapped block
+  boundaries in extraction. The Analyst receives up to six additional selected
+  segments (2,048 serialized segment bytes) from the same windows, subject to
+  the existing group budget. Historical v1 requests keep their original rendering.
+  Capture diagnostics are separate from authorization for alternate acquisition.
 - Authorize each physical page through `research.v3_pages.page_work`, including
   the PubMed summary step. Use `execute_pages` for the eligible set, then
   `agents.v3_discovery.prepare_page_scout` with the owned query and page pairs.
@@ -636,6 +642,16 @@ Ordinary V2 execution and historical contract-only checkpoints stay separate.
   Numeric matching is literal and limited to recognized notation. It
   cannot establish truth, causal inference or semantic equivalence.
 
+### Source conditions and review entries
+
+Fresh runs bind Analyst v4 to assignment policy `context_v2`. The Analyst retains
+the material condition in its statement. Admission rechecks the mapped occurrence
+and carries the exact condition into limitations. Synthesis input v2 checks for
+condition loss in the draft and conclusion. Earlier journals retain their policies.
+Review entries are read-only projections of withheld findings or extraction issues.
+Their quotes require a separate occurrence check. Only admitted findings contribute
+to scores, synthesis or export. A review link never adds a second work.
+
 ## Internal V3 source ranking
 
 Use `storage.v3_projection.validated(checkpoint)` or `read_evidence(path, run_id)`
@@ -645,7 +661,8 @@ order at write and replay. The enclosing brief's digest remains the release
 owner's responsibility. Contract-only assignments without retrieval retain
 their historical membership checks.
 
-- `recommendations.policy` is `researchassistant-v3-ranking-v1`. Iterate
+- Fresh `researchassistant-v3-ranking-v3` preserves the v2 score and recommendation
+  criteria and leaves attribution to the finding text. Replay keeps v1 and v2. Iterate
   `recommendations.combined` once per work. Its ordered finding references
   include assessed relationship, integer hundredths and admission binding.
   Resolve each against `evidence` by finding ID and source ID for the actual
@@ -768,6 +785,15 @@ parent page until its children settle. Resolve existing assignments through
 the journal's validated visit table across search directions. Unscreened
 metadata cannot establish an alias or merge two assigned works.
 
+### Direct claim search in fresh V3
+
+Use the V3 planner prompt and compiler v5 with the validated provider slots.
+Keep the V2 compiler default and historical V3 v4 requests unchanged. The
+settled planner response owns provisional scope. Only a confirmed empty search
+can justify relaxing an optional restriction during an authorized follow-up.
+Freeze generated terms and their originating IDs in the existing discovery
+and passage records. Captured text remains the sole source of quotations.
+
 ## Fresh execution cutover boundary
 
 Use the same V3 runner for fresh desktop, API and CLI research. Select the
@@ -796,3 +822,48 @@ forged counters, transient path swaps between checks or a process ignoring
 the lock and replacing files during commit. An already dispatched call can
 finish after a cancellation. Cold startup and independent inspection still scan
 history. Full journal replay remains the authority for checkpoint integrity.
+
+## V3 pre-capture claim fit
+
+Fresh settings bind `scout.claim_fit_v1`, the V3 Scout response schema and versioned
+Scout and selection prompts. The saved Scout reason and metadata reference explain
+the provisional fit. When capacity is tight, the existing selector can refine the
+order within a group using its recorded rationale. A recommendation cannot put a
+denial ahead of plausible support in the support lane, or reverse that preference
+in the challenge lane. Capture indices stay bound to discovery and decision order.
+Neither step sets an analyst label or admits provider text. Fresh runs bind
+`source.parallel_v1`. The joint collection keeps its planned Scout owner, while the
+item's frozen query identifies the originating capture and assignment action.
+One direct Retrieve with an intact excerpt can reserve a separate capture and
+downstream pair. Its capture index is 300 plus frozen rank, disjoint from the
+ordinary queue and replayable from the saved plan even before physical dispatch.
+The ordinary queue numbers winners per originating action after selection so
+the protected first slot can go to the winner. After an early read, skip a
+contested selector only when reversing all ties under the reviewed claim-fit
+sort leaves the entire fallback order unchanged, including backfill.
+
+The coordinator submits independent ready captures to rolling analysis while
+retaining frontier positions for returned source IDs. Newly revealed identifiers
+wait for earlier claims. Cancellation drains workers before releasing unused
+holds and retains unresolved exposure. These changes leave stage limits,
+qualification and ranking rules unchanged.
+
+## V3 authorization expiry and reviewed publication
+
+Expired follow-up authority returns to the existing Director trigger and affordability
+checks. When an earlier search intent exists for this round, derive the replacement
+plan from the new review ID. Capacity recognition uses the same derivation. Never
+reuse the stale reservation or send an unknown request again. Unused holds stay
+charged against capacity until normal verified retirement.
+
+Fresh settings bind `release.review_required_v1`. Publication requires analyzed
+evidence, settled transport and a passed review of the bound draft. The same check
+runs on journal reconstruction. Earlier policies still reproduce their historical
+limited publications. A missing or failed review leaves the verified sources
+available separately. Unknown final transport retains its exposure.
+
+A worker gate timeout identifies a failed attempt to enter an in-process critical
+section. Preserve exception types and application sites in handling order, without
+messages or source data. A busy error during cancellation cleanup can retain the
+cancelled disposition only with cancellation context and no unresolved transport.
+A cancelled manifest alone cannot establish that sequence or identify the initiator.

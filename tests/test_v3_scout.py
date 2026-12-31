@@ -361,3 +361,243 @@ def test_real_hybrid_six_excerpt_control(tmp_path: Path, monkeypatch: pytest.Mon
     assert hybrid.ranks[0].item_id == items[-1].item_id
     assert control.ranks[0].item_id != hybrid.ranks[0].item_id
     assert bounds[1] > bounds[0]
+
+
+def test_claim_fit_references_are_bound_to_candidate_metadata(tmp_path: Path) -> None:
+    from researchassistant.agents.v3_discovery import _validated
+    from researchassistant.contracts.v3_discovery import V3ScoutBatch, V3ScoutItem, read_scout_batch
+
+    with fixture.owner(tmp_path / "claim-fit.db") as b:
+        history, _, _ = sample(b.run)
+        for event in (*history.gaps, *history.actions):
+            append(b.path, b.run, event, NOW)
+        item = _item(0).model_copy(
+            update={
+                "round_number": 6,
+                "run_id": b.run.run_id,
+                "snippet": "An expert forecasts slower growth.",
+            }
+        )
+        work = prepare_scout(b, history.actions[0].action_id, (item,), enhanced=False)
+        request = work.requests[0].model_copy(update={"requested_output_type": V3ScoutBatch})
+        decision = V3ScoutItem(
+            item_id=item.item_id,
+            decision=ScoutDecision.RETRIEVE,
+            rationale="Relevant expert forecast",
+            estimate="likely_direct_support",
+            reference_field="snippet",
+            reference_text="expert forecasts slower growth",
+        )
+        batch = V3ScoutBatch(run_id=b.run.run_id, items=(decision,))
+        assert _validated(request, batch) == batch
+        # Independent highlights cannot be cited as one continuous reference.
+        candidate = request.input_artifact.candidates[0].model_copy(
+            update={"snippet": "First finding.\n\nSecond finding."}
+        )
+        joined_request = request.model_copy(
+            update={
+                "input_artifact": request.input_artifact.model_copy(
+                    update={"candidates": (candidate,)}
+                )
+            }
+        )
+        joined_decision = decision.model_copy(
+            update={"reference_text": "First finding.\n\nSecond finding."}
+        )
+        with pytest.raises(ValueError, match="clipped Scout metadata"):
+            _validated(joined_request, batch.model_copy(update={"items": (joined_decision,)}))
+        assert read_scout_batch(batch.model_dump_json()) == batch
+        legacy = ScoutBatch(
+            run_id=b.run.run_id,
+            items=(
+                ScoutItem(
+                    item_id=item.item_id, decision=ScoutDecision.MAYBE, rationale="Uncertain"
+                ),
+            ),
+        )
+        assert type(read_scout_batch(legacy.model_dump_json())) is ScoutBatch
+        with pytest.raises(ValueError, match="not present"):
+            _validated(
+                request,
+                batch.model_copy(
+                    update={
+                        "items": (
+                            decision.model_copy(update={"reference_text": "fabricated finding"}),
+                        )
+                    }
+                ),
+            )
+        with pytest.raises(ValueError, match="requires a metadata reference"):
+            V3ScoutItem(
+                item_id=item.item_id,
+                decision=ScoutDecision.SKIP,
+                rationale="Unrelated",
+                estimate="unrelated",
+                reference_field=None,
+                reference_text=None,
+            )
+        uncertain = V3ScoutItem(
+            item_id=item.item_id,
+            decision=ScoutDecision.MAYBE,
+            rationale="Missing context",
+            estimate="unclear",
+            reference_field=None,
+            reference_text=None,
+        )
+        assert _validated(request, V3ScoutBatch(run_id=b.run.run_id, items=(uncertain,)))
+
+
+def test_claim_fit_verified_copy_keeps_speaker_and_thin_abstract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from researchassistant.contracts.v3_settings import V3Setting
+
+    config = settings().model_copy(
+        update={
+            "ranking": (
+                V3Setting(name="discovery.collection_v1", value=True),
+                V3Setting(name="scout.claim_fit_v1", value=True),
+            ),
+            "local_retrieval": retrieval_settings(False),
+        }
+    )
+    monkeypatch.setattr(fixture, "settings", lambda: config)
+    with fixture.owner(tmp_path / "copies.db") as budget:
+        history, _, _ = sample(budget.run)
+        for event in (*history.gaps, *history.actions):
+            append(budget.path, budget.run, event, NOW)
+        denial = 'An opponent said "growth will slow." The authors did not agree.'
+        thin = "Forecasts for urban areas only."
+        items = tuple(
+            _item(
+                i,
+                title="Growth forecast",
+                abstract=thin if i == 0 else None,
+                doi="10.1000/forecast",
+            ).model_copy(
+                update={
+                    "round_number": 6,
+                    "run_id": budget.run.run_id,
+                    "snippet": denial if i else "Growth forecast",
+                }
+            )
+            for i in range(2)
+        )
+        work = prepare_scout(budget, history.actions[0].action_id, items)
+        (candidate,) = work.requests[0].input_artifact.candidates
+        assert candidate.snippet == denial and candidate.abstract == thin
+        target = dict(work.plan.targets)[candidate.item_id]
+        assert {target.url, *target.alternate_urls} >= {i.source_url for i in items}
+
+
+def test_mixed_query_scout_maps_candidates_and_replays(tmp_path: Path) -> None:
+    from researchassistant.contracts.v3_discovery import QueryContext
+
+    with fixture.owner(tmp_path / "mixed-queries.db") as budget:
+        history, _, _ = sample(budget.run)
+        for event in (*history.gaps, *history.actions):
+            append(budget.path, budget.run, event, NOW)
+        items = tuple(
+            _item(i).model_copy(update={"run_id": budget.run.run_id, "round_number": 6})
+            for i in range(2)
+        )
+        contexts = tuple(
+            (
+                item.item_id,
+                QueryContext(
+                    query_id=uuid4(),
+                    conceptual_query_id=uuid4(),
+                    terms=(f"term{i}",),
+                    comparisons=(),
+                    measurements=(),
+                ),
+            )
+            for i, item in enumerate(items)
+        )
+        work = prepare_scout(
+            budget, history.actions[0].action_id, items, query_context=contexts, enhanced=False
+        )
+        request = work.requests[0].input_artifact
+        assert dict(request.candidate_queries) == {
+            item_id: ctx.query_id for item_id, ctx in contexts
+        }
+        assert (
+            prepare_scout(
+                budget, history.actions[0].action_id, items, query_context=contexts, enhanced=False
+            )
+            == work
+        )
+
+
+def test_claim_fit_exa_highlights_keep_boundaries_and_clipping() -> None:
+    from researchassistant.agents.v3_discovery import _work_excerpts
+
+    item = _item(0, abstract=None, provider=DiscoveryProvider.EXA).model_copy(
+        update={"snippet": None}
+    )
+    raw = json.dumps(
+        {
+            "results": [
+                {
+                    "url": item.source_url,
+                    "highlights": [
+                        "A credible first finding.",
+                        "A separate finding.",
+                        "x" * 600,
+                    ],
+                }
+            ]
+        }
+    ).encode()
+    receipt = parse_excerpts(
+        "exa",
+        raw,
+        query=item.query_text,
+        lane=item.direction.value,
+        depth=1,
+        preserve_highlights=True,
+    )
+    snippet, abstract = _work_excerpts((item,), (receipt,))
+    assert abstract is None
+    assert snippet == "A credible first finding.\n\nA separate finding.\n\n" + "x" * 500 + "…"
+
+
+def test_legacy_contextual_scout_request_replays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from researchassistant.agents import v3_discovery
+    from researchassistant.contracts.v3_discovery import QueryContext
+
+    with fixture.owner(tmp_path / "legacy-context.db") as budget:
+        history, _, _ = sample(budget.run)
+        for event in (*history.gaps, *history.actions):
+            append(budget.path, budget.run, event, NOW)
+        item = _item(0).model_copy(update={"run_id": budget.run.run_id, "round_number": 6})
+        context = QueryContext(
+            query_id=uuid4(), conceptual_query_id=uuid4(), terms=(), comparisons=(), measurements=()
+        )
+        original = v3_discovery._request
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                v3_discovery,
+                "_request",
+                lambda budget, number, items, gaps, context, candidate_queries=(): original(
+                    budget, number, items, gaps, context
+                ),
+            )
+            old = prepare_scout(
+                budget,
+                history.actions[0].action_id,
+                (item,),
+                query_context=((item.item_id, context),),
+                enhanced=False,
+            )
+        resumed = prepare_scout(
+            budget,
+            history.actions[0].action_id,
+            (item,),
+            query_context=((item.item_id, context),),
+            enhanced=False,
+        )
+        assert resumed == old
+        assert not resumed.requests[0].input_artifact.candidate_queries

@@ -26,7 +26,13 @@ def captured_target(snapshot: MappedSnapshot) -> Target:
 
 
 _SECTION_NUMBER = re.compile(r"^\s*(?:\d+(?:\.\d+)*[.)]?|[ivxlcdm]+[.)])\s+", re.I)
-_END_SECTIONS = {"references", "bibliography", "footnotes", "acknowledgements", "acknowledgments"}
+_END_SECTIONS = {
+    "references",
+    "bibliography",
+    "footnotes",
+    "acknowledgements",
+    "acknowledgments",
+}
 _NON_BODY = {
     "abstract",
     "keywords",
@@ -55,11 +61,13 @@ def document_access(
         for b in response.mapping.blocks
         if b.kind == "heading"
     }
-    # An abstract can itself contain Methods and Results headings. Require a
-    # substantial introduction and another body section when an abstract exists.
+    # Structured abstracts can also contain body-like headings, so require
+    # substantial article sections as well as a separate abstract summary.
     section = ""
     introduction = False
     body_section = False
+    abstract_summary = False
+    section_words: dict[str, int] = {}
     for block in response.mapping.blocks:
         if block.kind == "heading":
             section = (
@@ -69,19 +77,33 @@ def document_access(
             )
             if section in _END_SECTIONS:
                 break
-        elif (
-            block.kind == "paragraph" and len(response.text[block.start : block.end].split()) >= 30
-        ):
+        elif block.kind == "paragraph":
+            words = len(response.text[block.start : block.end].split())
+            if section == "abstract" and words:
+                abstract_summary = True
+            if section in {"methods", "materials and methods", "results", "discussion"}:
+                section_words[section] = section_words.get(section, 0) + words
+            if words < 30:
+                continue
             if section == "introduction":
                 introduction = True
             elif introduction and section and section not in _NON_BODY:
                 body_section = True
-    if introduction and body_section:
+    if (introduction and body_section) or (
+        abstract_summary and sum(words >= 60 for words in section_words.values()) >= 3
+    ):
         return "full_text"
     if (
         "abstract" not in headings
         and headings
-        & {"methods", "materials and methods", "results", "discussion", "conclusion", "conclusions"}
+        & {
+            "methods",
+            "materials and methods",
+            "results",
+            "discussion",
+            "conclusion",
+            "conclusions",
+        }
         and any(b.kind == "paragraph" for b in response.mapping.blocks)
     ):
         return "full_text"

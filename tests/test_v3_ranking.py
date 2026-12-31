@@ -347,3 +347,22 @@ def test_verified_mirror_and_partial_recomputation(
         )
         damaged = validated(state, damaged=frozenset({original.evidence[0].item.finding_id}))
         assert not damaged.rankings and not damaged.recommendations.combined
+
+
+def test_context_ranking_keeps_expert_and_attributed_scores() -> None:
+    evidence = []
+    for work, basis in zip("abc", ("outcome", "expert", "attributed"), strict=True):
+        row = finding(work, 0, 5)
+        assessment = row.item.assessment
+        review = assessment.review.model_copy(update={"basis": basis})
+        item = row.item.model_copy(
+            update={"assessment": assessment.model_copy(update={"review": review})}
+        )
+        evidence.append(row.model_copy(update={"item": item}))
+    order, ranks = rank_evidence(
+        tuple(evidence), BOTH, snapshots_for(tuple(evidence)), (), contextual=True
+    )
+    assert order.policy == "researchassistant-v3-ranking-v3"
+    assert len(ranks) == 3 and len({r.display for r in ranks}) == 1
+    assert [r.source.work_id for r in ranks if r.recommended] == ["a"]
+    assert all("secondhand" not in " ".join(work.warnings) for work in order.combined)

@@ -1,6 +1,9 @@
 """Cancellation must stop admissions while allowing an in-flight receipt to settle."""
 
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from uuid import uuid4
 
 import httpx
@@ -12,7 +15,63 @@ from test_v3_handoffs import NOW
 from researchassistant.providers.llm import LLMRequest, LLMStage, V2CancellationRequested
 from researchassistant.providers.v3_admission import ServiceResult
 from researchassistant.providers.v3_budget import BudgetFinish
+from researchassistant.research.v3_failure import record_failure_state
+from researchassistant.storage import v3_transactions as journal
 from researchassistant.storage.run_cancellation import request_run_cancellation
+from researchassistant.storage.sqlite_policy import DatabaseBusyError
+from researchassistant.storage.v3_worker import lookup
+
+
+def test_polling_gate_timeout_during_cancellation_then_settlement(tmp_path: Path) -> None:
+    transport_entered, finish_transport = Event(), Event()
+    poll_entered, finish_poll = Event(), Event()
+    with owner(tmp_path / "poll-cancel.db") as budget:
+
+        class Delayed(Adapter):
+            def generate(self, req: LLMRequest) -> BaseModel:
+                transport_entered.set()
+                assert finish_transport.wait(15)
+                return super().generate(req)
+
+        worker = lookup(budget.path, budget.run.run_id)
+        assert worker is not None
+
+        def poll(conn: sqlite3.Connection) -> None:
+            poll_entered.set()
+            assert finish_poll.wait(15)
+
+        adapter = Delayed(budget)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pending = pool.submit(
+                budget.dispatch_model,
+                request(budget, LLMStage.PLANNER),
+                owner=uuid4(),
+                round_number=1,
+                provider=adapter,
+            )
+            try:
+                assert transport_entered.wait(5)
+                request_run_cancellation(budget.path, budget.run.run_id, requested_at=NOW)
+                polling = pool.submit(worker.read, poll)
+                assert poll_entered.wait(5)
+                try:
+                    raise V2CancellationRequested("cancelled")
+                except V2CancellationRequested:
+                    with pytest.raises(DatabaseBusyError) as caught:
+                        with journal.budget_transaction(budget.path, budget.run):
+                            pytest.fail("gate unexpectedly available")
+                failure = caught.value
+            finally:
+                finish_poll.set()
+                finish_transport.set()
+            polling.result(timeout=10)
+            pending.result(timeout=10)
+        detail, cancelled = record_failure_state(budget, failure)
+        assert cancelled
+        assert "DatabaseBusyError" in detail and "V2CancellationRequested" in detail
+        saved = snapshot(budget)
+        assert len(saved.starts) == len(saved.finishes) == adapter.sends == 1
+        assert not saved.unresolved
 
 
 def test_independent_cancel_during_request_allows_settlement(tmp_path: Path) -> None:

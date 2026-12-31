@@ -20,6 +20,7 @@ from researchassistant.agents.v3_search import (
 )
 from researchassistant.agents.v3_selection import SelectionBatch, select_v3_sources
 from researchassistant.agents.v3_strategy_attempt import StrategyFailure
+from researchassistant.contracts.discovery_v2 import V3CompiledQueryAction
 from researchassistant.contracts.model_contracts import DiscoveryProvider
 from researchassistant.contracts.research_planning import V2RoundOneSearchQuery
 from researchassistant.contracts.scraping import ScrapeRequest
@@ -94,6 +95,29 @@ class RoundCoordinator:
     def close(self) -> None:
         self.workers.shutdown(wait=True)
         self.director.close()
+        # All source, planning and Director workers have joined. Cancellation
+        # blocks new starts, but unused envelopes still need a terminal release.
+        if self.budget.scheduler.stopped.is_set():
+            b = self.budget
+            with journal.budget_transaction(b.path, b.run) as (conn, replay):
+                stop = replay.events.get("Stopping")
+                if not isinstance(stop, Stopping) or stop.reason != "cancelled":
+                    return
+                if replay.budget.inflight or replay.budget.unknown:
+                    return
+                for hold in replay.checkpoint().budget.holds:
+                    journal.publish(
+                        conn,
+                        replay,
+                        BudgetRelease(
+                            run=b.run.ref,
+                            plan_id=hold.plan_id,
+                            keys=tuple(q.work.key for q in hold.quotes),
+                            reason="cancelled",
+                            evidence_sha256=fingerprint(replay.budget.plans[hold.plan_id]),
+                        ),
+                        b.clock(),
+                    )
 
     def stop(self, reason: StopReason, detail: str) -> Stopping:
         b = self.budget
@@ -143,7 +167,10 @@ class RoundCoordinator:
                 self.deferred_budget = True
                 return None
             if str(exc) == "stale":
-                self.stop("no_path", "Search authorization expired before dispatch")
+                # The frontier changed while planning waited for a model slot.
+                # Let the next advance reassess it under the normal Director
+                # trigger and remaining budget, while existing evidence drains.
+                return None
             else:
                 self.stop(
                     str(exc),
@@ -601,7 +628,7 @@ class RoundCoordinator:
                 compiled_query=c,
                 created_at=self.budget.clock(),
             )
-            if search.action.round_number == 1
+            if not isinstance(c, V3CompiledQueryAction)
             else V3PageQuery(query_id=key, compiled_query=c)
         )
         return query

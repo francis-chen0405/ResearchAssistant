@@ -88,7 +88,6 @@ from researchassistant.contracts.models import (
 from researchassistant.contracts.provider_results import ProviderPipelineResult
 from researchassistant.contracts.research_policy import V2PipelineIdentity
 from researchassistant.contracts.v3_common import IncompatibleRun
-from researchassistant.research.v3_failure import V3ExecutionError
 from researchassistant.contracts.v3_run import V3Run
 from researchassistant.platform_support.desktop_paths import application_data_dir
 from researchassistant.platform_support.desktop_settings import V3InterfaceSettings
@@ -128,6 +127,7 @@ from researchassistant.research.v2_orchestrator import (
     run_v3_production_pipeline,
     v2_cancellation_requested,
 )
+from researchassistant.research.v3_failure import V3ExecutionError
 from researchassistant.runtime.application_runtime import (
     CLIExitCode,
     repository_identity,

@@ -1836,7 +1836,7 @@ test("V3 terminal messages explain stops without exposing diagnostic details", (
   assert.match(message("unknown", "private diagnostic"), /outcome.*could not be confirmed/);
 });
 
-test("withheld V3 candidates show their reason and unverified source excerpts in the trail", async () => {
+test("withheld V3 candidates show their reason and source context in the trail", async () => {
   const row = {
     section: "trail", work_id: "work", title: "Study", url: "https://example.org/study",
     status: "rejected", reason: "numeric_mismatch",
@@ -1869,9 +1869,80 @@ test("withheld V3 candidates show their reason and unverified source excerpts in
   const output = JSON.stringify(h.render("WorkForTest", work.props));
   assert.match(output, /numbers did not match/);
   assert.match(output, /Unverified candidate/);
-  assert.match(output, /Unverified assessment/);
+  assert.doesNotMatch(output, /Unverified statement|Extracted claim|Copy quote/);
   assert.match(output, /Actual source text/);
   assert.match(output, /https:\/\/example.org\/study/);
+  h.dispose();
+});
+
+test("admitted findings retain adjacent context and link to a withheld sibling review", async () => {
+  const row = {
+    section: "analyzed", work_id: "work", title: "Study", author: "Jane Doe",
+    access: "unavailable", status: "analyzed", audit_id: "rejected sibling",
+    reason: "Attribution unclear", rankings: [], findings: [{ finding_id: "valid",
+      relationship: "qualifies", direction: "support", score: "3", proposition: "A conditional result",
+      limitations: [], quotes: [{ role: "primary", text: "The result improved.",
+        before: "Only in the trial group.", after: "The result remains uncertain.",
+        location: "page 2", start: 10, end: 30 }] }],
+  };
+  const h = hookHarness("features/research/ranked-sources.tsx", {
+    rankedSources: async () => ({ family: "researchassistant-v3", run_id: "run", revision: "r",
+      total: 1, next_cursor: null, status: "completed", items: [row] }),
+  }, { clock: { getSelection: () => null, setTimeout, clearTimeout },
+    environment: { document: { hidden: false, activeElement: null }, setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {} } });
+  const inventory = h.render("RankedSources", { runId: "run", database: "db", watching: false });
+  h.exports.InventoryForTest = inventory.type;
+  const render = () => {
+    const node = h.render("InventoryForTest", inventory.props);
+    node.props.ref.current = { querySelector: () => null, querySelectorAll: () => [] };
+    return node;
+  };
+  render();
+  h.commitEffects();
+  await flushProgress();
+  const work = elementNodes(render()).find(n => n.props?.row === row);
+  assert.ok(work);
+  h.exports.WorkForTest = work.type;
+  const output = JSON.stringify(h.render("WorkForTest", work.props));
+  assert.match(output, /Only in the trial group/);
+  assert.match(output, /The result remains uncertain/);
+  assert.match(output, /Jane Doe/);
+  assert.match(output, /Original unavailable/);
+  assert.match(output, /#review-rejected%20sibling/);
+  assert.match(output, /Review withheld candidate/);
+  h.dispose();
+});
+
+test("terminal Promising shows the original passage without a verified copy action", async () => {
+  const row = {
+    section: "promising", work_id: "work", url: "https://example.org/report", status: "review_needed",
+    reason: "Figures differ", access: "abstract_only",
+    audit_finding: { finding_id: "review", proposition: "Wrong figures", assessment: null,
+      quotes: [{ role: "primary", text: "Original estimate", start: 0, end: 17, location: "Abstract" }] },
+  };
+  const h = hookHarness("features/research/ranked-sources.tsx", {
+    rankedSources: async () => ({ family: "researchassistant-v3", run_id: "run", revision: "r",
+      total: 1, next_cursor: null, status: "completed", released: true, items: [row] }),
+  }, { clock: { getSelection: () => null, setTimeout, clearTimeout },
+    environment: { document: { hidden: false, activeElement: null }, setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {} } });
+  const inventory = h.render("RankedSources", { runId: "run", database: "db", watching: false, final: true });
+  h.exports.InventoryForTest = inventory.type;
+  const render = () => {
+    const node = h.render("InventoryForTest", inventory.props);
+    node.props.ref.current = { querySelector: () => null, querySelectorAll: () => [] };
+    return node;
+  };
+  render();
+  h.commitEffects();
+  await flushProgress();
+  const work = elementNodes(render()).find(n => n.props?.row === row);
+  assert.ok(work);
+  h.exports.WorkForTest = work.type;
+  const output = JSON.stringify(h.render("WorkForTest", work.props));
+  assert.match(output, /Figures differ/);
+  assert.match(output, /Abstract only/);
+  assert.match(output, /Original estimate/);
+  assert.doesNotMatch(output, /Wrong figures|Copy quote/);
   h.dispose();
 });
 

@@ -9,7 +9,6 @@ from uuid import UUID, uuid5
 
 from pydantic import Field, model_validator
 
-from researchassistant.contracts.research_discovery import ScoutBatch
 from researchassistant.contracts.v3_actions import (
     Action,
     ActionHistory,
@@ -30,6 +29,7 @@ from researchassistant.contracts.v3_discovery import (
     DiscoveryWindow,
     LinkedDiscoveryPlan,
     NormalizedPage,
+    read_scout_batch,
 )
 from researchassistant.contracts.v3_evidence import (
     Admission,
@@ -521,8 +521,9 @@ class Replay:
                     raise ValueError("unowned or stale material change")
             case Assignment():
                 event.check_origins(self.history)
-                if event.admission_policy and not any(
-                    p.name == "v3_findings_v3.md" for p in self.identity.settings.prompts
+                configured = self.identity.settings.admission_policy
+                if event.admission_policy != configured and (
+                    event.admission_policy or (configured == "context_v2" and event.retrieval)
                 ):
                     raise ValueError("assignment uses an unconfigured admission policy")
                 rebind = self.events.get(
@@ -568,11 +569,31 @@ class Replay:
                     else self.visits.resolve(target)
                     or self.visits.aliases.get(source.work_id, source.work_id)
                 )
-                if (
-                    source.work_id in self.visits.aliases
-                    and self.visits.aliases[source.work_id] != work
-                ):
-                    raise ValueError("changed assigned work alias")
+                previous = self.visits.aliases.get(source.work_id)
+                if previous and previous != work:
+                    # Search discoveries are provisional. A successful redirect can
+                    # join two URL-only discoveries when neither has been assigned.
+                    aliases = self.visits.aliases
+                    assigned_works = {
+                        aliases.get("source:" + str(a.source.source_id))
+                        for a in self.assigned.values()
+                    }
+                    groups = {
+                        alias for alias, owner in aliases.items() if owner in {previous, work}
+                    }
+                    if (
+                        linked
+                        or previous in assigned_works
+                        or work in assigned_works
+                        or any(not alias.startswith("url:") for alias in groups)
+                        or any(previous in debit for debit in self.visits.debits)
+                        or previous in self.visits.seeds
+                        or previous in self.visits.extended
+                    ):
+                        raise ValueError("changed assigned work alias")
+                    for alias in groups:
+                        if aliases[alias] == previous:
+                            aliases[alias] = work
                 self.visits.remember(target, work, 0)
                 if isinstance(event.snapshot, MappedSnapshot) and (
                     doc := event.snapshot.mapping.document
@@ -753,7 +774,7 @@ class Replay:
                 continue
             finish = self.budget.finishes.get(start.physical_id)
             if finish and finish.state == "completed" and finish.result_json:
-                batch = ScoutBatch.model_validate_json(finish.result_json)
+                batch = read_scout_batch(finish.result_json)
                 return any(d.item_id == item and d.decision.permits_capture for d in batch.items)
         return False
 
@@ -803,22 +824,29 @@ class Replay:
             )
             if not capture_work:
                 raise ValueError("no-passage capture belongs to another plan")
-            discovery = self.events.get(f"discovery/{capture_work.owner}")
-            work_ids = (
-                {
-                    target.aliases[0]
-                    for item, target in discovery.targets
-                    if target.aliases
-                    and any(item in batch for batch in discovery.batches)
-                    and (
-                        target.url == capture.request.url
-                        or capture.snapshot.mapping.document
-                        and target.url in capture.snapshot.mapping.document.urls
-                    )
-                }
+            # A joint discovery plan belongs to its first search, while a
+            # capture may belong to the search that actually found this item.
+            # Retain the owner lookup for plans saved before query attribution.
+            work_ids = {
+                target.aliases[0]
+                for discovery in self.events.values()
                 if isinstance(discovery, DiscoveryPlan)
-                else set()
-            )
+                for item, target in discovery.targets
+                if target.aliases
+                and any(item in batch for batch in discovery.batches)
+                and (
+                    discovery.owner == capture_work.owner
+                    or any(
+                        key == item and context.query_id == capture_work.owner
+                        for key, context in discovery.query_context
+                    )
+                )
+                and (
+                    target.url == capture.request.url
+                    or capture.snapshot.mapping.document
+                    and target.url in capture.snapshot.mapping.document.urls
+                )
+            }
             work_ids.update(
                 pursuit.work_id
                 for pursuit in self.events.values()

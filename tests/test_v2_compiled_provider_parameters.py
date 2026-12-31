@@ -10,7 +10,13 @@ import pytest
 from pydantic import ValidationError
 
 from providers.arxiv import ArxivSearchAdapter
-from providers.config import ArxivConfig, ExaConfig, OpenAlexConfig, PubMedConfig, SerpSearchConfig
+from providers.config import (
+    ArxivConfig,
+    ExaConfig,
+    OpenAlexConfig,
+    PubMedConfig,
+    SerpSearchConfig,
+)
 from providers.discovery_transport import RequestKind, observe_physical_requests
 from providers.exa import ExaSearchAdapter
 from providers.openalex import OpenAlexSearchAdapter
@@ -91,7 +97,11 @@ def test_openalex_compiled_semantic_parameters_use_native_mode_and_cap() -> None
             json={
                 "meta": {"cost_usd": 0.001},
                 "results": [
-                    {"id": "https://openalex.org/W1", "title": "A study", "is_retracted": False}
+                    {
+                        "id": "https://openalex.org/W1",
+                        "title": "A study",
+                        "is_retracted": False,
+                    }
                 ],
             },
         )
@@ -163,7 +173,8 @@ def test_pubmed_compiled_title_abstract_expression_is_sent_to_esearch() -> None:
     adapter = PubMedSearchAdapter(
         PubMedConfig(),
         client=httpx.Client(
-            base_url="https://eutils.ncbi.nlm.nih.gov", transport=httpx.MockTransport(handler)
+            base_url="https://eutils.ncbi.nlm.nih.gov",
+            transport=httpx.MockTransport(handler),
         ),
     )
 
@@ -216,7 +227,8 @@ def test_serpsearch_compiled_query_preserves_quotes_unicode_and_operator_mode() 
     adapter = SerpSearchAdapter(
         SerpSearchConfig(api_key="key"),
         client=httpx.Client(
-            base_url="https://api.serpsearch.com", transport=httpx.MockTransport(handler)
+            base_url="https://api.serpsearch.com",
+            transport=httpx.MockTransport(handler),
         ),
     )
 
@@ -253,19 +265,22 @@ def test_compiled_provider_adapters_fail_closed_without_execution_owner(
         DiscoveryProvider.OPENALEX: OpenAlexSearchAdapter(
             OpenAlexConfig(api_key="key", base_url="https://api.openalex.org"),
             client=httpx.Client(
-                base_url="https://api.openalex.org", transport=httpx.MockTransport(handler)
+                base_url="https://api.openalex.org",
+                transport=httpx.MockTransport(handler),
             ),
         ),
         DiscoveryProvider.ARXIV: ArxivSearchAdapter(
             ArxivConfig(base_url="https://export.arxiv.org"),
             client=httpx.Client(
-                base_url="https://export.arxiv.org", transport=httpx.MockTransport(handler)
+                base_url="https://export.arxiv.org",
+                transport=httpx.MockTransport(handler),
             ),
         ),
         DiscoveryProvider.PUBMED: PubMedSearchAdapter(
             PubMedConfig(base_url="https://eutils.ncbi.nlm.nih.gov"),
             client=httpx.Client(
-                base_url="https://eutils.ncbi.nlm.nih.gov", transport=httpx.MockTransport(handler)
+                base_url="https://eutils.ncbi.nlm.nih.gov",
+                transport=httpx.MockTransport(handler),
             ),
         ),
         DiscoveryProvider.EXA: ExaSearchAdapter(
@@ -277,12 +292,16 @@ def test_compiled_provider_adapters_fail_closed_without_execution_owner(
         DiscoveryProvider.SERPSEARCH: SerpSearchAdapter(
             SerpSearchConfig(api_key="key"),
             client=httpx.Client(
-                base_url="https://api.serpsearch.com", transport=httpx.MockTransport(handler)
+                base_url="https://api.serpsearch.com",
+                transport=httpx.MockTransport(handler),
             ),
         ),
     }[provider]
     request = _request(
-        _action(provider, mode="semantic" if provider is DiscoveryProvider.OPENALEX else None),
+        _action(
+            provider,
+            mode="semantic" if provider is DiscoveryProvider.OPENALEX else None,
+        ),
         semantic=provider is DiscoveryProvider.OPENALEX,
     )
 
@@ -319,3 +338,65 @@ def test_compiled_mode_cannot_be_overridden_by_legacy_semantic_flag() -> None:
             limit=action.effective_depth,
             compiled_query=action,
         )
+
+
+def test_pubmed_compiled_single_doi_is_sent() -> None:
+    run_id = uuid4()
+    query = V2ConceptualQuery(
+        run_id=run_id,
+        artifact_id=discovery_id(run_id, "V2ConceptualQuery", "doi"),
+        identity_key="doi",
+        required_concepts=(V2ConceptGroup(concept="10.1234/example"),),
+        purpose="broad",
+        direction=ResearchDirection.SUPPORT,
+        provider=DiscoveryProvider.PUBMED,
+        round_number=1,
+    )
+    action = compile_query(query, requested_depth=4)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"esearchresult": {"idlist": []}})
+
+    adapter = PubMedSearchAdapter(
+        PubMedConfig(),
+        client=httpx.Client(
+            base_url="https://eutils.ncbi.nlm.nih.gov",
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+    with pytest.raises(SearchProviderError) as exc:
+        _search_observed(adapter, _request(action))
+    assert exc.value.code == SearchFailureCode.EMPTY_RESULTS
+    assert action.query_text == "10.1234/example[doi]"
+    assert seen[0].url.params["term"] == action.query_text
+
+
+@pytest.mark.parametrize("term", ["10.1234/example[doi] OR cancer", "10.1234/example[other]"])
+def test_pubmed_rejects_unbounded_doi_syntax(monkeypatch: pytest.MonkeyPatch, term: str) -> None:
+    import researchassistant.providers.pubmed as pubmed
+
+    action = _action(DiscoveryProvider.PUBMED)
+    request = _request(action)
+    monkeypatch.setattr(
+        pubmed,
+        "compiled_parameters",
+        lambda *args, **kwargs: {
+            "db": "pubmed",
+            "term": term,
+            "retmode": "json",
+            "retmax": request.limit,
+            "sort": "relevance",
+        },
+    )
+    adapter = PubMedSearchAdapter(
+        PubMedConfig(),
+        client=httpx.Client(
+            base_url="https://eutils.ncbi.nlm.nih.gov",
+            transport=httpx.MockTransport(lambda _: pytest.fail("unexpected dispatch")),
+        ),
+    )
+    with pytest.raises(SearchProviderError) as exc:
+        _search_observed(adapter, request)
+    assert exc.value.code == SearchFailureCode.PERMANENT_FAILURE

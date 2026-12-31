@@ -317,7 +317,7 @@ def metrics(
         screened_references=sum(screened.get(i) in {"retrieve", "skip", "maybe"} for i in linked)
         if state.pursuits or linked
         else None,
-        unique_works=len({r.work_id for r in inventory if not r.audit_id}),
+        unique_works=len({r.work_id for r in inventory if r.section != "trail" or not r.audit_id}),
         captures=len(
             {a.source.snapshot_id for a in state.assignments}
             | {f.capture.snapshot.snapshot_id for f in state.budget.finishes if f.capture}

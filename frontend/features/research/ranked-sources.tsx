@@ -63,11 +63,19 @@ export function ResearchCounts({ snapshot, showStop = true }: { snapshot: RunSna
 }
 
 const sourceStatus: Record<string, string> = {
+  review_needed: "Needs review",
   analyzed: "Analysis available",
   screening_pending: "Waiting for an initial review",
   capture_pending: "Waiting for source text",
   extraction_pending: "Waiting for evidence extraction",
   analysis_pending: "Waiting for analysis",
+};
+
+const accessLabels: Record<string, string> = {
+  full_text: "Full text available",
+  abstract_only: "Abstract only",
+  excerpt_only: "Excerpt only",
+  unavailable: "Original unavailable",
 };
 
 const exclusionReasons: Record<string, string> = {
@@ -104,7 +112,7 @@ function readableRelationship(value: string) {
   }
 }
 
-function Work({ row, copying, live }: { row: Row; live: boolean; copying: (delta: number) => void }) {
+function Work({ row, copying, live, onReview }: { row: Row; live: boolean; copying: (delta: number) => void; onReview?: () => void }) {
   const [notice, setNotice] = useState("");
   const url = row.url && safeWebUrl(row.url);
   const label = (value: string) => value.replaceAll("_", " ");
@@ -127,6 +135,7 @@ function Work({ row, copying, live }: { row: Row; live: boolean; copying: (delta
     <article
       className="live-source-card"
       data-work-id={row.work_id}
+      id={row.section === "trail" && row.audit_id ? `review-${encodeURIComponent(row.audit_id)}` : undefined}
       data-recommended={ranks.some((r) => r.recommended)}
     >
       <h3>
@@ -140,8 +149,10 @@ function Work({ row, copying, live }: { row: Row; live: boolean; copying: (delta
       </h3>
       <p>
         {[
+          row.author,
           row.publisher,
           row.date,
+          row.access && (accessLabels[row.access] || label(row.access)),
           row.partial ? "Analysis unfinished" : (live && sourceStatus[row.status]) || row.status.replaceAll("_", " "),
           row.reason && (exclusionReasons[row.reason] || label(row.reason)),
         ]
@@ -153,7 +164,7 @@ function Work({ row, copying, live }: { row: Row; live: boolean; copying: (delta
           <strong>
             {direction(r.direction)} {live && r.position == null ? "Unranked" : `#${r.position ?? ""}`} · {r.score}/5
           </strong>{" "}
-          {r.recommended && <small>★ Recommended</small>}
+          {r.recommended && <small>Recommended</small>}
         </p>
       ))}
       {row.warnings?.map((w) => (
@@ -165,28 +176,19 @@ function Work({ row, copying, live }: { row: Row; live: boolean; copying: (delta
           {[...o.discrepancies, ...o.incomplete].map((note) => " · " + label(note))}
         </p>
       ))}
-      {row.audit_finding && (
+      {row.section === "analyzed" && row.audit_id && onReview && (
+        <p><a href={`#review-${encodeURIComponent(row.audit_id)}`} onClick={onReview}>Review withheld candidate</a></p>
+      )}
+      {row.audit_finding && row.audit_finding.quotes.length > 0 && (
         <details>
-          <summary>Unverified candidate</summary>
-          <p>This candidate was not admitted to the evidence ledger.</p>
-          {row.audit_finding.proposition && <p>Extracted proposition · {row.audit_finding.proposition}</p>}
-          {row.audit_finding.assessment && (
-            <section>
-              <strong>Unverified assessment · {row.audit_finding.assessment.relationship}</strong>
-              <p>{row.audit_finding.assessment.statement}</p>
-              <p>{axes.map((axis, i) => {
-                const a = row.audit_finding!.assessment!.axes;
-                const values = [a.entailment, a.evidence_quality, a.relevance, a.directness, a.quotation_usefulness];
-                return `${axis} ${values[i]}/5`;
-              }).join(" · ")}</p>
-              {row.audit_finding.assessment.limitations.map((l) => <p key={l}>{l}</p>)}
-              {row.audit_finding.assessment.review && <p>Review basis · {label(row.audit_finding.assessment.review.basis)}</p>}
-            </section>
-          )}
+          <summary>{row.section === "promising" ? "Original passage" : "Unverified candidate"}</summary>
+          <p>Only the original source text is shown.</p>
           {row.audit_finding.quotes.map((q) => (
             <figure key={q.role}>
-              <figcaption>Candidate {q.role} excerpt · {q.location || "Source text"} · characters {q.start}–{q.end}</figcaption>
+              <figcaption>Source passage · {q.location || "Source text"} · characters {q.start}–{q.end}</figcaption>
+              {q.before && <p>Context before · {q.before}</p>}
               <blockquote>{q.text}</blockquote>
+              {q.after && <p>Context after · {q.after}</p>}
             </figure>
           ))}
         </details>
@@ -205,7 +207,7 @@ function Work({ row, copying, live }: { row: Row; live: boolean; copying: (delta
                 {live ? readableRelationship(f.relationship) : f.relationship} · {f.score}/5
               </strong>{" "}
               · {direction(f.direction)} search{f.placement && <> · {live ? f.placement : f.placement.replaceAll("_", " ")}</>}
-              <p>{f.proposition}</p>
+              <p><strong>Assessment</strong> · {f.proposition}</p>
               {f.limitations.map((l) => (
                 <p key={l}>{l}</p>
               ))}
@@ -214,7 +216,9 @@ function Work({ row, copying, live }: { row: Row; live: boolean; copying: (delta
                   <figcaption>
                     {live ? `${q.role} quote` : q.role} · {q.location || "Source text"} · characters {q.start}–{q.end}
                   </figcaption>
+                  {q.before && <p>Context before · {q.before}</p>}
                   <blockquote>{q.text}</blockquote>
+                  {q.after && <p>Context after · {q.after}</p>}
                   <button type="button" onClick={() => void copy(q.text)}>
                     Copy quote
                   </button>
@@ -363,12 +367,17 @@ function Inventory({ runId, database, watching, paused, scope, final, releaseHas
       clearInterval(batch);
     };
   }, [database, runId, watching, paused, scope, attempt, final, releaseHash]);
+  useEffect(() => {
+    if (scope !== "trail" || !page || !window.location?.hash.startsWith("#review-")) return;
+    document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
+  }, [page, scope]);
   const items = page?.items ?? [];
   const show = (row: Row, index: number) => (
     <Work
-      key={row.audit_id || (scope === "live" ? row.work_id : row.work_id + index)}
+      key={scope === "live" ? row.work_id : row.section + (row.audit_id || row.work_id + index)}
       row={row}
       live={!final && scope === "live"}
+      onReview={scope === "live" ? () => setExtra("trail") : undefined}
       copying={(delta) => {
         holds.current.copies += delta;
       }}

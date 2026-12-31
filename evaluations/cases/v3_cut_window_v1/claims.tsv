@@ -1,0 +1,25 @@
+id	family	claim	narrower
+01	causal	Electric school buses reduce asthma-related absences among elementary pupils compared with diesel buses.	Fewer symptoms without absences measured.
+02	causal	Countdown signals at urban crossings reduce pedestrian injuries among adults over 65.	Injury effect for all adults.
+03	causal	Removing overdue fines increases library borrowing by low-income households.	Gains only for previously blocked patrons.
+04	causal	Automatic enrollment in school breakfast increases attendance in rural middle schools.	Attendance gains in urban schools.
+05	causal	Warmer streetlights increase nocturnal moth pollination compared with cool white LEDs.	More visits without measured pollen transfer.
+06	mechanism	Root mucilage delays hydraulic disconnection between maize roots and drying soil.	Demonstration in another cereal.
+07	mechanism	Fungal hyphae move phosphorus between separate biological soil crust patches in deserts.	Within-patch transport only.
+08	mechanism	Freeze-thaw cycles increase methane release from peat by opening gas transport pathways.	Increased release without testing the pathway.
+09	mechanism	Jointed basalt promotes groundwater recharge beneath intermittent streams through fracture flow.	Fracture flow without measured recharge.
+10	mechanism	Shell gaping improves intertidal mussel survival during heat exposure through evaporative cooling.	Cooling without survival data.
+11	forecast	By 2040, declining snowpack will shift peak streamflow earlier in the upper Colorado River basin.	A projection for one tributary.
+12	forecast	By 2035, summer cooling demand will exceed winter heating demand in Spanish homes.	Crossover for one city.
+13	forecast	By 2050, saltwater intrusion will reduce dry-season rice production in the Mekong Delta.	Acreage at risk without production estimates.
+14	forecast	Under current policy, offshore wind will supply at least one tenth of Japan’s electricity in 2040.	A scenario requiring additional policy.
+15	forecast	By 2030, automation will reduce total employment in Australian freight forwarding.	Job losses in one occupation only.
+16	expert	Port engineers expect taller container cranes to increase wind-related downtime at exposed terminals.	Assessment for a single crane design.
+17	expert	Conservation biologists consider night lighting a barrier to restoring urban firefly populations.	Expert assessment of courtship disruption alone.
+18	expert	Transit planners consider unreliable transfers a greater obstacle than fares for suburban shift workers.	Comparison for riders generally.
+19	expert	Archivists warn that proprietary file formats threaten long-term access to municipal records.	Warning restricted to one agency.
+20	expert	Power system operators expect household batteries to reduce evening ramping needs in California.	Scenario requiring coordinated dispatch.
+21	near-miss	Free ferry travel in Tallinn reduced weekday car commuting by at least 15 percent in its first year.	A smaller measured reduction from the same ferry policy.
+22	near-miss	Blue roof tiles reduced indoor nighttime temperatures by exactly two degrees Celsius in every school in Reykjavík.	A measured effect in a subset of local schools.
+23	near-miss	A four-day workweek caused a sustained decline in industrial injuries across all Icelandic manufacturing firms.	Injury effects for participating firms only.
+24	near-miss	Digital receipts eliminated bisphenol exposure among supermarket cashiers in Finland.	Exposure reduced short of elimination.

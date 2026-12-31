@@ -21,7 +21,10 @@ from researchassistant.contracts.search import (
 )
 from researchassistant.providers.bounded_network import DeadlineHTTPTransport
 from researchassistant.providers.config import PubMedConfig
-from researchassistant.providers.discovery_transport import bounded_send, physical_request
+from researchassistant.providers.discovery_transport import (
+    bounded_send,
+    physical_request,
+)
 from researchassistant.providers.search import (
     SearchProviderError,
     SearchTimeoutError,
@@ -84,11 +87,14 @@ class PubMedSearchAdapter:
                 or parameters.get("sort") != "relevance"
                 or not isinstance(term, str)
                 or not term.strip()
-                or not any(tag in term.lower() for tag in ("[tiab]", "[title/abstract]"))
+                or not (
+                    any(tag in term.lower() for tag in ("[tiab]", "[title/abstract]"))
+                    or re.fullmatch(r"10\.\d{4,9}/[^\s?#\[\]\"']+\[doi\]", term, re.I)
+                )
             ):
                 raise SearchProviderError(
                     SearchFailureCode.PERMANENT_FAILURE,
-                    "compiled PubMed query must use a bounded Title/Abstract search",
+                    "compiled PubMed query must use a bounded Title/Abstract or DOI search",
                 )
             query_params = parameters
         if self._config.api_key is not None:
@@ -101,7 +107,8 @@ class PubMedSearchAdapter:
             for item in ids
         ):
             raise SearchProviderError(
-                SearchFailureCode.MALFORMED_RESPONSE, "PubMed response omitted result identifiers"
+                SearchFailureCode.MALFORMED_RESPONSE,
+                "PubMed response omitted result identifiers",
             )
         if len(ids) > request.limit:
             raise SearchProviderError(
@@ -122,7 +129,8 @@ class PubMedSearchAdapter:
         records = summaries.get("result") if isinstance(summaries, dict) else None
         if not isinstance(records, dict):
             raise SearchProviderError(
-                SearchFailureCode.MALFORMED_RESPONSE, "PubMed response omitted article summaries"
+                SearchFailureCode.MALFORMED_RESPONSE,
+                "PubMed response omitted article summaries",
             )
         results = _parse_records(
             ids,
@@ -180,7 +188,9 @@ class PubMedSearchAdapter:
             ) from exc
         except httpx.HTTPError as exc:
             raise SearchProviderError(
-                SearchFailureCode.CONNECTION, "PubMed search connection failed", retryable=True
+                SearchFailureCode.CONNECTION,
+                "PubMed search connection failed",
+                retryable=True,
             ) from exc
         _raise_status(response.status_code)
         try:
@@ -325,7 +335,9 @@ def _raise_status(status: int) -> None:
         )
     if 500 <= status < 600:
         raise SearchProviderError(
-            SearchFailureCode.TRANSIENT_OUTAGE, "PubMed is temporarily unavailable", retryable=True
+            SearchFailureCode.TRANSIENT_OUTAGE,
+            "PubMed is temporarily unavailable",
+            retryable=True,
         )
     raise SearchProviderError(
         SearchFailureCode.PERMANENT_FAILURE, f"PubMed search failed with HTTP {status}"

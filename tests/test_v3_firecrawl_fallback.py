@@ -13,7 +13,7 @@ from test_v3_handoffs import NOW, sample
 
 from researchassistant.agents.v3_capture import capture_source
 from researchassistant.contracts.scraping import ScrapeRequest
-from researchassistant.contracts.v3_capture import UnusableCapture
+from researchassistant.contracts.v3_capture import CaptureDiagnostic, UnusableCapture
 from researchassistant.contracts.v3_common import fingerprint
 from researchassistant.contracts.v3_settings import V3ProviderBudget
 from researchassistant.evidence.v3_content import redirect_reason
@@ -204,13 +204,17 @@ def test_firecrawl_is_separately_admitted_per_capture_and_replayed(
         if failure in {"forbidden", "key", "preflight_timeout"}:
             result = capture_source(budget, work, primary, request, fallback=fallback)
             assert result.state == "failed"
-            assert result.result_json == (
-                "inaccessible"
-                if failure == "forbidden"
-                else "timeout"
-                if failure == "preflight_timeout"
-                else "authentication_failure"
-            )
+            if failure == "preflight_timeout":
+                assert result.result_json == "timeout"
+            else:
+                diagnostic = CaptureDiagnostic.model_validate_json(result.result_json)
+                assert diagnostic.reason == "access_failed"
+                assert diagnostic.provider_code == (
+                    "inaccessible" if failure == "forbidden" else "authentication_failure"
+                )
+                assert diagnostic.request.provider == (
+                    "fixture" if failure == "forbidden" else "firecrawl"
+                )
             assert capture_source(budget, work, primary, request, fallback=fallback) == result
             assert len(calls) == int(failure == "key")
             if failure == "preflight_timeout":

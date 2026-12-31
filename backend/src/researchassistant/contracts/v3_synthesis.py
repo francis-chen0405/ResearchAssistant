@@ -55,7 +55,7 @@ class BoundFinding(V3Model):
 
 
 class SynthesisInput(V3Model):
-    version: Literal["v3-synthesis-input-v1"] = "v3-synthesis-input-v1"
+    version: Literal["v3-synthesis-input-v1", "v3-synthesis-input-v2"] = "v3-synthesis-input-v1"
     run: V3RunRef
     exact_claim: Text
     scope: tuple[Text, ...] = ()

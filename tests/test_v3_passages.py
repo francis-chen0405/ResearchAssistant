@@ -160,3 +160,61 @@ def test_exactly_100000_words_and_repeated_terms() -> None:
         assert result == rank_passages(doc, CLAIM, PassageQueries(), search)
     assert CLAIM in selected_text(doc, result)
     check_offsets(doc, result)
+
+
+def relationship_html() -> str:
+    return (
+        "<h2>Definitions</h2><p>Outlay means spending per planted hectare.</p>"
+        "<h2>Findings</h2><p>The institute studied tenant growers in Zürich. "
+        "Their yearly outlay fell against untreated farms. "
+        "This held under irrigation alone.</p>"
+        "<h2>Replication</h2><p>Other growers saw no decrease in yearly outlay.</p>"
+        "<table><caption>Yearly outlay</caption><tr><th>Group</th><th>EUR/ha</th></tr>"
+        "<tr><td>Tenants</td><td>42</td></tr>"
+        "</table><aside id='fn1'>Note: excludes land rent.</aside>"
+        "<h2>References</h2>"
+        + "".join(
+            f"<p>[{i}] Smith, J. (2020). Annual cost per acre changed. "
+            f"Annual cost per acre changed. Journal of Agronomy, 12, {i}–90. "
+            f"doi:10.1234/acre.{i}</p>"
+            for i in range(1, 52)
+        )
+    )
+
+
+def test_paraphrase_opposition_and_table_survive_bibliography_pressure() -> None:
+    doc = snapshot(relationship_html())
+    inputs = PassageQueries(
+        terms=("yearly outlay",),
+        measurements=("spending per planted hectare",),
+        comparisons=("untreated farms",),
+    )
+    with LocalSearch(retrieval_settings(False)) as search:
+        result = rank_passages(doc, CLAIM, inputs, search)
+    check_offsets(doc, result)
+    text = selected_text(doc, result)
+    assert "The institute studied tenant growers" in text
+    assert "fell against untreated farms" in text and "under irrigation alone" in text
+    assert "no decrease" in text and "Outlay means" in text
+    assert "Smith" not in text and "Smith" in doc.normalized_text
+    assert "bibliography_withheld" in result.omissions
+    assert any(
+        "Group EUR/ha Tenants 42 Note: excludes land rent."
+        in " ".join(result.spans[i - 1].text for i in w.sentence_ids)
+        for w in result.windows
+    )
+    context = doc.mapping.tables[0].numeric_context(2, 2)
+    assert context.headers[0].value == "EUR/ha" and context.row_label.value == "Tenants"
+
+
+def test_short_document_contents_references_and_widgets_preserve_body() -> None:
+    doc = snapshot(
+        "<h2>Table of contents</h2><ul><li>References</li></ul>"
+        "<p>Annual cost per acre changed only on small farms.</p>"
+        "<h2>Related articles</h2><ul><li>Annual cost per acre changed abroad</li></ul>"
+        "<h2>References</h2><p>[1] Smith (2020). Annual cost per acre changed. doi:10.1234/a</p>"
+    )
+    with LocalSearch(retrieval_settings(False)) as search:
+        result = rank_passages(doc, CLAIM, PassageQueries(), search)
+    assert selected_text(doc, result) == "Annual cost per acre changed only on small farms."
+    check_offsets(doc, result)

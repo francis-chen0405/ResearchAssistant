@@ -12,6 +12,18 @@ from researchassistant.contracts.v3_capture import MappedSnapshot
 from researchassistant.contracts.v3_common import digest
 from researchassistant.contracts.v3_passages import PassageQueries, WindowScore, weighted_score
 from researchassistant.contracts.v3_retrieval import Match, RetrievalMode
+from researchassistant.evidence.v3_sections import SectionKind, classify_sections
+
+_RELATION = re.compile(
+    r"\b(?:increas\w*|decreas\w*|reduc\w*|declin\w*|fell|rose|higher|lower|"
+    r"chang\w*|effect\w*|associat\w*|predict\w*|caus\w*|correlat\w*|"
+    r"unrelated|unchanged|did not|no difference)\b",
+    re.I,
+)
+_CONTEXT = re.compile(
+    r"\b(?:limitations?|definitions?|caveats?|defined as|restricted to|only if)\b", re.I
+)
+_EXCLUDED = {"navigation", "bibliography"}
 
 # Each cue family votes once. A larger number of repeats has no effect.
 CUES = tuple(
@@ -41,7 +53,10 @@ class Ranked:
 
 
 def _groups(
-    snapshot: MappedSnapshot, spans: tuple[Passage, ...], omissions: set[str]
+    snapshot: MappedSnapshot,
+    spans: tuple[Passage, ...],
+    omissions: set[str],
+    kinds: tuple[SectionKind, ...],
 ) -> list[tuple[int, int, bool]]:
     """Keep table context atomic. Never splice a lost page or cross a heading."""
     tables: dict[int, int] = {}
@@ -53,6 +68,15 @@ def _groups(
             continue
         a = bisect_right(spans, min(s.start for s in locations), key=lambda s: s.end)
         b = bisect_left(spans, max(s.end for s in locations), key=lambda s: s.start)
+        # Web tables may have a separate, immediately following note block.
+        if (
+            b < len(spans)
+            and kinds[b] == "footnote"
+            and spans[b].page == spans[b - 1].page
+            and re.match(r"notes?\s*[:.]", spans[b].text, re.I)
+        ):
+            note = snapshot.mapping.region(spans[b].start, spans[b].end)
+            b = bisect_left(spans, note.end, key=lambda s: s.start)
         if a < b:
             tables[a] = max(b, tables.get(a, 0))
         try:
@@ -74,9 +98,12 @@ def _groups(
                     end = max(end, tables[key])
             if not any(i <= key < end for key in unsafe):
                 groups.append((i, end, True))
+        elif kinds[i] in _EXCLUDED:
+            omissions.add(f"{kinds[i]}_withheld")
+            end = i + 1
         else:
             end = i + 1
-            while end < len(spans) and end not in tables:
+            while end < len(spans) and end not in tables and kinds[end] == kinds[i]:
                 a, b = spans[end - 1], spans[end]
                 if (a.page, a.section) != (b.page, b.section) or b.start - a.end > 2:
                     break
@@ -87,12 +114,15 @@ def _groups(
 
 
 def _windows(
-    snapshot: MappedSnapshot, spans: tuple[Passage, ...], omissions: set[str]
+    snapshot: MappedSnapshot,
+    spans: tuple[Passage, ...],
+    omissions: set[str],
+    kinds: tuple[SectionKind, ...],
 ) -> list[tuple[int, ...]]:
     words = [len(s.text.split()) for s in spans]
     sizes = [len(s.text.encode()) + 1 for s in spans]
     windows = []
-    for left, right, table in _groups(snapshot, spans, omissions):
+    for left, right, table in _groups(snapshot, spans, omissions, kinds):
         if table:
             if sum(sizes[left:right]) <= 4096 and sum(words[left:right]) <= 300:
                 windows.append(tuple(range(left, right)))
@@ -152,7 +182,8 @@ def rank_passages(
     if inputs.preview is None:
         omissions.add("preview_unknown")
     spans = mapped_passages(snapshot, subdivide=True)
-    candidates = _windows(snapshot, spans, omissions)
+    kinds = classify_sections(snapshot, spans)
+    candidates = _windows(snapshot, spans, omissions, kinds)
     unique: dict[str, tuple[int, ...]] = {}
     for ids in candidates:
         text = " ".join(spans[i].text for i in ids)
@@ -176,7 +207,23 @@ def rank_passages(
         gap = max(gap_scores.values(), default=None)
         name = spans[ids[0]].section or ""
         flags = [bool(expr.search(text)) for expr in CUES]
-        cues = sum(flags) / len(flags)
+        # Reward co-occurrence, not direction. A null or opposing result can
+        # match the same subject, measure and comparator as a positive one.
+        matches = {
+            q
+            for q, match in zip(scores.queries, row, strict=True)
+            if match.keyword or (match.semantic or 0) >= 0.8
+        }
+        relationship = bool(matches.intersection(base)) and (
+            bool(_RELATION.search(text)) or flags[2] or kinds[ids[0]] == "table"
+        )
+        complementary = bool(
+            matches.intersection(inputs.measurements + inputs.comparisons)
+        ) and bool(
+            matches.intersection((claim, *inputs.terms))
+            - set(inputs.measurements + inputs.comparisons)
+        )
+        cues = (sum(flags) + 2 * relationship + complementary) / (len(flags) + 3)
         section = (
             1.0
             if any(
@@ -200,7 +247,7 @@ def rank_passages(
                 sections.add(name.casefold())
             measures.update(MEASURE.findall(text))
             covered.update(i for i in gaps if row[i].keyword or gap_scores[i] >= 0.8)
-        if not (relevant or flags[3] or flags[4]):
+        if not (relevant or flags[3] or flags[4] or _CONTEXT.search(text)):
             omissions.add("no_useful_match")
             continue
         ranked.append(
@@ -222,8 +269,19 @@ def rank_passages(
         if not any(reason.endswith("_withheld") for reason in omissions):
             best = max(ranked, key=lambda r: r.score)
             ranked = [best.model_copy(update={"sentence_ids": tuple(s.sentence_id for s in spans)})]
+    # Keep short neighboring qualifications with their anchor even when
+    # budget trimming later retains just the top window. IDs remain separate
+    # in the request across sections, and quote binding checks mapped blocks.
     selected = []
     used: set[int] = set()
+    adjacent = {}
+    for w in ranked:
+        if len(w.sentence_ids) <= 12:
+            parts = [spans[i - 1] for i in w.sentence_ids]
+            if sum(len(p.text.split()) for p in parts) <= 60 and _CONTEXT.search(
+                " ".join(p.text for p in parts)
+            ):
+                adjacent[w.sentence_ids[0] - 1] = adjacent[w.sentence_ids[-1] + 1] = w
     for window in sorted(ranked, key=lambda w: (-w.score, w.sentence_ids)):
         fresh = tuple(i for i in window.sentence_ids if i not in used)
         if not fresh:
@@ -232,6 +290,20 @@ def rank_passages(
         if len(selected) == slots:
             omissions.add("band_limit")
             break
+        if not any(kinds[i - 1] == "table" for i in fresh):
+            for edge in (fresh[0], fresh[-1]):
+                neighbor = adjacent.get(edge)
+                if not neighbor or used.intersection(neighbor.sentence_ids):
+                    continue
+                joined = tuple(sorted(set(fresh + neighbor.sentence_ids)))
+                parts = [spans[i - 1] for i in joined]
+                if (
+                    parts[0].page == parts[-1].page
+                    and not any(kinds[i - 1] == "table" for i in joined)
+                    and sum(len(p.text.split()) for p in parts) <= 210
+                    and sum(len(p.text.encode()) + 1 for p in parts) <= 4096
+                ):
+                    fresh = joined
         used.update(fresh)
         selected.append(window.model_copy(update={"sentence_ids": fresh}))
     return Ranked(scores.status, band, slots, spans, tuple(selected), tuple(sorted(omissions)))

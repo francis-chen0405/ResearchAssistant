@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from test_metadata_ranking import _item
-from test_query_compiler import _query
+from test_query_compiler import _query, _v3_query
 
 from researchassistant.agents.v2_discovery import _scout_ids, cluster_discovery_items
 from researchassistant.agents.v3_discovery import _cluster_targets, _fuse
@@ -92,6 +92,17 @@ def test_lexical_queries_are_concise_and_doi_is_addressed_directly() -> None:
             (("the effects of traffic camera enforcement on urban road safety", ()),),
         )
     )
-    assert "urban road safety" not in long.query_text
+    assert long.query_text == '("effects traffic camera urban road safety"[tiab])'
+    v5 = compile_query(
+        _v3_query(
+            DiscoveryProvider.PUBMED,
+            (("the effects of traffic camera enforcement on urban road safety", ()),),
+        ),
+        _compiler_version="source-query-compiler-v5",
+    )
+    for word in ("traffic", "camera", "enforcement", "urban", "road", "safety"):
+        assert f'"{word}"[tiab]' in v5.query_text
+    assert " OR " not in v5.query_text
+    validate_compiled_action(v5)
     validate_compiled_action(doi)
     validate_compiled_action(long)

@@ -11,6 +11,7 @@ separately pursued. No status polling is performed.
 
 from __future__ import annotations
 
+import argparse
 import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
@@ -23,7 +24,7 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 from time import monotonic, sleep
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -39,6 +40,7 @@ from researchassistant.contracts.query_planning import (
 )
 from researchassistant.contracts.research_directions import ResearchDirections
 from researchassistant.contracts.v3_evidence import Settlement
+from researchassistant.contracts.v3_synthesis import Draft, Interpretation, Statement
 from researchassistant.platform_support.desktop_settings import V3InterfaceSettings
 from researchassistant.providers.clients import ProviderClients
 from researchassistant.providers.config import CaptureConfig
@@ -52,6 +54,8 @@ from researchassistant.providers.v2_factory import (
 from researchassistant.providers.v3_budget import BudgetFinish
 from researchassistant.research.v2_orchestrator import run_v3_production_pipeline
 from researchassistant.storage import v3_transactions as journal
+from researchassistant.storage.v3_projection import validated
+from researchassistant.storage.v3_rows import rows
 
 NOW = datetime(2026, 12, 13, tzinfo=UTC)
 DELAYS = dict(model=0.025, page=0.08, openalex=0.01, capture=0.035, slow_capture=0.3)
@@ -65,6 +69,8 @@ class Meter:
         self.active = self.peak = 0
         self.last_transport = 0.0
         self.first_admission = None
+        self.captures: dict[UUID, float] = {}
+        self.admissions: dict[str, float] = {}
 
     @contextmanager
     def span(self, name: str, transport: bool = False) -> Iterator[None]:
@@ -141,6 +147,10 @@ def instrument(meter: Meter) -> Iterator[None]:
         path: Path, identity: journal.V3Run, event: journal.Event, created_at: datetime
     ) -> journal.Receipt:
         result = original_append(path, identity, event, created_at)
+        elapsed = monotonic() - meter.started
+        if isinstance(event, BudgetFinish) and event.capture:
+            with meter.lock:
+                meter.captures.setdefault(event.capture.snapshot.snapshot_id, elapsed)
         settlement = (
             event
             if isinstance(event, Settlement)
@@ -153,7 +163,10 @@ def instrument(meter: Meter) -> Iterator[None]:
         ):
             with meter.lock:
                 if meter.first_admission is None:
-                    meter.first_admission = monotonic() - meter.started
+                    meter.first_admission = elapsed
+                for item in settlement.items:
+                    if item.state == "admitted":
+                        meter.admissions.setdefault(item.finding_id, elapsed)
         return result
 
     def rank(*args: object, **kwargs: object) -> object:
@@ -198,7 +211,7 @@ def judgment(fid: str) -> dict[str, object]:
     )
 
 
-def run(tmp_path: Path) -> None:
+def run(tmp_path: Path, *, reviewed: bool = False) -> None:
     setup = monotonic()
     expansion, stop = True, False
 
@@ -221,12 +234,18 @@ def run(tmp_path: Path) -> None:
         calls[kind] += 1
         if kind == "V2InitialPlannerConceptsOutput":
             answer = dict(
+                scope_interpretations=[
+                    dict(
+                        description="A study measuring the claimed effect across sites",
+                        impact="Baseline similarity alone does not show a measured effect",
+                    )
+                ],
                 queries=[
                     concepts(lane["strategy"].replace("_", " ")).model_dump(mode="json")
                     for lane in data["search_lanes"]
-                ]
+                ],
             )
-        elif kind == "ScoutBatch":
+        elif kind in {"ScoutBatch", "V3ScoutBatch"}:
             answer = dict(
                 run_id=data["run_id"],
                 items=[
@@ -234,6 +253,11 @@ def run(tmp_path: Path) -> None:
                         item_id=c["item_id"],
                         decision="retrieve",
                         rationale="Relevant fixture",
+                    )
+                    | (
+                        dict(estimate="unclear", reference_field=None, reference_text=None)
+                        if kind == "V3ScoutBatch"
+                        else {}
                     )
                     for c in data["candidates"]
                 ],
@@ -278,6 +302,42 @@ def run(tmp_path: Path) -> None:
                 override_id=None,
                 justification=None,
                 extension=None,
+            )
+        elif kind == "Draft" and not reviewed:
+            raise httpx.ReadTimeout("simulated unknown draft outcome")
+        elif kind == "Draft":
+            findings = data["findings"] if "findings" in data else data["evidence"]["findings"]
+            evidence = data if "findings" in data else data["evidence"]
+            answer = Draft(
+                statements=tuple(
+                    Statement(
+                        finding_id=f["finding_id"],
+                        ledger_id=UUID(f["ledger_id"]),
+                        source_id=UUID(f["source_id"]),
+                        passage_indexes=(0,),
+                        relationship=f["relationship"],
+                        text=f["passages"][0]["text"][:1000],
+                        qualifiers=tuple(f["qualifiers"]),
+                    )
+                    for f in findings
+                ),
+                gap_ids=tuple(evidence["evidence_status"]["unresolved_gap_ids"]),
+                interpretation=Interpretation(
+                    finding_ids=tuple(f["finding_id"] for f in findings),
+                    text="The findings describe the measured effect within the study scope.",
+                )
+                if evidence["evidence_status"]["status"] != "insufficient"
+                else None,
+            ).model_dump(mode="json")
+        elif kind == "ReviewResponse":
+            answer = dict(
+                draft_sha256=data["draft_sha256"],
+                statements=[
+                    dict(statement_id=sid, failed=[], reason="Checked against the passages")
+                    for sid in data["statement_ids"]
+                ],
+                global_failures=[],
+                reason="Checked the complete draft",
             )
         else:
             raise AssertionError(kind)
@@ -403,6 +463,18 @@ def run(tmp_path: Path) -> None:
         with instrument(meter), patch("socket.socket.connect", no_network):
             result = run_v3_production_pipeline("Exact Claim", **kwargs)
         elapsed = monotonic() - started
+        # Retrospective fixture oracle. A title, Scout pick or bare admission
+        # cannot establish that the displayed primary actually contains the result.
+        inventory = rows(result, validated(result))
+        admitted = [(r, f) for r in inventory if r.section == "analyzed" for f in r.findings]
+        supports = [(r, f) for r, f in admitted if f.relationship == "supports"]
+        usable = [
+            (r, f)
+            for r, f in supports
+            if any(
+                q.role == "primary" and "measured a 5% effect in Zürich" in q.text for q in f.quotes
+            )
+        ]
         print(
             json.dumps(
                 {
@@ -415,6 +487,25 @@ def run(tmp_path: Path) -> None:
                     },
                     "setup_seconds": started - setup,
                     "wall_seconds": elapsed,
+                    "first_useful_capture_seconds": min(
+                        (meter.captures[f.snapshot_id] for _, f in usable), default=None
+                    ),
+                    "first_analyzed_support_seconds": min(
+                        (meter.admissions[f.finding_id] for _, f in usable), default=None
+                    ),
+                    "supporting_urls": sorted({r.url for r, _ in usable if r.url}),
+                    "supporting_works": len({r.work_id for r, _ in usable}),
+                    "qualifies": sum(f.relationship == "qualifies" for _, f in admitted),
+                    "support_missing_fixture_result": len(supports) - len(usable),
+                    "mock_transport_attempts": sum(
+                        n for k, n in calls.items() if not k.startswith("/")
+                    ),
+                    "known_usd": str(
+                        sum(b.spent for b in result.budget.balances if b.resource.endswith("/usd"))
+                    ),
+                    "unmeasured": len(result.budget.unmeasured),
+                    "unresolved": len(result.budget.unresolved),
+                    "finish_states": Counter(f.state for f in result.budget.finishes),
                     "calls": calls,
                     "post_transport_drain_seconds": monotonic() - meter.last_transport,
                     "first_admission_seconds": meter.first_admission,
@@ -425,7 +516,8 @@ def run(tmp_path: Path) -> None:
                     ),
                     "completed_sources": len(result.completed_sources),
                     "linked": len(result.linked),
-                    "released": result.release is not None,
+                    "released": bool(result.release and result.release.publication),
+                    "review": result.release.review_status if result.release else None,
                 },
                 indent=2,
             )
@@ -433,5 +525,12 @@ def run(tmp_path: Path) -> None:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--reviewed",
+        action="store_true",
+        help="Supply a valid draft and independent mock review instead of an unknown draft outcome",
+    )
+    args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        run(Path(tmp))
+        run(Path(tmp), reviewed=args.reviewed)

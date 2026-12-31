@@ -5,7 +5,6 @@ by RunBudget. A frozen Scout plan and its completed responses form the replayabl
 queue, in rank order. Uncertain requests are deliberately propagated to the owner.
 """
 
-from collections import deque
 from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
@@ -19,14 +18,20 @@ from researchassistant.agents.v3_discovery import scout_batch_for_source
 from researchassistant.agents.v3_group_workers import RollingAnalysis, analyze
 from researchassistant.agents.v3_link_scout import prepare_link_scout
 from researchassistant.agents.v3_passages import NoUsefulPassage, prepare_source
-from researchassistant.agents.v3_selection import prioritize_frontier
+from researchassistant.agents.v3_selection import (
+    EARLY_INDEX,
+    early_read_eligible,
+    frontier_capacity,
+    prioritize_frontier,
+)
 from researchassistant.contracts.discovery_v2 import V2PreviewRequest, discovery_id
 from researchassistant.contracts.research_directions import ResearchDirection
-from researchassistant.contracts.research_discovery import ScoutBatch, ScoutDecision
+from researchassistant.contracts.research_discovery import ScoutBatch, ScoutCandidate, ScoutDecision
 from researchassistant.contracts.scraping import ScrapeRequest
 from researchassistant.contracts.v3_actions import Action, Assignment, SourceRef
 from researchassistant.contracts.v3_capture import MappedSnapshot
 from researchassistant.contracts.v3_common import fingerprint
+from researchassistant.contracts.v3_discovery import V3ScoutItem
 from researchassistant.contracts.v3_pursuit import Pursuit, Target
 from researchassistant.contracts.v3_transition import (
     ActionDone,
@@ -109,7 +114,7 @@ class SourceFlow:
     def process_pages(
         self, pages: tuple[tuple[SearchAction, PageResult], ...], *, capacity: int
     ) -> PageFlowResult:
-        """Screen a frozen collection before consuming the direction's source target."""
+        """Overlap one protected read with screening of the frozen collection."""
         if not pages:
             raise ValueError("empty discovery collection")
         search = pages[0][0]
@@ -124,7 +129,8 @@ class SourceFlow:
             raise ValueError("duplicate discovery owner")
         budget = self.owner.budget
         work = self.owner.prepare_scout_pages(pages, capacity=capacity)
-        approved = {}
+        approved: dict[UUID, ScoutCandidate] = {}
+        assessments: dict[UUID, V3ScoutItem] = {}
         retrieved = set()
         scout_blocked = False
         scout_failed = False
@@ -146,57 +152,9 @@ class SourceFlow:
                 admitted.set()
 
         scheduler = budget.scheduler
-        # Slot zero converts the protected Scout minimum before the remaining
-        # independent batches compete for additional budget.
-        with (
-            scheduler.stage_scope("scout"),
-            ThreadPoolExecutor(max_workers=POLICY.scout.maximum) as pool,
-        ):
-            running: dict[Future, int] = {}
-            next_index = 0
-            admitted: Event | None = None
-            while next_index < len(work.requests) or running:
-                scheduler.check_cancelled()
-                limit = scheduler.update_stage(
-                    "scout", ready=len(work.requests) - next_index, running=len(running)
-                )
-                while next_index < len(work.requests) and len(running) < limit:
-                    if next_index and 0 in running.values():
-                        break
-                    # Reserve first attempts in frontier order before allowing
-                    # the next batch to compete for the remaining budget.
-                    if admitted and not admitted.is_set():
-                        break
-                    admitted = Event()
-                    running[pool.submit(scout, next_index, admitted)] = next_index
-                    next_index += 1
-                if admitted and not admitted.wait(0.1):
-                    continue
-                done, _ = wait(running, timeout=POLICY.tick_seconds, return_when=FIRST_COMPLETED)
-                for future in sorted(done, key=running.__getitem__):
-                    index = running.pop(future)
-                    response = future.result()
-                    if response is False:
-                        scout_blocked = True
-                        continue
-                    if response is None:
-                        scout_failed = True
-                        continue
-                    request = work.requests[index]
-                    candidates = {item.item_id: item for item in request.input_artifact.candidates}
-                    for item in response.items:
-                        if item.decision.permits_capture:
-                            approved[item.item_id] = candidates[item.item_id]
-                            if item.decision == ScoutDecision.RETRIEVE:
-                                retrieved.add(item.item_id)
-        # Preserve discovery rank within each decision tier. The frontier selector
-        # may refine this order when only part of the protected batch fits.
-        ranks = sorted(work.plan.ranks, key=lambda item: (item.item_id not in retrieved, item.rank))
-        selected = [rank for rank in ranks if rank.item_id in approved]
-        completed: list[UUID] = []
         pending: dict[UUID, Assignment] = {}
         had_failure = False
-        budget_blocked = scout_blocked
+        budget_blocked = False
         policy = search.compiled.policy
         direction_limit = getattr(policy, "sources_per_direction_per_round", None)
         state = journal.read_checkpoint(budget.path, budget.run.run_id)
@@ -206,87 +164,218 @@ class SourceFlow:
             >= direction_limit
         )
         targets = dict(work.plan.targets)
-        # Preserve rank indices as transport identities even when selection changes order.
-        indexed = {rank.item_id: (index, rank) for index, rank in enumerate(selected)}
-        if len(selected) > 1:
-            frontier = tuple(approved[r.item_id] for r in selected)
-            groups = []
-            templates = self._capture_templates(search.action.round_number)
-            for index, rank in enumerate(selected):
-                target = targets.get(rank.item_id)
-                if not target or not target.aliases:
-                    raise ValueError("Scout result lacks a frozen work identity")
-                request = ScrapeRequest(url=approved[rank.item_id].source_url, timeout_seconds=10)
-                quote = self.capture_work(search.action, index, request)
-                groups.append(
-                    self._capture_steps_with_templates(quote, target.aliases[0], templates)
+
+        actions = {s.action.action_id: s.action for s, _ in pages}
+        parallel = any(
+            setting.name == "source.parallel_v1" and setting.value is True
+            for setting in budget.run.settings.ranking
+        )
+        origins = (
+            {item: actions[ctx.query_id] for item, ctx in work.plan.query_context}
+            if parallel
+            else {}
+        )
+        candidates = {c.item_id: c for req in work.requests for c in req.input_artifact.candidates}
+        early_indices = {r.item_id: EARLY_INDEX + r.rank for r in work.plan.ranks}
+        # Dedicated indices bind the choice to a frozen rank even before transport.
+        # A round's provisional capture/0 stays available to the ordinary frontier.
+        with budget._transaction() as (_, replay):
+            saved = [
+                item
+                for item, idx in early_indices.items()
+                if uuid5(origins.get(item, search.action).action_id, f"capture/{idx}")
+                in replay.budget.plans
+            ]
+            ordinary_reserved = any(
+                plan.priority == "capture"
+                and any(
+                    q.work.owner in actions
+                    and q.work.stage == "capture"
+                    and q.work.index < EARLY_INDEX
+                    for q in plan.quotes
                 )
-            state = journal.read_checkpoint(budget.path, budget.run.run_id)
-            remaining = (
-                max(
-                    0,
-                    direction_limit
-                    - usable_source_count(
-                        state, search.action.round_number, search.action.direction
-                    ),
-                )
-                if direction_limit is not None
-                else None
+                for plan in replay.budget.plans.values()
             )
-            gaps = tuple(
-                (str(g.gap_id), g.unsupported_component)
-                for g in state.history.gaps
-                if g.gap_id in search.action.proposal.gap_ids
-            )
-            order = prioritize_frontier(
-                budget,
-                action_id=search.action.action_id,
-                round_number=search.action.round_number,
-                candidates=frontier,
-                gaps=gaps,
-                steps=tuple(groups),
-                provider=self.model_factory(),
-                limit=remaining,
-                legacy_ids=tuple(r.item_id for r in selected if r.item_id in retrieved),
-            )
-            selected = [indexed[item_id][1] for item_id in order]
-        # The coordinator alone claims identities and reserves envelopes. Results
-        # are published in frontier order even when transports finish out of order.
+        if len(saved) > 1:
+            raise ValueError("multiple early captures for one collection")
+        saved_early = saved[0] if saved else None
+        replaying = ordinary_reserved or any(
+            s.quote.work.owner in actions
+            and s.quote.work.stage in {"capture", "resolve"}
+            or s.quote.work.owner == uuid5(search.action.action_id, "source-selection-frontier-v1")
+            for s in state.budget.starts
+        )
+        early: UUID | None = None
         ordered: dict[int, UUID] = {}
-        captures: deque[tuple[int, Work, Target, Future[ServiceResult]]] = deque()
+        captures: dict[Future[ServiceResult], tuple[int, Work, Target]] = {}
+
+        def quote_for(item: UUID, index: int, request: ScrapeRequest) -> Work:
+            action = origins.get(item, search.action)
+            quote = self.capture_work(action, index, request)
+            if (quote.owner, quote.index, quote.round_number) != (
+                action.action_id,
+                index,
+                action.round_number,
+            ):
+                raise ValueError("capture quote belongs to a different source")
+            return quote
+
         with (
             scheduler.stage_scope("capture"),
             ThreadPoolExecutor(max_workers=POLICY.capture.maximum) as pool,
             RollingAnalysis(budget, self.model_factory) as rolling,
         ):
 
+            def start_early() -> UUID | None:
+                scheduler.check_cancelled()
+                if not saved_early:
+                    if (
+                        capacity < 2
+                        or len(state.assignments) + 2
+                        > budget.run.settings.round_limits.survivors_per_run
+                    ):
+                        return None
+                    if (
+                        direction_limit is not None
+                        and usable_source_count(
+                            state, search.action.round_number, search.action.direction
+                        )
+                        + 2
+                        > direction_limit
+                    ):
+                        return None
+                for rank in work.plan.ranks:
+                    item = rank.item_id
+                    if item not in assessments or (saved_early and item != saved_early):
+                        continue
+                    target = targets[item]
+                    if not early_read_eligible(
+                        approved[item], assessments[item], already_owned=False
+                    ):
+                        continue
+                    existing = self._existing_source(target, settle=False)
+                    if existing and not saved_early:
+                        continue
+                    request = ScrapeRequest(url=approved[item].source_url, timeout_seconds=10)
+                    quote = quote_for(item, early_indices[item], request)
+                    if not saved_early:
+                        # Do not take the last physical or downstream slot. Count a
+                        # still-protected round minimum only for its actual owner.
+                        others = [
+                            key
+                            for key in candidates
+                            if key != item
+                            and not set(target.aliases).intersection(targets[key].aliases)
+                        ]
+                        # A later provider may not own the first action's provisional
+                        # envelope. Price that case whenever the collection includes it.
+                        other = next(
+                            (
+                                key
+                                for key in others
+                                if origins.get(key, search.action) != search.action
+                            ),
+                            others[0] if others else None,
+                        )
+                        if other is None:
+                            continue
+                        spare = quote_for(
+                            other,
+                            0,
+                            ScrapeRequest(url=candidates[other].source_url, timeout_seconds=10),
+                        )
+                        groups = (self._capture_steps(quote, target.aliases[0]),)
+                        if not any(
+                            q.work.key == spare.key for h in state.budget.holds for q in h.quotes
+                        ):
+                            groups += (self._capture_steps(spare, targets[other].aliases[0]),)
+                        outstanding = tuple(
+                            budget.model_work(
+                                work.requests[i],
+                                owner=work.plan.owner,
+                                round_number=search.action.round_number,
+                                index=i,
+                                size=len(work.plan.batches[i]),
+                            )
+                            for i in range(next_index, len(work.requests))
+                        )
+                        if outstanding:
+                            groups += (outstanding,)
+                        if frontier_capacity(budget, groups) < len(groups):
+                            continue
+                    try:
+                        self._reserve_capture(quote, target.aliases[0])
+                    except AdmissionDenied as exc:
+                        if exc.reason.reason == "unknown_outcome":
+                            raise
+                        return None
+                    if existing:
+                        ordered[-1] = existing.source.source_id
+                        pending[existing.source.source_id] = existing
+                        rolling.submit(existing)
+                    else:
+                        scheduler.check_cancelled()
+                        captures[pool.submit(self._capture, quote, request, target)] = (
+                            -1,
+                            quote,
+                            target,
+                        )
+                    return item
+                return None
+
             def finish_capture(*, ready: int = 0, refill: bool = False) -> None:
                 nonlocal had_failure, budget_blocked
-                position, quote, target, future = captures[0]
-                while not future.done():
+                while True:
                     scheduler.check_cancelled()
-                    active = [f for _, _, _, f in captures if not f.done()]
-                    limit = scheduler.update_stage(
-                        "capture",
-                        ready=ready,
-                        running=len(active),
-                        downstream=rolling.incoming.qsize(),
-                        capacity=scheduler.capture_growth_available(),
-                    )
-                    if (
-                        refill
-                        and len(active) < limit
-                        and len(captures) < 2 * POLICY.capture.maximum
-                    ):
-                        return
-                    if active:
-                        wait(
-                            active,
-                            timeout=POLICY.tick_seconds,
-                            return_when=FIRST_COMPLETED,
+                    blocked = set()
+                    for future, (_, _, target) in captures.items():
+                        if future.done():
+                            result = future.result()
+                            if not result.capture:
+                                break
+                            aliases = set(captured_target(result.capture.snapshot).aliases)
+                            # A redirect or a newly discovered identifier can join two
+                            # previously independent claims. Serialize only that case.
+                            if aliases <= set(target.aliases) and aliases.isdisjoint(blocked):
+                                break
+                            # A redirect onto another claimed URL defers to
+                            # the direct capture, whichever transport returns first.
+                            if not blocked and not any(
+                                other is not future
+                                and aliases.intersection(claim.aliases)
+                                and (
+                                    not other.done()
+                                    or (
+                                        other.result().capture
+                                        and set(
+                                            captured_target(other.result().capture.snapshot).aliases
+                                        )
+                                        <= set(claim.aliases)
+                                    )
+                                )
+                                for other, (_, _, claim) in captures.items()
+                            ):
+                                break
+                        blocked.update(target.aliases)
+                    else:
+                        active = [f for f in captures if not f.done()]
+                        limit = scheduler.update_stage(
+                            "capture",
+                            ready=ready,
+                            running=len(active),
+                            downstream=rolling.incoming.qsize(),
+                            capacity=scheduler.capture_growth_available(),
                         )
-                result = future.result()
-                captures.popleft()
+                        if (
+                            refill
+                            and len(active) < limit
+                            and len(captures) < 2 * POLICY.capture.maximum
+                        ):
+                            return
+                        wait(active, timeout=POLICY.tick_seconds, return_when=FIRST_COMPLETED)
+                        continue
+                    position, quote, target = captures.pop(future)
+                    break
                 if not result.capture:
                     self._release_failed_capture(quote)
                     had_failure = True
@@ -304,7 +393,7 @@ class SourceFlow:
                         rolling.submit(existing)
                     return
                 try:
-                    assignment = self._prepare(search.action, target.aliases[0], result)
+                    assignment = self._prepare(actions[quote.owner], target.aliases[0], result)
                 except NoUsefulPassage as exc:
                     self._release_no_passage(quote, result, detail=exc.detail)
                     had_failure = True
@@ -318,34 +407,170 @@ class SourceFlow:
                 pending[assignment.source.source_id] = assignment
                 rolling.submit(assignment)
 
+            # Slot zero converts the protected Scout minimum before the remaining
+            # independent batches compete for additional budget.
+            with (
+                scheduler.stage_scope("scout"),
+                ThreadPoolExecutor(max_workers=POLICY.scout.maximum) as scouts,
+            ):
+                running: dict[Future, int] = {}
+                next_index = 0
+                admitted: Event | None = None
+                while next_index < len(work.requests) or running:
+                    scheduler.check_cancelled()
+                    limit = scheduler.update_stage(
+                        "scout", ready=len(work.requests) - next_index, running=len(running)
+                    )
+                    while next_index < len(work.requests) and len(running) < limit:
+                        if next_index and 0 in running.values():
+                            break
+                        # Reserve first attempts in frontier order before allowing
+                        # the next batch to compete for the remaining budget.
+                        if admitted and not admitted.is_set():
+                            break
+                        admitted = Event()
+                        running[scouts.submit(scout, next_index, admitted)] = next_index
+                        next_index += 1
+                    if admitted and not admitted.wait(0.1):
+                        if any(f.done() for f in captures):
+                            finish_capture()
+                        continue
+                    if (
+                        next_index < len(work.requests)
+                        and len(running) < limit
+                        and 0 not in running.values()
+                    ):
+                        continue
+                    if (
+                        parallel
+                        and assessments
+                        and early is None
+                        and (saved_early or not replaying)
+                    ):
+                        early = start_early()
+                    done, _ = wait(
+                        (*running, *captures),
+                        timeout=POLICY.tick_seconds,
+                        return_when=FIRST_COMPLETED,
+                    )
+                    if done.intersection(captures):
+                        finish_capture()
+                    done.intersection_update(running)
+                    for future in sorted(done, key=running.__getitem__):
+                        running.pop(future)
+                        response = future.result()
+                        if response is False:
+                            scout_blocked = True
+                            continue
+                        if response is None:
+                            scout_failed = True
+                            continue
+                        for item in response.items:
+                            if item.decision.permits_capture:
+                                approved[item.item_id] = candidates[item.item_id]
+                                if isinstance(item, V3ScoutItem):
+                                    assessments[item.item_id] = item
+                                if item.decision == ScoutDecision.RETRIEVE:
+                                    retrieved.add(item.item_id)
+
+            if saved_early and early is None:
+                early = start_early()
+            if saved_early and early != saved_early:
+                raise ValueError("saved early capture lacks its Scout decision")
+            budget_blocked |= scout_blocked
+            # Freeze transport indices before claim-aware ordering. Completion order
+            # must never assign a different quote or reservation to a source.
+            ranks = sorted(
+                work.plan.ranks, key=lambda item: (item.item_id not in retrieved, item.rank)
+            )
+            selected = [
+                rank for rank in ranks if rank.item_id in approved and rank.item_id != early
+            ]
+            # Preserve rank indices as transport identities even when selection changes order.
+            indexed = {rank.item_id: (index, rank) for index, rank in enumerate(selected)}
+            if len(selected) > 1:
+                frontier = tuple(approved[r.item_id] for r in selected)
+                groups = []
+                templates = self._capture_templates(search.action.round_number)
+                for index, rank in enumerate(selected):
+                    target = targets.get(rank.item_id)
+                    if not target or not target.aliases:
+                        raise ValueError("Scout result lacks a frozen work identity")
+                    request = ScrapeRequest(
+                        url=approved[rank.item_id].source_url, timeout_seconds=10
+                    )
+                    quote = quote_for(rank.item_id, index, request)
+                    groups.append(
+                        self._capture_steps_with_templates(quote, target.aliases[0], templates)
+                    )
+                state = journal.read_checkpoint(budget.path, budget.run.run_id)
+                remaining = (
+                    max(
+                        0,
+                        direction_limit
+                        - len(captures)
+                        - usable_source_count(
+                            state, search.action.round_number, search.action.direction
+                        ),
+                    )
+                    if direction_limit is not None
+                    else None
+                )
+                gaps = tuple(
+                    (str(g.gap_id), g.unsupported_component)
+                    for g in state.history.gaps
+                    if g.gap_id in search.action.proposal.gap_ids
+                )
+                order = prioritize_frontier(
+                    budget,
+                    action_id=search.action.action_id,
+                    round_number=search.action.round_number,
+                    candidates=frontier,
+                    assessments={
+                        c.item_id: assessments[c.item_id]
+                        for c in frontier
+                        if c.item_id in assessments
+                    },
+                    collection_owners=tuple(actions),
+                    after_early=early is not None,
+                    ordinary_reserved=ordinary_reserved,
+                    gaps=gaps,
+                    steps=tuple(groups),
+                    provider=self.model_factory(),
+                    limit=remaining,
+                    legacy_ids=tuple(r.item_id for r in selected if r.item_id in retrieved),
+                )
+                selected = [indexed[item_id][1] for item_id in order]
+            # A saved selector fixes the ordinary queue before dispatch. Number
+            # each action separately so its first winner owns its protected slot.
+            next_slot: dict[UUID, int] = {}
             for position, rank in enumerate(selected):
-                index = indexed[rank.item_id][0]
+                origin = origins.get(rank.item_id, search.action).action_id
+                index = next_slot.get(origin, 0) if parallel else indexed[rank.item_id][0]
+                next_slot[origin] = index + 1
                 request = ScrapeRequest(url=approved[rank.item_id].source_url, timeout_seconds=10)
-                quote = self.capture_work(search.action, index, request)
-                if (quote.owner, quote.index, quote.round_number) != (
-                    search.action.action_id,
-                    index,
-                    search.action.round_number,
-                ):
-                    raise ValueError("capture quote belongs to a different source")
+                quote = quote_for(rank.item_id, index, request)
                 target = targets.get(rank.item_id)
                 if not target or not target.aliases:
                     raise ValueError("Scout result lacks a frozen work identity")
                 # Resolve aliases only after earlier claims have been published.
-                while any(set(target.aliases) & set(t.aliases) for _, _, t, _ in captures):
+                while any(set(target.aliases) & set(t.aliases) for _, _, t in captures.values()):
                     finish_capture()
-                existing = self._existing_source(target, settle=False)
-                if existing is not None:
-                    ordered[position] = existing.source.source_id
-                    if existing.source.source_id not in pending:
-                        pending[existing.source.source_id] = existing
-                        rolling.submit(existing)
-                    continue
                 while True:
+                    scheduler.check_cancelled()
+                    # A preceding result drained for quota or admission can
+                    # have revealed this alias since the initial ownership check.
+                    existing = self._existing_source(target, settle=False)
+                    if existing is not None:
+                        ordered[position] = existing.source.source_id
+                        if existing.source.source_id not in pending:
+                            pending[existing.source.source_id] = existing
+                            rolling.submit(existing)
+                        break
                     limit = scheduler.update_stage(
                         "capture",
                         ready=len(selected) - position,
-                        running=sum(not f.done() for _, _, _, f in captures),
+                        running=sum(not f.done() for f in captures),
                         downstream=rolling.incoming.qsize(),
                         capacity=scheduler.capture_growth_available(),
                     )
@@ -359,7 +584,7 @@ class SourceFlow:
                         len(state.assignments) + len(captures)
                         >= budget.run.settings.round_limits.survivors_per_run
                     )
-                    active = sum(not f.done() for _, _, _, f in captures)
+                    active = sum(not f.done() for f in captures)
                     if captures and (
                         active >= limit
                         or len(captures) >= 2 * POLICY.capture.maximum
@@ -388,13 +613,11 @@ class SourceFlow:
                             continue
                         budget_blocked = True
                         break
-                    captures.append(
-                        (
-                            position,
-                            quote,
-                            target,
-                            pool.submit(self._capture, quote, request, target),
-                        )
+                    scheduler.check_cancelled()
+                    captures[pool.submit(self._capture, quote, request, target)] = (
+                        position,
+                        quote,
+                        target,
                     )
                     break
             while captures:
@@ -421,7 +644,11 @@ class SourceFlow:
             raise exc
 
     def _existing_source(
-        self, target: Target, *, settle: bool = True, captured: MappedSnapshot | None = None
+        self,
+        target: Target,
+        *,
+        settle: bool = True,
+        captured: MappedSnapshot | None = None,
     ) -> Assignment | None:
         """Resolve only journal-owned aliases across the entire run, independent of lane."""
         budget = self.owner.budget
@@ -452,10 +679,17 @@ class SourceFlow:
     def _reserve_capture(self, quote: Work, work_id: str) -> None:
         budget = self.owner.budget
         state = journal.read_checkpoint(budget.path, budget.run.run_id)
-        if any(s.quote.work.key == quote.key for s in state.budget.starts) or any(
-            q.work.key == quote.key for h in state.budget.holds for q in h.quotes
-        ):
-            return
+        for start in state.budget.starts:
+            if start.quote.work.key == quote.key:
+                if start.quote.work != quote:
+                    raise ValueError("changed saved capture request")
+                return
+        for hold in state.budget.holds:
+            for q in hold.quotes:
+                if q.work.key == quote.key:
+                    if hold.priority == "capture" and q.work != quote:
+                        raise ValueError("changed reserved capture request")
+                    return
         # An academic capture can retire the original hold. Its frozen plan
         # continues to own downstream work during replay.
         with budget._transaction() as (_, replay):
@@ -638,12 +872,34 @@ class SourceFlow:
             ),
             snapshot,
         )
+        state = journal.read_checkpoint(budget.path, budget.run.run_id)
+        contexts = tuple(
+            context
+            for plan in state.discovery
+            for item_id, context in plan.query_context
+            if plan.owner == action.action_id or context.query_id == action.action_id
+            if any(
+                item_id == target_id and work_id in target.aliases
+                for target_id, target in plan.targets
+            )
+        )
+
+        def collect(name: str, limit: int) -> tuple:
+            return tuple(
+                dict.fromkeys(value for context in contexts for value in getattr(context, name))
+            )[:limit]
+
         return prepare_source(
             budget,
             source,
             (action.action_id,),
             analyst_template(budget, source, action.round_number),
             preview=preview,
+            terms=collect("terms", 24),
+            comparisons=collect("comparisons", 12),
+            measurements=collect("measurements", 12),
+            query_ids=tuple(dict.fromkeys(c.query_id for c in contexts))[:24],
+            conceptual_query_ids=tuple(dict.fromkeys(c.conceptual_query_id for c in contexts))[:24],
         )
 
     def process_link(self, pursuit: Pursuit) -> tuple[UUID, ...]:
@@ -728,7 +984,9 @@ class SourceFlow:
             self.owner.complete(ActionDone(action_id=action.action_id, outcome="access"))
             return ()
         existing = self._existing_source(
-            captured_target(result.capture.snapshot), settle=False, captured=result.capture.snapshot
+            captured_target(result.capture.snapshot),
+            settle=False,
+            captured=result.capture.snapshot,
         )
         if existing is not None:
             self._release_unused_capture(quote, result, reason="duplicate_capture")

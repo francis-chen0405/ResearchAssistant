@@ -8,6 +8,7 @@ import pytest
 import test_v3_budget as fixture
 from test_v3_execution_settings import settings
 from test_v3_handoffs import NOW, sample
+from test_v3_passages import CLAIM, relationship_html
 
 from researchassistant.agents.evidence_checkpoint import prepare_v3_early_source
 from researchassistant.agents.v2_deep_analysis import prepare_v3_analysis
@@ -30,9 +31,9 @@ from researchassistant.research.source_preview import build_claim_preview
 from researchassistant.storage.v3_transactions import append, read_checkpoint
 
 
-@pytest.mark.parametrize("limit", [32000, 9000])
+@pytest.mark.parametrize("limit,relationship", [(32000, False), (9000, False), (32000, True)])
 def test_full_adapter_and_restart(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: int, relationship: bool
 ) -> None:
     config = settings().model_copy(update={"local_retrieval": retrieval_settings(False)})
     monkeypatch.setattr(fixture, "settings", lambda: config)
@@ -42,6 +43,8 @@ def test_full_adapter_and_restart(
         + "</p>"
         for i in range(1, 13)
     )
+    if relationship:
+        html = relationship_html().replace(CLAIM, "Exact Claim")
     path = tmp_path / "test.db"
     run_id = uuid4()
     adapter = WigoloAcquisitionAdapter(
@@ -92,7 +95,8 @@ def test_full_adapter_and_restart(
             ),
             snapshot,
         )
-        assert preview.relevance_score >= 90
+        if not relationship:
+            assert preview.relevance_score >= 90
         # Phase 07 owns grouped analysis. Bound an actual downstream template
         # with retained source context, the existing Analyst prompt and schema.
         context = NumberedInput(
@@ -113,9 +117,21 @@ def test_full_adapter_and_restart(
         )
         analyst = b.model_work(downstream, owner=source.source_id, round_number=6)
         task = PassageTask(source, template.origin_ids, analyst, preview=preview, input_limit=limit)
+        if relationship:
+            task = PassageTask(
+                source,
+                template.origin_ids,
+                analyst,
+                terms=("yearly outlay",),
+                measurements=("spending per planted hectare",),
+                comparisons=("untreated farms",),
+                input_limit=limit,
+            )
         a, early_request = prepare_v3_early_source(b, task, position=0)
         r = a.retrieval
-        assert r.band == "exceptional" and r.slots == 12
+        assert r.policy == "researchassistant-v3-passages-v2"
+        if not relationship:
+            assert r.band == "exceptional" and r.slots == 12
         assert r.input_tokens <= limit and r.input_tokens + 8192 + r.downstream_tokens <= 60000
         assert r.status.mode == "keyword" and r.status.reason == "disabled"
         req = frozen_request(b, a)
@@ -130,7 +146,16 @@ def test_full_adapter_and_restart(
             r.input_tokens,
             r.downstream_tokens,
         )
-        if limit == 32000:
+        if relationship:
+            assert "fell against untreated farms" in req.rendered_prompt
+            assert "under irrigation alone" in req.rendered_prompt
+            assert "no decrease" in req.rendered_prompt
+            assert "excludes land rent" in req.rendered_prompt
+            assert "Smith" not in req.rendered_prompt
+            assert "[separate passage]" in req.rendered_prompt
+            for span in a.selected:
+                snapshot.verify_span(span.start, span.end, span.text)
+        elif limit == 32000:
             assert len(r.windows) == 12 and len(req.rendered_prompt.encode()) > 8000
         else:
             assert (

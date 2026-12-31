@@ -27,8 +27,23 @@ from researchassistant.research.v3_pages import PageResult
 
 
 @contextmanager
-def collection_session(path: Path, run_id: UUID) -> Iterator[RoundCoordinator]:
+def collection_session(
+    path: Path,
+    run_id: UUID,
+    *,
+    claim_fit: bool = False,
+    parallel: bool = False,
+    capture_limit: int | None = None,
+) -> Iterator[RoundCoordinator]:
     config = settings()
+    if capture_limit is not None:
+        limits = tuple(
+            b.model_copy(update={"max_requests": capture_limit})
+            for b in config.budgets.acquisition_budgets
+        )
+        config = config.model_copy(
+            update={"budgets": config.budgets.model_copy(update={"acquisition_budgets": limits})}
+        )
     permission = next(p for p in config.providers if p.provider == "exa").model_copy(
         update={"mode": "provider_default", "request_limit": 12}
     )
@@ -47,6 +62,8 @@ def collection_session(path: Path, run_id: UUID) -> Iterator[RoundCoordinator]:
             "ranking": (
                 V3Setting(name="discovery.collection_v1", value=True),
                 V3Setting(name="discovery.exa.normalized_v1", value=True),
+                *((V3Setting(name="scout.claim_fit_v1", value=True),) if claim_fit else ()),
+                *((V3Setting(name="source.parallel_v1", value=True),) if parallel else ()),
             ),
         }
     )
@@ -151,7 +168,11 @@ def test_joint_scout_replays_the_same_pool_without_new_requests(tmp_path: Path) 
                 opened.searches, {(1, window.direction): window}, {}
             )
             assert not changed and len(group) == 2
-            plans.append(owner.prepare_scout_pages(group, capacity=60).plan)
+            work = owner.prepare_scout_pages(group, capacity=60)
+            plans.append(work.plan)
+            assert {
+                c.query_id for req in work.requests for c in req.input_artifact.query_context
+            } == {search.action.action_id for search, _ in group}
             from researchassistant.storage.v3_metrics import discovery_provider_metrics
 
             counts = discovery_provider_metrics(owner.director.checkpoint())

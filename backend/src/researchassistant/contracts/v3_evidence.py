@@ -133,6 +133,7 @@ class Review(V3Model):
     basis: Literal[
         "outcome",
         "attributed",
+        "expert",
         "unrelated",
         "bibliography",
         "hypothesis",
@@ -292,9 +293,11 @@ class RankedWork(V3Model):
 
 
 class RecommendationOrder(V3Model):
-    policy: Literal["researchassistant-v3-ranking-v1", "researchassistant-v3-ranking-v2"] = (
-        "researchassistant-v3-ranking-v1"
-    )
+    policy: Literal[
+        "researchassistant-v3-ranking-v1",
+        "researchassistant-v3-ranking-v2",
+        "researchassistant-v3-ranking-v3",
+    ] = "researchassistant-v3-ranking-v1"
     combined: tuple[RankedWork, ...]
     limitations: tuple[Text, ...]
 

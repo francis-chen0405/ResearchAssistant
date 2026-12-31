@@ -23,6 +23,7 @@ from researchassistant.contracts.discovery_v2 import (
 from researchassistant.contracts.model_contracts import DiscoveryProvider
 
 QUERY_COMPILER_ID = "source-query-compiler-v4"
+V3_QUERY_COMPILER_ID = "source-query-compiler-v5"
 RANKED_QUERY_COMPILER_IDS = frozenset({"source-query-compiler-v3", QUERY_COMPILER_ID})
 MAX_QUERY_BYTES = 3000
 MAX_ENCODED_PARAMETERS = 7500
@@ -44,6 +45,20 @@ def _term(value: str) -> str:
 def _phrase(value: str, field: str = "") -> str:
     term = _term(value)
     return f'{field}"{term}"'
+
+
+def _lexical_atom(value: str, field: str = "", suffix: str = "") -> str:
+    """Quote compact phrases; keep every meaningful word of longer concepts searchable."""
+    words = [
+        word for word in _term(value).split() if word.upper() not in {"AND", "OR", "NOT", "ANDNOT"}
+    ]
+    if not words:
+        raise ValueError("query concept requires searchable words")
+    if len(words) <= 4 and len(words) == len(value.split()):
+        return f'{field}"{" ".join(words)}"{suffix}'
+    # Drop grammatical filler only, never splice unrelated words into a quoted phrase.
+    content = [w for w in words if w.casefold() not in {"the", "of", "a", "an", "in", "to"}]
+    return "(" + " AND ".join(f'{field}"{word}"{suffix}' for word in content or words) + ")"
 
 
 def _lexical_groups(groups: list[tuple[str, ...]]) -> list[tuple[str, ...]]:
@@ -94,10 +109,14 @@ def compile_query(
     _legacy_syntax: bool = False,
     _single_phrase_syntax: bool = False,
     _compiler_version: Literal[
-        "source-query-compiler-v3", "source-query-compiler-v4"
+        "source-query-compiler-v3",
+        "source-query-compiler-v4",
+        "source-query-compiler-v5",
     ] = QUERY_COMPILER_ID,
 ) -> V2CompiledQueryAction:
     """Compile a bounded metadata operation, with no implicit mode fallback."""
+    if _compiler_version == V3_QUERY_COMPILER_ID and not isinstance(conceptual, V3ConceptualQuery):
+        raise ValueError("V3 compilation requires a V3 conceptual query")
     capabilities = get_query_capabilities(conceptual.provider)
     resolved_mode: SearchMode = (
         mode
@@ -156,18 +175,22 @@ def compile_query(
     provider = conceptual.provider
     known_doi = (
         groups[0][0]
-        if _compiler_version == "source-query-compiler-v4"
+        if _compiler_version in {"source-query-compiler-v4", "source-query-compiler-v5"}
         and len(groups) == 1
         and len(groups[0]) == 1
         and re.fullmatch(r"10\.\d{4,9}/[^\s?#]+", groups[0][0])
         else None
     )
     if (
-        _compiler_version == "source-query-compiler-v4"
+        _compiler_version in {"source-query-compiler-v4", "source-query-compiler-v5"}
         and provider is not DiscoveryProvider.EXA
         and resolved_mode != "semantic"
     ):
-        groups = _lexical_groups(groups)
+        if _compiler_version == "source-query-compiler-v4":
+            groups = _lexical_groups(groups)
+        else:
+            groups = groups[:3]
+    atom = _lexical_atom if _compiler_version == "source-query-compiler-v5" else _phrase
     parameters: dict[str, str | int | bool]
     if provider is DiscoveryProvider.EXA or resolved_mode == "semantic":
         parts = [
@@ -179,10 +202,16 @@ def compile_query(
             f"{label} evidence involving {' or '.join(terms)}" for label, terms in context_groups
         ]
         parts = parts[:required_count] + optional_parts
-        text = known_doi or "; ".join(parts)
+        if _compiler_version == V3_QUERY_COMPILER_ID and len(parts) > 1:
+            # Neutral phrasing leaves the relationship and direction to the supplied terms.
+            text = " and ".join(parts[:2])
+            if len(parts) > 2:
+                text += " in the context of " + ", ".join(parts[2:])
+        else:
+            text = known_doi or "; ".join(parts)
         if provider is DiscoveryProvider.EXA:
             if (
-                _compiler_version == "source-query-compiler-v4"
+                _compiler_version == QUERY_COMPILER_ID
                 and conceptual.identity_key.startswith("round-1/")
                 and not conceptual.identity_key.endswith("/direct_evidence")
                 and not known_doi
@@ -200,7 +229,10 @@ def compile_query(
                 if conceptual.identity_key.startswith("round-1/")
                 else conceptual.purpose == "methods"
             )
-            if publication and _compiler_version == "source-query-compiler-v4":
+            if publication and _compiler_version in {
+                "source-query-compiler-v4",
+                "source-query-compiler-v5",
+            }:
                 parameters["category"] = "publication"
         else:
             parameters = {
@@ -208,14 +240,18 @@ def compile_query(
                 "per_page": min(depth, capabilities.max_metadata_per_page),
             }
     elif provider is DiscoveryProvider.ARXIV:
-        if conceptual.round_number == 1 and not _legacy_syntax:
+        if (
+            conceptual.round_number == 1
+            and not _legacy_syntax
+            and _compiler_version != V3_QUERY_COMPILER_ID
+        ):
             groups = groups[:1]
         text = (
             f"doi:{known_doi}"
             if known_doi
             else " AND ".join(
                 "("
-                + " OR ".join(_phrase(term, field) for term in terms for field in ("ti:", "abs:"))
+                + " OR ".join(atom(term, field) for term in terms for field in ("ti:", "abs:"))
                 + ")"
                 for terms in groups
             )
@@ -232,7 +268,16 @@ def compile_query(
             f"{known_doi}[doi]"
             if known_doi
             else " AND ".join(
-                "(" + " OR ".join(_phrase(term) + "[tiab]" for term in terms) + ")"
+                "("
+                + " OR ".join(
+                    (
+                        atom(term, suffix="[tiab]")
+                        if _compiler_version == "source-query-compiler-v5"
+                        else _phrase(term) + "[tiab]"
+                    )
+                    for term in terms
+                )
+                + ")"
                 for terms in groups
             )
         )
@@ -245,7 +290,7 @@ def compile_query(
         }
     elif provider is DiscoveryProvider.OPENALEX:
         text = " AND ".join(
-            "(" + " OR ".join(_phrase(term) for term in terms) + ")" for terms in groups
+            "(" + " OR ".join(atom(term) for term in terms) + ")" for terms in groups
         )
         parameters = {
             "search": text,
@@ -253,9 +298,9 @@ def compile_query(
         }
     elif provider is DiscoveryProvider.SERPER_SCHOLAR:
         text = " ".join(
-            "(" + " OR ".join(_phrase(term) for term in terms) + ")"
+            "(" + " OR ".join(atom(term) for term in terms) + ")"
             if len(terms) > 1
-            else _phrase(terms[0])
+            else atom(terms[0])
             for terms in groups
         )
         parameters = {"q": text}
@@ -304,9 +349,9 @@ def compile_query(
         }
     elif provider in {DiscoveryProvider.SERPSEARCH, DiscoveryProvider.SERPER}:
         text = " ".join(
-            "(" + " OR ".join(_phrase(term) for term in terms) + ")"
+            "(" + " OR ".join(atom(term) for term in terms) + ")"
             if len(terms) > 1
-            else _phrase(terms[0])
+            else atom(terms[0])
             for terms in groups
         )
         parameters = (
@@ -316,6 +361,12 @@ def compile_query(
         )
     else:
         raise ValueError(f"unsupported query compiler provider: {provider}")
+    if (
+        _compiler_version == "source-query-compiler-v5"
+        and provider is DiscoveryProvider.BRAVE
+        and (len(text) > 600 or len(text.split()) > 75)
+    ):
+        raise ValueError("Brave query exceeds provider input limit")
     if resolved_mode == "semantic" and len(text) > 2000:
         raise ValueError("semantic query exceeds documented input limit")
     encoded_limit = 3000 if provider is DiscoveryProvider.OPENALEX else MAX_ENCODED_PARAMETERS
@@ -362,44 +413,53 @@ def compile_query(
 
 def validate_compiled_action(action: V2CompiledQueryAction) -> None:
     """Reject forged/stale settings, parameters, syntax, or executable identities."""
+    version = (
+        action.compiler_identity
+        if action.compiler_identity in ("source-query-compiler-v3", "source-query-compiler-v5")
+        else QUERY_COMPILER_ID
+    )
     expected = compile_query(
         action.conceptual_query,
         mode=action.mode,
         requested_depth=action.requested_depth,
         policy=action.policy,
-        _compiler_version="source-query-compiler-v3"
-        if action.compiler_identity == "source-query-compiler-v3"
-        else QUERY_COMPILER_ID,
+        _compiler_version=version,
     )
-    if action != expected and action.conceptual_query.provider in {
-        DiscoveryProvider.BRAVE,
-        DiscoveryProvider.SERPER,
-        DiscoveryProvider.ARXIV,
-        DiscoveryProvider.EXA,
-    }:
+    if (
+        action != expected
+        and action.compiler_identity != V3_QUERY_COMPILER_ID
+        and action.conceptual_query.provider
+        in {
+            DiscoveryProvider.BRAVE,
+            DiscoveryProvider.SERPER,
+            DiscoveryProvider.ARXIV,
+            DiscoveryProvider.EXA,
+        }
+    ):
         expected = compile_query(
             action.conceptual_query,
             mode=action.mode,
             requested_depth=action.requested_depth,
             policy=action.policy,
             _legacy_syntax=True,
-            _compiler_version="source-query-compiler-v3"
-            if action.compiler_identity == "source-query-compiler-v3"
-            else QUERY_COMPILER_ID,
+            _compiler_version=version,
         )
-    if action != expected and action.conceptual_query.provider in {
-        DiscoveryProvider.BRAVE,
-        DiscoveryProvider.SERPER,
-    }:
+    if (
+        action != expected
+        and action.compiler_identity != V3_QUERY_COMPILER_ID
+        and action.conceptual_query.provider
+        in {
+            DiscoveryProvider.BRAVE,
+            DiscoveryProvider.SERPER,
+        }
+    ):
         expected = compile_query(
             action.conceptual_query,
             mode=action.mode,
             requested_depth=action.requested_depth,
             policy=action.policy,
             _single_phrase_syntax=True,
-            _compiler_version="source-query-compiler-v3"
-            if action.compiler_identity == "source-query-compiler-v3"
-            else QUERY_COMPILER_ID,
+            _compiler_version=version,
         )
     if action != expected:
         raise ValueError("compiled query differs from deterministic compiler output")

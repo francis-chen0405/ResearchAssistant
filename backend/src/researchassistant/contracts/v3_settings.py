@@ -158,6 +158,13 @@ class V3Settings(V3Model):
     budgets: V3BudgetCeilings
     round_limits: V3RoundLimits
 
+    @property
+    def admission_policy(self) -> Literal["front_matter_v1", "context_v2"] | None:
+        names = {prompt.name for prompt in self.prompts}
+        if "v3_analysis_v4.md" in names:
+            return "context_v2"
+        return "front_matter_v1" if "v3_findings_v3.md" in names else None
+
     @model_validator(mode="after")
     def unique_and_canonical(self) -> V3Settings:
         controls = self.product_controls

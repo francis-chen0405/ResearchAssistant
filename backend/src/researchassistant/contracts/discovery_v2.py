@@ -356,6 +356,13 @@ class V3CompiledQueryAction(V2CompiledQueryAction):
     """Compiled query with a distinct persisted identity and six-round input."""
 
     conceptual_query: V3ConceptualQuery
+    compiler_identity: Literal[
+        "source-query-compiler-v1",
+        "source-query-compiler-v2",
+        "source-query-compiler-v3",
+        "source-query-compiler-v4",
+        "source-query-compiler-v5",
+    ] = COMPILER_ID
     version: Literal["v3-compiled-query-v1"] = "v3-compiled-query-v1"
 
 

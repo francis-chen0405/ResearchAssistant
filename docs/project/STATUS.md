@@ -21,12 +21,30 @@ share one committed checkpoint and its evidence projection until a change.
 Rollback discards tentative state. Restart and independent inspection still
 reconstruct the full journal.
 
+Fresh V3 plans describe direct evidence and a near miss in the existing Planner
+call. The first searches pair claim wording with author terminology when capacity
+allows. Generated terms and query IDs travel separately from source text through
+Scout and passage selection. Fresh Scout decisions reference discovery metadata
+and estimate claim fit. Capture prioritizes credible leads in each enabled direction,
+keeping sparse records eligible. Passage ranking uses the originating search terms
+and nearby qualifications. Recognized bibliographies and site controls stay in
+the snapshot for inspection. The Analyst sees exact quotes and bounded original
+context alongside proposed findings. Only captured text can supply quotations.
+Fresh V3 keeps source conditions beside admitted passages. Analyzed includes
+attributed reports and expert assessments. Promising links to relevant sources
+when a quote or interpretation fails verification. A work with admitted evidence
+stays in Analyzed and links to the failed item in the research trail.
+Research quality has only been checked offline here.
+
 The shared V3 worker rotates first queries across providers and directions,
 screens results with Scout, captures mapped text, retrieves passages and
 settles multiple findings with exact quotation checks. The Director can
 authorize follow-ups within six rounds. Expansion can follow references in
 captured text. Ranked findings are available during research. Publication
 checks cancellation and settlement before committing an immutable report.
+Fresh runs also require a passed final review. Failed or unavailable review
+leaves verified sources accessible without a released brief. Expired search
+authority can return to the Director when its existing triggers and budget allow.
 
 V3 progress shows the latest started activity, since tasks can overlap or repeat.
 Distinct works, analyzed sources and verified findings are separate from captures.
@@ -48,12 +66,16 @@ eligible links. Semantic Scholar remains unavailable pending license and
 retention clearance. Crossref search enrichment remains disabled. Local
 capture can use one explicitly budgeted Firecrawl fallback per run. The
 configured amount is an estimate and actual billing may differ. Analysis
-uses protected batches within source targets. A bounded Source Selection
-call prioritizes discovery metadata when the full frontier cannot fit. The
-worker skips that call for all-fit frontiers. Selection occurs before capture
-and cannot assess text that has not been retrieved. This source change does not
+uses protected batches within source targets. After the shared provider window
+closes, one Scout-approved direct match can start capture while other batches
+finish if another read still fits. Independent captures enter analysis as they
+become ready. Source Selection compares the remaining
+candidates when capacity is scarce and the comparison can affect their order.
+Only mapped passages can become assessed evidence. This source change does not
 update installed applications.
 
+The [24-claim pilot](../../evaluations/cases/v3_cut_window_v1/README.md) is
+prepared for independent review. Live comparisons remain unrun.
 The frozen evaluation protocol has no independently reviewed acceptance panel
 or matched integrated V3 build. The versioned synthetic evaluator checks
 metric arithmetic only, not research quality, spend equivalence, latency, RAM

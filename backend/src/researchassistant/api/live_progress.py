@@ -1122,9 +1122,7 @@ def snapshot_from_v3_checkpoint(
     released = manifest.status is RunStatus.COMPLETED and publication is not None
     stop = next((event for event in state.rounds if isinstance(event, Stopping)), None)
     diagnostic = (
-        stop.detail
-        if stop and stop.detail.startswith("Internal V3 execution failure (")
-        else None
+        stop.detail if stop and stop.detail.startswith("Internal V3 execution failure (") else None
     )
     classification: LiveClassification = {
         RunStatus.PLANNED: "starting",

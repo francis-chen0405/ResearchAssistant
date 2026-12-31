@@ -9,7 +9,6 @@ from uuid import UUID, uuid4, uuid5
 import httpx
 import pytest
 from pydantic import BaseModel, SecretStr
-from test_metadata_ranking import _item
 from test_v3_budget import Adapter, service
 from test_v3_director import decision
 from test_v3_execution_settings import settings
@@ -21,7 +20,7 @@ from test_v3_scout import FakeScout
 from researchassistant.agents.v2_deep_analysis import analyze_v3_sources
 from researchassistant.agents.v3_analysis import analyst_template
 from researchassistant.agents.v3_capture import capture_source
-from researchassistant.agents.v3_discovery import _request, scout_batch
+from researchassistant.agents.v3_discovery import scout_batch
 from researchassistant.agents.v3_passages import extraction_request, prepare_source
 from researchassistant.agents.v3_search import Capacity
 from researchassistant.common.retrieval import retrieval_settings
@@ -115,10 +114,16 @@ class Roles(Adapter):
             )
         if r.stage == LLMStage.PLANNER:
             return V2InitialPlannerConceptsOutput(
+                scope_interpretations=(
+                    {
+                        "description": "Direct evidence for the exact claim",
+                        "impact": "An adjacent topic alone is insufficient",
+                    },
+                ),
                 queries=tuple(
                     concepts(lane.strategy.replace("_", " "))
                     for lane in r.input_artifact.search_lanes
-                )
+                ),
             )
         if r.stage == LLMStage.GAP_ANALYSIS:
             return decision(r.input_artifact.view.gaps[0])
@@ -143,7 +148,9 @@ def opportunities(cp: Checkpoint) -> Opportunities:
 
 
 @contextmanager
-def session(path: Path, rid: UUID) -> Iterator[tuple[RoundCoordinator, Roles]]:
+def session(
+    path: Path, rid: UUID, *, claim: str = "Exact Claim"
+) -> Iterator[tuple[RoundCoordinator, Roles]]:
     s = settings()
     p = next(p for p in s.providers if p.provider == "exa").model_copy(
         update={"mode": "provider_default", "request_limit": 12}
@@ -168,7 +175,7 @@ def session(path: Path, rid: UUID) -> Iterator[tuple[RoundCoordinator, Roles]]:
         repository_revision="fixture",
         stage_models=V3StageModelSelections(),
     )
-    with _v3_budget_scope(path, rid, "Exact Claim", s, lambda: NOW, routing) as b:
+    with _v3_budget_scope(path, rid, claim, s, lambda: NOW, routing) as b:
         roles = Roles(b)
         with _v3_round_scope(
             b, planner=roles, director=roles, search=roles, opportunities=opportunities
@@ -185,11 +192,10 @@ def capacity(b: RunBudget, n: int) -> Capacity:
         snapshot_id=uuid4(),
         snapshot_sha256=digest("stub"),
     )
-    scout = b.model_work(
-        _request(b, 1, (_item(0, provider=DiscoveryProvider.EXA),), ()),
-        owner=uuid4(),
-        round_number=n,
-    )
+    from researchassistant.research.v3_capacity import scout_minimum
+    from researchassistant.storage.v3_transactions import read_checkpoint
+
+    scout = scout_minimum(b, read_checkpoint(b.path, b.run.run_id), n)
     capture = service("capture")
     capture = capture.model_copy(
         update={

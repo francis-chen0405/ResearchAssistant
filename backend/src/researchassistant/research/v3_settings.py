@@ -142,7 +142,7 @@ def compose_production_v3_settings(
     """
     from researchassistant.common.resources import retrieval_directory
     from researchassistant.common.retrieval import retrieval_settings
-    from researchassistant.contracts.query_compiler import QUERY_COMPILER_ID
+    from researchassistant.contracts.query_compiler import V3_QUERY_COMPILER_ID
     from researchassistant.contracts.query_planning import (
         V2InitialPlannerConceptsOutput,
     )
@@ -152,8 +152,13 @@ def compose_production_v3_settings(
     )
     from researchassistant.contracts.v3_analysis import AnalysisResponse
     from researchassistant.contracts.v3_director import DirectorDecision
+    from researchassistant.contracts.v3_discovery import V3ScoutBatch
     from researchassistant.contracts.v3_findings import FindingsResponse
-    from researchassistant.contracts.v3_synthesis import CorrectionInput, Draft, ReviewResponse
+    from researchassistant.contracts.v3_synthesis import (
+        CorrectionInput,
+        Draft,
+        ReviewResponse,
+    )
     from researchassistant.contracts.v3_transition import SearchAnswer
     from researchassistant.providers.v3_citations import METHODS
     from researchassistant.runtime.application_runtime import repository_identity
@@ -192,7 +197,7 @@ def compose_production_v3_settings(
     source_hash = repository_identity(source_root).removeprefix("source-sha256:")
     source = V3NamedIdentity(name="runtime-source", version="source-sha256-v1", sha256=source_hash)
     compiler = V3NamedIdentity(
-        name=QUERY_COMPILER_ID, version=QUERY_COMPILER_ID, sha256=source_hash
+        name=V3_QUERY_COMPILER_ID, version=V3_QUERY_COMPILER_ID, sha256=source_hash
     )
     schemas = tuple(
         sorted(
@@ -205,6 +210,7 @@ def compose_production_v3_settings(
                 for cls in (
                     V2InitialPlannerConceptsOutput,
                     ScoutBatch,
+                    V3ScoutBatch,
                     DirectorDecision,
                     SearchAnswer,
                     V2SourceSelectionModelOutput,
@@ -225,6 +231,11 @@ def compose_production_v3_settings(
         )
         for namespace, names in (("discovery", discovery), ("citation", citations))
         for name in names
+    )
+    flags += (
+        V3Setting(name="scout.claim_fit_v1", value=True),
+        V3Setting(name="source.parallel_v1", value=True),
+        V3Setting(name="release.review_required_v1", value=True),
     )
     flags += tuple(s for s in citation_preferences if s.name.startswith("citation.priority."))
     if normalized_citations:
