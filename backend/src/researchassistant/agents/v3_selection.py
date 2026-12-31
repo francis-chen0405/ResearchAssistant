@@ -54,7 +54,8 @@ def frontier_capacity(budget: RunBudget, steps: tuple[tuple[Work, ...], ...]) ->
                 for flag in budget.run.settings.ranking
             ):
                 capture = next(
-                    (w for w in group if w.stage == "capture" and w.index < EARLY_INDEX), None
+                    (w for w in group if w.stage == "capture" and w.index < EARLY_INDEX),
+                    None,
                 )
                 if capture:
                     protected = replay.budget.holds.get(f"{capture.owner}/capture/0/1")
@@ -202,30 +203,54 @@ def prioritize_frontier(
         compact.append(item)
     if len(compact) < 2:
         return fallback
-    shown = tuple(c.item_id for c in compact)
-    data = FrontierInput(
-        claim=budget.run.raw_claim,
-        candidates=tuple(compact),
-        gaps=gaps,
-        assessments=tuple(assessments[sid] for sid in shown if sid in assessments)
-        if claim_fit
-        else (),
-    )
-    request = LLMRequest(
-        run_id=budget.run.run_id,
-        stage=stage,
-        prompt=prompt,
-        rendered_prompt=render_stage_prompt(prompt, data, V2SourceSelectionModelOutput),
-        input_artifact=data,
-        input_artifact_ids=shown,
-        requested_output_type=V2SourceSelectionModelOutput,
-        model_alias=budget.routing.preflight().for_stage(stage).logical_alias,
-        generation=GenerationSettings(temperature=None),
-    )
     owner = uuid5(action_id, "source-selection-frontier-v1")
-    selector = budget.model_work(request, owner=owner, round_number=round_number)
+
+    def build(count: int) -> tuple[LLMRequest, Work]:
+        selected = tuple(compact[:count])
+        shown_ids = tuple(c.item_id for c in selected)
+        data = FrontierInput(
+            claim=budget.run.raw_claim,
+            candidates=selected,
+            gaps=gaps,
+            assessments=tuple(assessments[sid] for sid in shown_ids if sid in assessments)
+            if claim_fit
+            else (),
+        )
+        request = LLMRequest(
+            run_id=budget.run.run_id,
+            stage=stage,
+            prompt=prompt,
+            rendered_prompt=render_stage_prompt(prompt, data, V2SourceSelectionModelOutput),
+            input_artifact=data,
+            input_artifact_ids=shown_ids,
+            requested_output_type=V2SourceSelectionModelOutput,
+            model_alias=budget.routing.preflight().for_stage(stage).logical_alias,
+            generation=GenerationSettings(temperature=None),
+        )
+        return request, budget.model_work(request, owner=owner, round_number=round_number)
+
+    request, selector = build(len(compact))
     state = read_checkpoint(budget.path, budget.run.run_id)
     start = next((s for s in state.budget.starts if s.quote.work.key == selector.key), None)
+    input_limit = budget.run.settings.round_limits.selection_input_tokens
+    if selector.bound.input_tokens > input_limit:
+        # The complete adapter payload includes the prompt and output schema.
+        # Find the largest fitting prefix using the same bound as the ledger.
+        low, high = 2, len(compact) - 1
+        best = None
+        while low <= high:
+            middle = (low + high) // 2
+            trial_request, trial_selector = build(middle)
+            if trial_selector.bound.input_tokens <= input_limit:
+                best = (trial_request, trial_selector)
+                low = middle + 1
+            else:
+                high = middle - 1
+        if best is None and not start:
+            return fallback
+        if best is not None:
+            request, selector = best
+    shown = request.input_artifact_ids
     finish = next(
         (f for f in state.budget.finishes if start and f.physical_id == start.physical_id),
         None,

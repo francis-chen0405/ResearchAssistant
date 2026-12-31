@@ -75,6 +75,8 @@ async function main() {
       let body = {};
       if (pathname === "/api/preferences") {
         body = preferences;
+      } else if (pathname === "/api/health") {
+        body = { product: "ResearchAssistant", api_version: "v3-reliability-2" };
       } else if (pathname === "/api/model-options") {
         body = { choices: options, defaults: stageModels };
       } else if (pathname === "/api/model-profiles") {

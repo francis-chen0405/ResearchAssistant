@@ -190,7 +190,8 @@ def test_page_capture_analysis_and_replay(
 
         cap = capacity(owner.budget, 1)
         scout_template = bounded_model_template(
-            cap.scout.model_copy(update={"size": count}), max_serialized_input_bytes=16000
+            cap.scout.model_copy(update={"size": count}),
+            max_serialized_input_bytes=max(16000, cap.scout.bound.input_tokens),
         )
         opened = owner.advance(
             cap.model_copy(update={"scout": scout_template, "available": count})
@@ -433,7 +434,8 @@ def test_claim_fit_first_capture_reservation_and_replay(
     with collection_session(tmp_path / "fit.db", uuid4(), claim_fit=True) as owner:
         cap = capacity(owner.budget, 1)
         template = bounded_model_template(
-            cap.scout.model_copy(update={"size": 3}), max_serialized_input_bytes=24000
+            cap.scout.model_copy(update={"size": 3}),
+            max_serialized_input_bytes=max(24000, cap.scout.bound.input_tokens),
         )
         search = (
             owner.advance(cap.model_copy(update={"scout": template, "available": 3}))

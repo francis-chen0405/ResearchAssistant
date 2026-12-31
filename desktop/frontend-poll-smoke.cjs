@@ -202,7 +202,9 @@ async function main() {
       let status = 200;
       let body = {};
 
-      if (pathname === "/api/preferences") {
+      if (pathname === "/api/health") {
+        body = { status: "ok", product: "ResearchAssistant", api_version: "v3-reliability-2" };
+      } else if (pathname === "/api/preferences") {
         if (request.method() === "POST") preferences = request.postDataJSON();
         body = preferences;
       } else if (pathname === "/api/model-options") {
@@ -241,6 +243,7 @@ async function main() {
           default_db_path: database,
           saved_credentials: ["mimo", "openai"],
           saved_settings: [],
+          stage_checks: [],
           firecrawl_enabled: false,
           service: { wigolo_ready: true, state: "healthy", message: "Research tools ready" },
         };

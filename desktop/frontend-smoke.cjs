@@ -99,9 +99,10 @@ async function main() {
     await page.route('**/api/**', async route => {
       const req=route.request(); const url=new URL(req.url()); const p=url.pathname; let body={}; let status=200;
       assert.equal(url.origin, `http://127.0.0.1:${server.address().port}`, 'Desktop API requests must use the exported app origin');
-      if(p==='/api/preferences') { if(req.method()==='POST') preferences=req.postDataJSON(); body=preferences; }
+      if(p==='/api/health') body={status:'ok',product:'ResearchAssistant',api_version:'v3-reliability-2'};
+      else if(p==='/api/preferences') { if(req.method()==='POST') preferences=req.postDataJSON(); body=preferences; }
       else if(p==='/api/model-options') body={choices:[['gpt-6-luna-high','GPT-6 Luna · High','openai','0.10','0.50'],['gpt-6-luna-xhigh','GPT-6 Luna · XHigh','openai','0.10','0.50'],['mimo-v2.6-pro','MiMo v2.6 Pro','mimo','0.435','0.87'],['mimo-v2.6-flash','MiMo v2.6 Flash','mimo','0.14','0.28'],['gpt-6-sol-high','GPT-6 Sol · High','openai','2.00','10.00'],['gpt-5.6-terra-high','GPT-5.6 Terra · High','openai','2.00','12.00']].map(([id,label,provider,input_per_million,output_per_million])=>({id,label,provider,input_per_million,output_per_million})),defaults:preferences.stageModels};
-      else if(p==='/api/configuration/check') { assert.equal(req.method(),'POST'); const payload=req.postDataJSON(); assert.equal(payload.model_profile,'configurable-2026-09'); assert.equal(Object.keys(payload.stage_models).length,7); preferences.stageModels=payload.stage_models; const required=new Set(Object.values(payload.stage_models).map(choice=>choice.startsWith('mimo-')?'mimo':'openai')); body={configured:[...required].every(provider=>saved.includes(provider)),message:'Offline test configuration',default_db_path:preferences.dbPath,saved_credentials:saved,saved_settings:[],firecrawl_enabled:false,service:{wigolo_ready:serviceReady,state:serviceReady?'healthy':'unhealthy',message:'Offline local tools'}}; }
+      else if(p==='/api/configuration/check') { assert.equal(req.method(),'POST'); const payload=req.postDataJSON(); assert.equal(payload.model_profile,'configurable-2026-09'); assert.equal(Object.keys(payload.stage_models).length,7); const required=new Set(Object.values(payload.stage_models).map(choice=>choice.startsWith('mimo-')?'mimo':'openai')); body={configured:[...required].every(provider=>saved.includes(provider)),message:'Offline test configuration',default_db_path:preferences.dbPath,saved_credentials:saved,saved_settings:[],stage_checks:[],firecrawl_enabled:false,service:{wigolo_ready:serviceReady,state:serviceReady?'healthy':'unhealthy',message:'Offline local tools'}}; }
       else if(p==='/api/model-profiles') body=[{id:'configurable-2026-09',name:'Choose each research model',description:'Six supported choices for each active model step',pricing_reviewed:'2026-09-25',models:[{model:'gpt-6-luna-high',roles:'Any active model step',input_per_million:'0.25',output_per_million:'0.75',completion_limit:16384},{model:'mimo-v2.6-flash',roles:'Any active model step',input_per_million:'0.15',output_per_million:'0.30',completion_limit:16384}]}];
       else if(p==='/api/credentials') { const keys=req.postDataJSON(); assert.equal(keys.model_profile,'configurable-2026-09'); assert.deepEqual(Object.values(keys.stage_models),Array(7).fill('mimo-v2.6-flash')); assert.equal(keys.mimo_api_key,'offline-mimo-key'); assert.equal(keys.luna_api_key,undefined); saved=['mimo']; body={saved:true,message:'Saved',saved_settings:[]}; }
       else if(p.endsWith('/check')) { assert.equal(req.method(),'POST'); const payload=req.postDataJSON(); assert.equal(payload.model_profile,'configurable-2026-09'); assert.deepEqual(Object.values(payload.stage_models),Array(7).fill('mimo-v2.6-flash')); checked++; body={state:'connected',message:'Key accepted and selected model IDs listed. No text was generated.'}; }
@@ -182,7 +183,8 @@ async function main() {
     await dialog.getByText('Saved securely. You can now check access or begin research.').waitFor();
     for(const input of await dialog.locator('input[type=password]').all()) assert.equal(await input.inputValue(),'');
     assert.equal(await page.evaluate(()=>localStorage.length),0);
-    await dialog.getByRole('button',{name:'Check connection',exact:true}).first().click();
+    const mimoRow=dialog.locator('.provider-row').filter({has:page.getByRole('heading',{name:'Xiaomi MiMo',exact:true})});
+    await mimoRow.getByRole('button',{name:'Check connection',exact:true}).click();
     await dialog.getByText(/Key accepted and selected model IDs/).waitFor(); assert.equal(checked,1);
     await page.screenshot({path:path.join(shots,'provider-settings.png'),fullPage:true,animations:'disabled'});
     console.log('Verified home, research page and provider setup');
@@ -480,7 +482,7 @@ async function main() {
     await page.getByRole('button',{name:/^Settings/}).click();
     await page.getByRole('dialog').getByRole('button',{name:'Search providers',exact:true}).click();
     await page.getByRole('dialog').getByRole('switch',{name:'arXiv',exact:true}).click();
-    await page.getByRole('dialog').getByRole('button',{name:'Remove key',exact:true}).first().click();
+    await page.getByRole('dialog').locator('.provider-row').filter({has:page.getByRole('heading',{name:'Xiaomi MiMo',exact:true})}).getByRole('button',{name:'Remove key',exact:true}).click();
     await page.getByText('Key removed.',{exact:true}).waitFor(); assert.equal(removed,1);
     await page.keyboard.press('Escape');
     await page.getByRole('navigation',{name:'Primary navigation'}).getByRole('button',{name:'New research',exact:true}).click();

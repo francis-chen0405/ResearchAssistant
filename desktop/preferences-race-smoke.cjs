@@ -42,6 +42,8 @@ async function main() {
       if (url.pathname === "/api/preferences") {
         if (request.method() === "GET") result = await new Promise(resolve => pendingReads.push(resolve));
         else { saves.push(request.postDataJSON()); result = { status: 200, json: saves.at(-1) }; }
+      } else if (url.pathname === "/api/health") {
+        result = { status: 200, json: { product: "ResearchAssistant", api_version: "v3-reliability-2" } };
       } else if (url.pathname === "/api/model-options") {
         result = { status: 200, json: { choices: Object.values(stageModels).filter((value, index, all) => all.indexOf(value) === index)
           .map(id => ({ id, label: id, provider: "openai", input_per_million: "1", output_per_million: "1" })), defaults: stageModels } };

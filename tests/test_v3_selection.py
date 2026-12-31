@@ -255,3 +255,164 @@ def test_one_slot_does_not_invert_direct_claim_fit(
         )
         assert order == (candidates[1].item_id, candidates[0].item_id)
         assert provider.sends == 1
+
+
+def test_oversized_selector_uses_complete_claim_fit_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import test_v3_budget
+    from test_v3_budget import Adapter, snapshot
+
+    from researchassistant.agents import v3_selection
+    from researchassistant.contracts.research_discovery import ScoutCandidate
+    from researchassistant.contracts.v3_discovery import V3ScoutItem
+    from researchassistant.contracts.v3_settings import V3Setting, V3Settings
+
+    original_settings = test_v3_budget.settings
+
+    def small_selector_settings() -> V3Settings:
+        settings = original_settings()
+        return settings.model_copy(
+            update={
+                "ranking": (V3Setting(name="scout.claim_fit_v1", value=True),),
+                "round_limits": settings.round_limits.model_copy(
+                    update={"selection_input_tokens": 1}
+                ),
+            }
+        )
+
+    monkeypatch.setattr(test_v3_budget, "settings", small_selector_settings)
+    with owner(tmp_path / "oversized.db") as budget:
+        direction = budget.run.settings.directions.enabled_directions[0]
+        candidates = tuple(
+            ScoutCandidate(
+                item_id=uuid4(), direction=direction, source_url=f"https://example.org/{i}"
+            )
+            for i in range(3)
+        )
+        assessments = {
+            candidates[1].item_id: V3ScoutItem(
+                item_id=candidates[1].item_id,
+                decision="retrieve",
+                rationale="Direct",
+                estimate="likely_direct_support",
+                reference_field="snippet",
+                reference_text="Study",
+            )
+        }
+        provider = Adapter(budget)
+        args = dict(
+            action_id=uuid4(),
+            round_number=6,
+            candidates=candidates,
+            gaps=(),
+            steps=tuple(pair(budget) for _ in candidates),
+            provider=provider,
+            assessments=assessments,
+        )
+        expected = (candidates[1].item_id, candidates[0].item_id, candidates[2].item_id)
+        before = snapshot(budget)
+        assert v3_selection.prioritize_frontier(budget, **args) == expected
+        assert v3_selection.prioritize_frontier(budget, **args) == expected
+        assert snapshot(budget) == before
+        assert provider.sends == 0
+
+
+def test_oversized_selector_sends_fitting_prefix_and_replays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import test_v3_budget
+    from test_v3_budget import Adapter
+
+    from researchassistant.agents import v3_selection
+    from researchassistant.common.resources import prompt_resource
+    from researchassistant.contracts.research_discovery import ScoutCandidate
+    from researchassistant.contracts.research_selection import (
+        V2SourceSelectionModelOutput,
+        V2SourceSelectionRecommendation,
+    )
+    from researchassistant.contracts.v3_settings import V3Settings
+    from researchassistant.providers.llm import (
+        GenerationSettings,
+        load_prompt_file,
+        render_stage_prompt,
+    )
+
+    original_settings = test_v3_budget.settings
+    direction = original_settings().directions.enabled_directions[0]
+    candidates = tuple(
+        ScoutCandidate(
+            item_id=uuid4(),
+            direction=direction,
+            source_url=f"https://example.org/{i}",
+            abstract="A" * 500,
+        )
+        for i in range(4)
+    )
+    # Measure the same complete rendered request used by selection, then freeze
+    # a limit that admits two whole records but excludes all four.
+    with owner(tmp_path / "measure.db") as budget:
+        stage = LLMStage.SOURCE_SELECTION
+        prompt = load_prompt_file(
+            prompt_resource("v3_source_selection_v1.md"), expected_stage=stage
+        )
+        data = v3_selection.FrontierInput(
+            claim=budget.run.raw_claim, candidates=candidates[:2], gaps=()
+        )
+        request = LLMRequest(
+            run_id=budget.run.run_id,
+            stage=stage,
+            prompt=prompt,
+            rendered_prompt=render_stage_prompt(prompt, data, V2SourceSelectionModelOutput),
+            input_artifact=data,
+            input_artifact_ids=tuple(c.item_id for c in candidates[:2]),
+            requested_output_type=V2SourceSelectionModelOutput,
+            model_alias=budget.routing.preflight().for_stage(stage).logical_alias,
+            generation=GenerationSettings(temperature=None),
+        )
+        input_limit = budget.model_work(request, owner=uuid4(), round_number=6).bound.input_tokens
+
+    def prefix_settings() -> V3Settings:
+        settings = original_settings()
+        return settings.model_copy(
+            update={
+                "round_limits": settings.round_limits.model_copy(
+                    update={"selection_input_tokens": input_limit}
+                ),
+            }
+        )
+
+    monkeypatch.setattr(test_v3_budget, "settings", prefix_settings)
+    monkeypatch.setattr(v3_selection, "frontier_capacity", lambda b, groups: min(1, len(groups)))
+    with owner(tmp_path / "prefix.db") as budget:
+
+        class Selector(Adapter):
+            def generate(self, request: LLMRequest) -> V2SourceSelectionModelOutput:
+                self.sends += 1
+                assert request.input_artifact_ids == tuple(c.item_id for c in candidates[:2])
+                return V2SourceSelectionModelOutput(
+                    recommendations=(
+                        V2SourceSelectionRecommendation(
+                            source_id=candidates[1].item_id, rationale="Direct"
+                        ),
+                    )
+                )
+
+        provider = Selector(budget)
+        args = dict(
+            action_id=uuid4(),
+            round_number=6,
+            candidates=candidates,
+            gaps=(),
+            steps=tuple(pair(budget) for _ in candidates),
+            provider=provider,
+        )
+        expected = (
+            candidates[1].item_id,
+            candidates[0].item_id,
+            candidates[2].item_id,
+            candidates[3].item_id,
+        )
+        assert v3_selection.prioritize_frontier(budget, **args) == expected
+        assert v3_selection.prioritize_frontier(budget, **args) == expected
+        assert provider.sends == 1

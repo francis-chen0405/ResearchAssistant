@@ -84,13 +84,15 @@ async function main() {
       const pathname = url.pathname;
       let status = 200;
       let body = {};
-      if (pathname === "/api/preferences") {
+      if (pathname === "/api/health") {
+        body = { status: "ok", product: "ResearchAssistant", api_version: "v3-reliability-2" };
+      } else if (pathname === "/api/preferences") {
         if (request.method() === "POST") Object.assign(preferences, request.postDataJSON());
         body = preferences;
       } else if (pathname === "/api/model-options") {
         body = { choices: [], defaults: models };
       } else if (pathname === "/api/configuration/check") {
-        body = { configured: true, message: "Ready", default_db_path: databaseA, saved_credentials: ["openai"], saved_settings: [], firecrawl_enabled: false, service: { wigolo_ready: true, state: "healthy", message: "Ready" } };
+        body = { configured: true, message: "Ready", default_db_path: databaseA, saved_credentials: ["openai"], saved_settings: [], stage_checks: [], firecrawl_enabled: false, service: { wigolo_ready: true, state: "healthy", message: "Ready" } };
       } else if (pathname === "/api/history") {
         const database = url.searchParams.get("db_path");
         if (database === databaseA) {

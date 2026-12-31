@@ -201,7 +201,8 @@ def test_later_capture_reaches_analysis_before_earlier_capture_finishes(
 
         cap = capacity(owner.budget, 1)
         template = bounded_model_template(
-            cap.scout.model_copy(update={"size": 2}), max_serialized_input_bytes=16000
+            cap.scout.model_copy(update={"size": 2}),
+            max_serialized_input_bytes=max(16000, cap.scout.bound.input_tokens),
         )
         search = (
             owner.advance(cap.model_copy(update={"scout": template, "available": 2}))
