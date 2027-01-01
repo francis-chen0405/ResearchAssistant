@@ -103,15 +103,16 @@ def test_invalid_scout_page_settles_without_capture_and_replays(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
-    "count,denied,failed,mixed,reverse",
+    "count,denied,failed,mixed,reverse,conflict",
     [
-        (1, False, 0, False, False),
-        (2, False, 0, False, False),
-        (2, False, 0, False, True),
-        (2, True, 0, False, False),
-        (2, False, 1, False, False),
-        (2, False, 2, False, False),
-        (2, False, 0, True, False),
+        (1, False, 0, False, False, False),
+        (2, False, 0, False, False, False),
+        (2, False, 0, False, False, True),
+        (2, False, 0, False, True, False),
+        (2, True, 0, False, False, False),
+        (2, False, 1, False, False, False),
+        (2, False, 2, False, False, False),
+        (2, False, 0, True, False, False),
     ],
 )
 def test_page_capture_analysis_and_replay(
@@ -121,6 +122,7 @@ def test_page_capture_analysis_and_replay(
     failed: int,
     mixed: bool,
     reverse: bool,
+    conflict: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from threading import Event, Lock
@@ -136,7 +138,9 @@ def test_page_capture_analysis_and_replay(
     from researchassistant.providers.config import CaptureConfig
     from researchassistant.providers.llm import LLMStage
 
-    overlap = count == 2 and not denied and not failed and not mixed and not reverse
+    overlap = (
+        count == 2 and not denied and not failed and not mixed and not reverse and not conflict
+    )
     capture_lock = Lock()
     second_capture = Event()
     first_extraction = Event()
@@ -262,6 +266,17 @@ def test_page_capture_analysis_and_replay(
         scout = MaybeAndSkipScout(owner.budget) if mixed else FakeScout(owner.budget)
         model = EmptyExtractor(owner.budget)
         flow = SourceFlow(owner, scout, lambda: model, acquisition, quote)
+        if conflict:
+            from researchassistant.storage.v3_pursuits import AliasConflict
+
+            existing_source = flow._existing_source
+
+            def conflicting_source(target: Target, **kwargs: object) -> Assignment | None:
+                if target.url and target.url.endswith("/report-0"):
+                    raise AliasConflict("ambiguous alias bridge")
+                return existing_source(target, **kwargs)
+
+            monkeypatch.setattr(flow, "_existing_source", conflicting_source)
         if overlap or reverse:
             capture = flow._capture
 
@@ -315,7 +330,7 @@ def test_page_capture_analysis_and_replay(
                 reserve(work, work_id)
 
             monkeypatch.setattr(flow, "_reserve_capture", limited)
-        expected = count - int(denied) - int(bool(failed)) - int(mixed)
+        expected = count - int(denied) - int(bool(failed)) - int(mixed) - int(conflict)
         first = flow.process_page(search, page, capacity=count)
         assert first.outcome == "settled" and len(first.source_ids) == expected
         assert len(set(first.source_ids)) == expected
@@ -358,7 +373,7 @@ def test_page_capture_analysis_and_replay(
         scout = FakeScout(owner.budget)
         model = EmptyExtractor(owner.budget)
         flow = SourceFlow(owner, scout, lambda: model, acquisition, quote)
-        if not denied:
+        if not denied and not conflict:
             assert flow.process_page(search, page, capacity=count) == first
             assert scout.sends == model.sends == 0
             assert len(captures) == count - int(mixed)

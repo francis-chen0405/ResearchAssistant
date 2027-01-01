@@ -329,6 +329,7 @@ class BudgetRelease(BudgetEvent):
         "capture_replaced",
         "capture_unavailable",
         "duplicate_capture",
+        "capture_conflict",
         "cancelled",
         "planning_failed",
         "planned",
@@ -1051,7 +1052,7 @@ class BudgetLedger:
             for key in event.keys:
                 self._retire(key)
             return
-        if event.reason in {"no_passage", "duplicate_capture"}:
+        if event.reason in {"no_passage", "duplicate_capture", "capture_conflict"}:
             pages = tuple(q.work for q in plan.quotes if q.work.stage == "page")
             captures = tuple(q.work for q in plan.quotes if q.work.stage == "capture")
             downstream = tuple(
@@ -1150,7 +1151,7 @@ class BudgetLedger:
         for key in remaining:
             self._retire(key)
             self.closed.add(key)
-        if event.reason == "no_passage":
+        if event.reason in {"no_passage", "capture_conflict"}:
             self.no_passage_releases.append(event)
 
     def snapshot(self) -> BudgetSnapshot:

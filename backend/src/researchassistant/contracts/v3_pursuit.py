@@ -16,6 +16,7 @@ from researchassistant.contracts.v3_common import Digest, Text, V3Model, fingerp
 Relation = Literal["search", "cited", "citing", "related", "original"]
 Status = Literal[
     "accepted",
+    "alias_conflict",
     "disabled",
     "missing_identity",
     "no_useful_reference",
@@ -141,7 +142,8 @@ class Lead(V3Model):
 
 
 class Pursuit(Lead):
-    policy: Literal["v3-pursuit-1"] = "v3-pursuit-1"
+    policy: Literal["v3-pursuit-1", "v3-pursuit-2"] = "v3-pursuit-1"
+    reason: Literal["alias_conflict"] | None = Field(default=None, exclude_if=lambda v: v is None)
     status: Status
     depth: int = Field(ge=0, le=3)
     work_id: Text

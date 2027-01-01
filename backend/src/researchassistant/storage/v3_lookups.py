@@ -52,6 +52,25 @@ def validate_lookup(r: Replay, event: LookupIntent | LookupSkip | ParsedLookup |
     if isinstance(event, LookupSkip):
         if event.status == "accepted":
             raise ValueError("wrong lookup outcome")
+        if event.status == "alias_conflict":
+            from researchassistant.storage.v3_pursuits import AliasConflict
+
+            if not event.target or not any(
+                isinstance(p, Pursuit)
+                and p.parent == event.parent
+                and p.target == event.target
+                and p.status == "missing_identity"
+                for p in r.events.values()
+            ):
+                raise ValueError("unowned conflicting lookup target")
+            try:
+                r.visits.resolve(event.target)
+            except AliasConflict:
+                pass
+            else:
+                raise ValueError("lookup target has no alias conflict")
+        elif event.target is not None:
+            raise ValueError("unexpected lookup skip target")
         return
     q = event.lookup
     settings = r.identity.settings

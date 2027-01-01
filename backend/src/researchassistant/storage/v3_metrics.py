@@ -81,6 +81,7 @@ class V3Metrics(V3Model):
     capture_attempts: int
     unusable_captures: int
     unsuccessful_source_reads: int = 0
+    source_processing_issues: bool = False
     sources_with_valid_candidates: int
     analyzed_sources: int
     withheld_findings: int
@@ -322,7 +323,15 @@ def metrics(
     capture_ids = {
         s.physical_id for s in state.budget.starts if s.quote.work.stage in {"capture", "resolve"}
     } - failed
+    from researchassistant.contracts.v3_transition import ActionDone
+
     return V3Metrics(
+        source_processing_issues=(
+            any(isinstance(e, ActionDone) and e.source_issue for e in state.rounds)
+            or any(p.reason == "alias_conflict" for p in state.pursuits)
+            or any(r.reason == "capture_conflict" for r in state.budget.no_passage_releases)
+            or any(getattr(e, "status", None) == "alias_conflict" for e in state.lookups)
+        ),
         evidence_status=view.evidence_status,
         discovery_providers=discovery_provider_metrics(state),
         acquisition_routes=acquisition_route_metrics(state),

@@ -17,6 +17,10 @@ if TYPE_CHECKING:
     from researchassistant.storage.v3_checkpoint import Replay
 
 
+class AliasConflict(ValueError):
+    """A candidate identifies incompatible works or versions."""
+
+
 class Visits:
     def __init__(self) -> None:
         self.aliases: dict[str, str] = {}
@@ -29,7 +33,7 @@ class Visits:
     def resolve(self, target: Target) -> str | None:
         found = {self.aliases[a] for a in target.aliases if a in self.aliases}
         if len(found) > 1:
-            raise ValueError("ambiguous alias bridge")
+            raise AliasConflict("ambiguous alias bridge")
         work = next(iter(found), None)
         if work:
             for alias in target.aliases:
@@ -38,7 +42,7 @@ class Visits:
                     v == work and k.startswith(prefix) and k != alias
                     for k, v in self.aliases.items()
                 ):
-                    raise ValueError("conflicting stable identifiers")
+                    raise AliasConflict("conflicting stable identifiers")
         return work
 
     def remember(self, target: Target, work: str, depth: int) -> None:
@@ -68,7 +72,7 @@ class Visits:
         }
         found = {self.aliases[a] for a in target.aliases if self.aliases.get(a) in works}
         if len(found) > 1:
-            raise ValueError("captured identifiers match multiple assigned works")
+            raise AliasConflict("captured identifiers match multiple assigned works")
         if not found:
             return []
         work = next(iter(found))
@@ -78,7 +82,7 @@ class Visits:
                 value == work and key.startswith(prefix) and key != alias
                 for key, value in self.aliases.items()
             ):
-                raise ValueError("conflicting captured stable identifiers")
+                raise AliasConflict("conflicting captured stable identifiers")
         matches = [
             a for a in assigned if self.aliases.get("source:" + str(a.source.source_id)) == work
         ]
@@ -88,10 +92,12 @@ class Visits:
                 continue
             old, new = prior.mapping.document, snapshot.mapping.document
             if not old or not new or old.version == "unknown" or old.version != new.version:
-                raise ValueError("captured work versions cannot be established as identical")
+                raise AliasConflict("captured work versions cannot be established as identical")
         return matches
 
-    def decide(self, r: Replay, lead: Lead, grant: UUID | None = None) -> Pursuit:
+    def decide(
+        self, r: Replay, lead: Lead, grant: UUID | None = None, *, policy: str = "v3-pursuit-2"
+    ) -> Pursuit:
         source = lead.parent
         assignment = r.assigned.get(source.source_id)
         if not assignment or assignment.source != source or lead.relation == "search":
@@ -157,11 +163,14 @@ class Visits:
         )
         status: Status = "accepted"
         target = lead.target
+        reason = None
         try:
             known = self.resolve(target)
-        except ValueError:
+        except AliasConflict:
             known = None
             status = "unresolved"
+            if policy == "v3-pursuit-2":
+                reason = "alias_conflict"
         work = known or (target.aliases[0] if target.aliases else lead.key)
         key = (parent, kind, work)
         used = sum(p == parent and k == kind for p, k, _ in self.debits)
@@ -212,6 +221,8 @@ class Visits:
                 raise ValueError("invalid or reused Director grant")
         return Pursuit(
             **lead.model_dump(),
+            policy=policy,
+            reason=reason,
             status=status,
             work_id=work,
             depth=depth,
@@ -221,7 +232,7 @@ class Visits:
         )
 
     def apply(self, r: Replay, p: Pursuit) -> None:
-        if self.decide(r, p.lead, p.grant) != p:
+        if self.decide(r, p.lead, p.grant, policy=p.policy) != p:
             raise ValueError("changed pursuit decision")
         if p.status in {"accepted", "duplicate"}:
             self.remember(p.target, p.work_id, p.depth)

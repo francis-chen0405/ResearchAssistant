@@ -213,8 +213,8 @@ def capture_diagnostics(state: Checkpoint) -> dict[str, str]:
             )
     releases = {
         r.evidence_sha256: (
-            "duplicate_capture"
-            if r.reason == "duplicate_capture"
+            r.reason
+            if r.reason in {"duplicate_capture", "capture_conflict"}
             else r.detail or "no_useful_passage"
         )
         for r in state.budget.no_passage_releases

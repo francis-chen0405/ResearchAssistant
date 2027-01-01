@@ -123,6 +123,7 @@ class OpenRound(V3Model):
 
 class ActionDone(V3Model):
     action_id: UUID
+    source_issue: Text | None = Field(default=None, exclude_if=lambda v: v is None)
     outcome: Literal[
         "settled", "access", "failure", "stale", "budget", "empty", "cancelled", "quota"
     ]

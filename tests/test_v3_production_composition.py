@@ -6,6 +6,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
+from typing import Any, NoReturn
 from uuid import UUID, uuid4
 
 import httpx
@@ -52,6 +53,7 @@ from researchassistant.storage.v3_transactions import read_checkpoint
         (True, False, False, False, False, "passed"),
         (True, True, True, False, False, "passed"),
         (False, True, True, True, False, "passed"),
+        pytest.param(False, True, False, False, False, "batch-error", id="batch-error"),
         pytest.param(False, True, False, False, False, "ten-lost", id="ten-lost"),
         pytest.param(False, True, False, False, False, "lost-read", id="lost-read"),
         pytest.param(False, True, False, False, False, "failed", id="failed-review"),
@@ -69,6 +71,19 @@ def test_factory_to_offline_release(
     via_api: bool,
     review: str,
 ) -> None:
+    batch_error = review == "batch-error"
+    if batch_error:
+        from researchassistant.research.v3_source_flow import SourceFlow
+
+        review = "passed"
+        process = SourceFlow.process_pages
+
+        def fail_after_processing(self: SourceFlow, *args: Any, **kwargs: Any) -> NoReturn:
+            process(self, *args, **kwargs)
+            raise ValueError("private source content")
+
+        monkeypatch.setattr(SourceFlow, "process_pages", fail_after_processing)
+
     lost_read = {"lost-read": 1, "ten-lost": 10}.get(review, 0)
     if lost_read:
         review = "passed"
@@ -506,6 +521,18 @@ def test_factory_to_offline_release(
             result.reviews,
         )
         assert result == read_checkpoint(path, rid)
+        if batch_error:
+            from researchassistant.contracts.v3_transition import ActionDone
+            from researchassistant.storage.v3_metrics import metrics
+            from researchassistant.storage.v3_projection import validated
+
+            issues = [
+                r.source_issue
+                for r in result.rounds
+                if isinstance(r, ActionDone) and r.source_issue
+            ]
+            assert issues and all("ValueError" in i and "private" not in i for i in issues)
+            assert metrics(result, validated(result)).source_processing_issues
         director_view = build_director_view(result)
         assert director_view.observations
         assert all(o.new for o in director_view.observations)

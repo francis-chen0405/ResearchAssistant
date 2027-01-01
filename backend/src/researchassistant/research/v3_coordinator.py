@@ -266,7 +266,7 @@ class RoundCoordinator:
                         "access"
                         if inaccessible
                         else "failure"
-                        if outcomes == {"failure"}
+                        if outcomes == {"failure"} and not cp.completed_sources
                         else "no_path",
                         "No readable approved source remains. Try another search provider."
                         if inaccessible
@@ -446,7 +446,19 @@ class RoundCoordinator:
                             extension.add_done_callback(lambda _: scheduler.notify())
                             continue
                         group, result = active
-                        receipt = result.result()
+                        try:
+                            receipt = result.result()
+                        except IncompatibleRun:
+                            raise
+                        except (
+                            ValueError,
+                            LookupError,
+                            ArithmeticError,
+                            TimeoutError,
+                            SearchProviderError,
+                            httpx.HTTPError,
+                        ) as exc:
+                            receipt = self._recover_source_batch(group, exc)
                         if receipt.action_id != group[0].action.action_id:
                             raise ValueError("downstream completed a different action")
                         with journal.budget_transaction(self.budget.path, self.budget.run) as (
@@ -551,6 +563,43 @@ class RoundCoordinator:
                 scheduler.stop_admission()
                 self.stop("cancelled", "Run cancelled")
                 raise
+
+    def _recover_source_batch(self, group: tuple[SearchAction, ...], exc: Exception) -> ActionDone:
+        """Recover a joined source worker. Journal writes and review stay outside this catch."""
+        from researchassistant.agents.v3_group_workers import analyze
+        from researchassistant.research.v3_failure import failure_detail
+        from researchassistant.storage import store
+
+        b = self.budget
+        b.scheduler.check_cancelled()
+        # Revalidate the durable journal and all indexes independently of the
+        # worker cache. A damaged journal or uncertain model call must still stop.
+        with store.open_read_only_store(b.path) as reader:
+            snapshot = journal.detach(reader.connection, b.run)
+        saved = journal.replay_snapshot(snapshot).checkpoint()
+        if saved.budget.blocking_unresolved or saved.release:
+            raise exc
+        owners = {s.action.action_id for s in group}
+        for action in saved.history.actions:
+            if action.parent_id in owners:
+                owners.add(action.action_id)
+        pending = tuple(
+            a
+            for a in saved.assignments
+            if a.source.source_id not in saved.completed_sources
+            and owners.intersection(a.origin_ids)
+        )
+        if pending:
+            saved = analyze(b, pending, lambda: self.director.provider)
+            if any(a.source.source_id not in saved.completed_sources for a in pending):
+                raise exc
+        done = {e.action_id for e in saved.rounds if isinstance(e, ActionDone)}
+        for action in saved.history.actions:
+            if action.kind != "search" and action.action_id in owners - done:
+                self.complete(ActionDone(action_id=action.action_id, outcome="failure"))
+        return ActionDone(
+            action_id=group[0].action.action_id, outcome="failure", source_issue=failure_detail(exc)
+        )
 
     def _collect_ready(
         self,

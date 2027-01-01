@@ -1,5 +1,6 @@
 """Shared pursuit counts are decisions about distinct works, never page counts."""
 
+from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
 
@@ -98,6 +99,101 @@ def test_alias_conflict_and_replay_guard() -> None:
         assert r.visits.resolve(t) == p.work_id
     with pytest.raises(ValueError, match="conflict"):
         r.visits.resolve(Target(url=target.url, doi="10.1234/b"))
+
+
+def test_conflicting_bridge_is_recorded_without_merging_and_replays() -> None:
+    from researchassistant.storage.v3_pursuits import AliasConflict
+
+    r = Replay(run())
+    a = parent(r, 1)
+    first = Target(doi="10.1234/first")
+    second = Target(openalex="W42")
+    r.visits.remember(first, "first", 1)
+    r.visits.remember(second, "second", 1)
+    lead = Lead(
+        parent=a.source, target=Target(doi=first.doi, openalex=second.openalex), relation="cited"
+    )
+    with pytest.raises(AliasConflict, match="ambiguous alias bridge"):
+        r.visits.resolve(lead.target)
+    before = r.visits.aliases.copy()
+    decision = r.visits.decide(r, lead)
+    assert decision.status == "unresolved" and decision.reason == "alias_conflict"
+    assert not decision.action and not decision.debit
+    r.visits.apply(r, decision)
+    assert r.visits.aliases == before
+    with pytest.raises(ValueError, match="changed pursuit"):
+        r.visits.apply(r, decision.model_copy(update={"reason": None}))
+    legacy = r.visits.decide(r, lead, policy="v3-pursuit-1")
+    assert legacy.reason is None
+    r.visits.apply(r, legacy)
+    assert nominate(r, a, 77).status == "accepted"
+
+
+def test_conflicting_stable_identifiers_are_recorded() -> None:
+    r = Replay(run())
+    a = parent(r, 1)
+    r.visits.remember(Target(url="https://example.org/work", doi="10.1234/first"), "first", 1)
+    lead = Lead(
+        parent=a.source,
+        target=Target(url="https://example.org/work", doi="10.1234/second"),
+        relation="cited",
+    )
+    decision = r.visits.decide(r, lead)
+    assert decision.status == "unresolved" and decision.reason == "alias_conflict"
+    r.visits.apply(r, decision)
+    assert r.visits.aliases["doi:10.1234/first"] == "first"
+    assert "doi:10.1234/second" not in r.visits.aliases
+
+
+def test_lookup_resolution_skips_late_alias_conflict(monkeypatch: pytest.MonkeyPatch) -> None:
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from researchassistant.contracts.v3_lookup import LookupSkip
+    from researchassistant.research import v3_lookups
+
+    r = Replay(run())
+    a = parent(r, 1)
+    target = Target(openalex="W42", semantic_scholar="a" * 40)
+    p = r.visits.decide(r, Lead(parent=a.source, target=target, relation="cited"))
+    assert p.status == "missing_identity"
+    r.events["pursuit/" + p.lead.key] = p
+    other = r.visits.decide(
+        r, Lead(parent=a.source, target=Target(openalex="W43"), relation="cited")
+    )
+    r.visits.remember(Target(openalex="W42"), "first", 1)
+    r.visits.remember(Target(semantic_scholar="a" * 40), "second", 1)
+    parsed = SimpleNamespace(intent=SimpleNamespace(lookup=SimpleNamespace(relation="cited")))
+    budget = SimpleNamespace(path=None, run=r.identity, clock=lambda: 1)
+    skips = []
+    resolved = []
+
+    @contextmanager
+    def transaction(*args: object) -> Iterator[tuple[None, Replay]]:
+        yield None, r
+
+    def publish(conn: object, replay: Replay, event: LookupSkip, now: object) -> None:
+        replay.apply(event)
+        skips.append(event)
+
+    def lookup(
+        b: object, parent: object, seed: Target, *args: object, **kwargs: object
+    ) -> LookupSkip:
+        resolved.append(seed)
+        return LookupSkip(parent=a.source, relation="exact", status="unavailable")
+
+    monkeypatch.setattr(
+        v3_lookups.journal, "read_checkpoint", lambda *a: SimpleNamespace(lookups=(parsed,))
+    )
+    monkeypatch.setattr(v3_lookups.journal, "budget_transaction", transaction)
+    monkeypatch.setattr(v3_lookups.journal, "publish", publish)
+    monkeypatch.setattr(v3_lookups, "accept", lambda *a: (p, other))
+    monkeypatch.setattr(v3_lookups, "lookup", lookup)
+    assert v3_lookups.resolve_links(budget, parsed, {}) == (p, other)
+    assert len(skips) == 1 and skips[0].status == "alias_conflict"
+    assert skips[0].target == target and resolved == [other.target]
+    assert r.visits.aliases["openalex:W42"] == "first"
+    assert r.visits.aliases["semantic_scholar:" + "a" * 40] == "second"
 
 
 @pytest.mark.parametrize("resume_grant", [False, True])
@@ -238,3 +334,29 @@ def test_concrete_director_grant(
             sum(isinstance(e, ExpansionGrant) for e in coordinator.director.checkpoint().rounds)
             == 1
         )
+
+
+def test_captured_document_bridges_two_provisional_discoveries() -> None:
+    from test_v3_ncbi import POLICY, TARGET, XML
+
+    from researchassistant.contracts.v3_capture import DocumentProvenance, MappedSnapshot
+    from researchassistant.providers.v3_ncbi import parse_pubmed
+    from researchassistant.storage.v3_pursuits import AliasConflict
+    from researchassistant.storage.v3_transactions import ActiveSnapshot
+
+    replay = Replay(run())
+    for seed in (Target(doi=TARGET.doi), Target(pmcid=TARGET.pmcid)):
+        replay.visits.remember(seed, seed.aliases[0], 0)
+    doc = parse_pubmed(XML, TARGET, POLICY).document
+    assert doc is not None
+    provenance = DocumentProvenance(
+        doi=TARGET.doi, pmcid=TARGET.pmcid, access="abstract_only", route="pubmed"
+    )
+    mapping = doc.mapping.model_copy(update={"document": provenance})
+    snapshot = MappedSnapshot.model_construct(
+        source_url="https://pmc.ncbi.nlm.nih.gov/articles/PMC456/", mapping=mapping
+    )
+    saved = ActiveSnapshot(replay)
+    with pytest.raises(AliasConflict):
+        saved.capture_matches(snapshot)
+    assert saved.matches(Target(doi=TARGET.doi)) == []

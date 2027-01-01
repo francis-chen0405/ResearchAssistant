@@ -787,6 +787,7 @@ class Replay:
         if isinstance(event, BudgetRelease) and event.reason in {
             "no_passage",
             "duplicate_capture",
+            "capture_conflict",
         }:
             plan = self.budget.plans.get(event.plan_id)
             capture = next(
@@ -875,6 +876,19 @@ class Replay:
             if event.reason == "duplicate_capture":
                 if not self.visits.capture_matches(capture.snapshot, self.assigned.values()):
                     raise ValueError("duplicate capture requires an assigned matching work")
+            if event.reason == "capture_conflict":
+                from researchassistant.evidence.v3_document import captured_target
+                from researchassistant.storage.v3_pursuits import AliasConflict
+
+                try:
+                    self.visits.resolve(captured_target(capture.snapshot))
+                    matches = self.visits.capture_matches(capture.snapshot, self.assigned.values())
+                    if len(matches) > 1:
+                        raise AliasConflict("multiple assigned sources")
+                except AliasConflict:
+                    pass
+                else:
+                    raise ValueError("capture conflict requires conflicting assigned identities")
         if isinstance(event, BudgetRebind):
             Plan(
                 priority=event.hold.priority,

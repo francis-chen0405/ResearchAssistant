@@ -75,6 +75,7 @@ class ParsedLookup(V3Model):
 
 
 class LookupSkip(V3Model):
+    target: Target | None = Field(default=None, exclude_if=lambda v: v is None)
     parent: SourceRef
     relation: Method
     provider: Provider | None = None

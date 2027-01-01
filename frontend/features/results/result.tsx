@@ -49,6 +49,7 @@ export function sourceReadNote(metrics: RunSnapshot["v3_metrics"]): string | nul
   const missed = metrics?.unsuccessful_source_reads ?? 0;
   const unknown = metrics?.acquisition_routes?.reduce((n, route) => n + (route.unknown_outcome ?? 0), 0) ?? 0;
   const notes = [];
+  if (metrics?.source_processing_issues) notes.push("Some sources were skipped because their records conflicted or couldn’t be processed.");
   if (missed) notes.push(`Couldn’t read ${missed} ${missed === 1 ? "source" : "sources"}.`);
   if (unknown) notes.push(`${unknown} ${unknown === 1 ? "request had" : "requests had"} an unconfirmed outcome. The maximum possible cost was reserved.`);
   return notes.join(" ") || null;

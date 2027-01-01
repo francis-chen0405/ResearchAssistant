@@ -44,6 +44,7 @@ from researchassistant.providers.v3_citations import (
 )
 from researchassistant.research.v3_pursuits import freeze_many
 from researchassistant.storage import v3_transactions as journal
+from researchassistant.storage.v3_pursuits import AliasConflict
 
 _locks = {p: Lock() for p in METHODS}
 _ready: dict[str, float] = {}
@@ -314,11 +315,26 @@ def resolve_links(
         return tuple(results)
     pending = [p for p in results if p.status == "missing_identity" and p.target.openalex]
     for p in pending[:3]:
-        with journal.budget_transaction(b.path, b.run) as (_, r):
+        with journal.budget_transaction(b.path, b.run) as (conn, r):
             key = r.visits.aliases["source:" + str(p.parent.source_id)]
             if sum(k == key and kind == "citation" for k, kind, _ in r.visits.debits) >= 3:
                 break
-            if r.visits.resolve(p.target):
+            try:
+                known = r.visits.resolve(p.target)
+            except AliasConflict:
+                journal.publish(
+                    conn,
+                    r,
+                    LookupSkip(
+                        parent=p.parent,
+                        relation=parsed.intent.lookup.relation,
+                        target=p.target,
+                        status="alias_conflict",
+                    ),
+                    b.clock(),
+                )
+                continue
+            if known:
                 continue
         exact = lookup(b, p.parent, p.target, "exact", credentials, via=parsed, client=client)
         if isinstance(exact, ParsedLookup):

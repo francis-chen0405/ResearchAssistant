@@ -696,6 +696,7 @@ export type ApiSchemas = {
     "capture_attempts": number;
     "unusable_captures": number;
     "unsuccessful_source_reads"?: number;
+    "source_processing_issues"?: boolean;
     "sources_with_valid_candidates": number;
     "analyzed_sources": number;
     "withheld_findings": number;
@@ -1685,6 +1686,7 @@ export type ApiSchemas = {
     "capture_attempts": number;
     "unusable_captures": number;
     "unsuccessful_source_reads"?: number;
+    "source_processing_issues"?: boolean;
     "sources_with_valid_candidates": number;
     "analyzed_sources": number;
     "withheld_findings": number;

@@ -301,7 +301,14 @@ class ActiveSnapshot:
         ]
 
     def capture_matches(self, snapshot: MappedSnapshot) -> list[Assignment]:
-        return self._visits.capture_matches(snapshot, self.state.assignments)
+        from researchassistant.evidence.v3_document import captured_target
+
+        matches = self._visits.capture_matches(snapshot, self.state.assignments)
+        if not matches:
+            # Catch bridges between provisional discoveries before binding
+            # extraction holds or writing an assignment.
+            self._visits.resolve(captured_target(snapshot))
+        return matches
 
     @property
     def projection(self) -> Projection:

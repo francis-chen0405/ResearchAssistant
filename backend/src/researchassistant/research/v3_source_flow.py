@@ -52,6 +52,7 @@ from researchassistant.research.v3_pages import PageResult
 from researchassistant.storage import store
 from researchassistant.storage import v3_transactions as journal
 from researchassistant.storage.v3_checkpoint import Checkpoint
+from researchassistant.storage.v3_pursuits import AliasConflict
 
 
 @dataclass(frozen=True)
@@ -227,6 +228,7 @@ class SourceFlow:
         ):
 
             def start_early() -> UUID | None:
+                nonlocal had_failure
                 scheduler.check_cancelled()
                 if not saved_early:
                     if (
@@ -253,7 +255,13 @@ class SourceFlow:
                         approved[item], assessments[item], already_owned=False
                     ):
                         continue
-                    existing = self._existing_source(target, settle=False)
+                    try:
+                        existing = self._existing_source(target, settle=False)
+                    except AliasConflict:
+                        had_failure = True
+                        if not saved_early:
+                            continue
+                        existing = None
                     if existing and not saved_early:
                         continue
                     request = ScrapeRequest(url=approved[item].source_url, timeout_seconds=10)
@@ -380,11 +388,16 @@ class SourceFlow:
                     self._release_failed_capture(quote)
                     had_failure = True
                     return
-                existing = self._existing_source(
-                    captured_target(result.capture.snapshot),
-                    settle=False,
-                    captured=result.capture.snapshot,
-                )
+                try:
+                    existing = self._existing_source(
+                        captured_target(result.capture.snapshot),
+                        settle=False,
+                        captured=result.capture.snapshot,
+                    )
+                except AliasConflict:
+                    self._release_unused_capture(quote, result, reason="capture_conflict")
+                    had_failure = True
+                    return
                 if existing is not None:
                     self._release_unused_capture(quote, result, reason="duplicate_capture")
                     ordered[position] = existing.source.source_id
@@ -394,6 +407,10 @@ class SourceFlow:
                     return
                 try:
                     assignment = self._prepare(actions[quote.owner], target.aliases[0], result)
+                except AliasConflict:
+                    self._release_unused_capture(quote, result, reason="capture_conflict")
+                    had_failure = True
+                    return
                 except NoUsefulPassage as exc:
                     self._release_no_passage(quote, result, detail=exc.detail)
                     had_failure = True
@@ -560,7 +577,11 @@ class SourceFlow:
                     scheduler.check_cancelled()
                     # A preceding result drained for quota or admission can
                     # have revealed this alias since the initial ownership check.
-                    existing = self._existing_source(target, settle=False)
+                    try:
+                        existing = self._existing_source(target, settle=False)
+                    except AliasConflict:
+                        had_failure = True
+                        break
                     if existing is not None:
                         ordered[position] = existing.source.source_id
                         if existing.source.source_id not in pending:
@@ -668,7 +689,7 @@ class SourceFlow:
             matches = saved.capture_matches(captured) if captured else saved.matches(target)
             completed = saved.state.completed_sources
         if len(matches) > 1:
-            raise ValueError("target aliases identify multiple assigned sources")
+            raise AliasConflict("target aliases identify multiple assigned sources")
         if matches:
             assignment = matches[0]
             if settle and assignment.source.source_id not in completed:
@@ -798,7 +819,7 @@ class SourceFlow:
         quote: Work,
         result: ServiceResult,
         *,
-        reason: Literal["no_passage", "duplicate_capture"],
+        reason: Literal["no_passage", "duplicate_capture", "capture_conflict"],
         detail: Literal["no_useful_passage", "no_complete_passage_fits", "budget_blocked"]
         | None = None,
     ) -> None:
@@ -927,9 +948,15 @@ class SourceFlow:
             else None
         )
         if done:
+            if done.outcome != "settled":
+                return ()
             existing = self._existing_source(pursuit.target)
-            return (existing.source.source_id,) if done.outcome == "settled" and existing else ()
-        existing = self._existing_source(pursuit.target)
+            return (existing.source.source_id,) if existing else ()
+        try:
+            existing = self._existing_source(pursuit.target)
+        except AliasConflict:
+            self.owner.complete(ActionDone(action_id=action.action_id, outcome="failure"))
+            return ()
         if existing is not None:
             self.owner.complete(ActionDone(action_id=action.action_id, outcome="settled"))
             return (existing.source.source_id,)
@@ -968,7 +995,11 @@ class SourceFlow:
             action.round_number,
         ):
             raise ValueError("capture quote belongs to a different source")
-        existing = self._existing_source(pursuit.target)
+        try:
+            existing = self._existing_source(pursuit.target)
+        except AliasConflict:
+            self.owner.complete(ActionDone(action_id=action.action_id, outcome="failure"))
+            return ()
         if existing is not None:
             self.owner.complete(ActionDone(action_id=action.action_id, outcome="settled"))
             return (existing.source.source_id,)
@@ -983,11 +1014,16 @@ class SourceFlow:
             self._release_failed_capture(quote)
             self.owner.complete(ActionDone(action_id=action.action_id, outcome="access"))
             return ()
-        existing = self._existing_source(
-            captured_target(result.capture.snapshot),
-            settle=False,
-            captured=result.capture.snapshot,
-        )
+        try:
+            existing = self._existing_source(
+                captured_target(result.capture.snapshot),
+                settle=False,
+                captured=result.capture.snapshot,
+            )
+        except AliasConflict:
+            self._release_unused_capture(quote, result, reason="capture_conflict")
+            self.owner.complete(ActionDone(action_id=action.action_id, outcome="failure"))
+            return ()
         if existing is not None:
             self._release_unused_capture(quote, result, reason="duplicate_capture")
             if existing.source.source_id not in self.owner.director.checkpoint().completed_sources:
@@ -995,7 +1031,11 @@ class SourceFlow:
             self.owner.complete(ActionDone(action_id=action.action_id, outcome="settled"))
             return (existing.source.source_id,)
         try:
-            source_id = self._analyze(action, pursuit.work_id, result)
+            assignment = self._prepare(action, pursuit.work_id, result)
+        except AliasConflict:
+            self._release_unused_capture(quote, result, reason="capture_conflict")
+            self.owner.complete(ActionDone(action_id=action.action_id, outcome="failure"))
+            return ()
         except NoUsefulPassage as exc:
             self._release_no_passage(quote, result, detail=exc.detail)
             self.owner.complete(ActionDone(action_id=action.action_id, outcome="failure"))
@@ -1005,5 +1045,6 @@ class SourceFlow:
             self._release_no_passage(quote, result, detail="budget_blocked")
             self.owner.complete(ActionDone(action_id=action.action_id, outcome="budget"))
             return ()
+        analyze(budget, (assignment,), self.model_factory)
         self.owner.complete(ActionDone(action_id=action.action_id, outcome="settled"))
-        return (source_id,)
+        return (assignment.source.source_id,)
