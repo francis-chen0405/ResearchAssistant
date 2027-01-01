@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import sqlite3
 import time
@@ -35,6 +36,18 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 _guard = Lock()
 _workers: dict[tuple[int, Path, UUID], Worker | None] = {}
+_STALL_TIMEOUT = 60.0
+
+
+def _site() -> str:
+    """Identify a caller using code metadata only, never operation arguments."""
+    frame = inspect.currentframe()
+    assert frame is not None and frame.f_back is not None and frame.f_back.f_back is not None
+    caller = frame.f_back.f_back
+    del frame  # Avoid retaining the transaction and its caller through a frame cycle.
+    while caller.f_code.co_filename == inspect.getfile(contextmanager) and caller.f_back:
+        caller = caller.f_back
+    return f"{Path(caller.f_code.co_filename).name}:{caller.f_code.co_name}:{caller.f_lineno}"
 
 
 def lookup(path: Path, run_id: UUID) -> Worker | None:
@@ -66,7 +79,11 @@ class Transaction:
                 raise IncompatibleRun("expired V3 transaction")
             return operation(self._worker.connection)
 
-        return self._worker.pool.submit(perform).result()
+        self._worker.gate.progress()
+        try:
+            return self._worker.pool.submit(perform).result()
+        finally:
+            self._worker.gate.progress()
 
 
 class _ProgressGate:
@@ -78,8 +95,11 @@ class _ProgressGate:
         self._held = False
         self._generation = 0
         self._progress_at = 0.0
+        self._holder = "unknown"
 
-    def acquire(self, timeout: float | None = None) -> bool:
+    def acquire(
+        self, timeout: float | None = None, *, follow_progress: bool = True, label: str = "unknown"
+    ) -> bool:
         ticket = object()
         with self._condition:
             self._waiters.append(ticket)
@@ -87,7 +107,7 @@ class _ProgressGate:
             deadline = None if timeout is None else time.monotonic() + timeout
             try:
                 while self._held or self._waiters[0] is not ticket:
-                    if self._generation != generation:
+                    if follow_progress and self._generation != generation:
                         generation = self._generation
                         deadline = None if timeout is None else self._progress_at + timeout
                     remaining = None if deadline is None else deadline - time.monotonic()
@@ -96,6 +116,7 @@ class _ProgressGate:
                     self._condition.wait(remaining)
                 self._waiters.popleft()
                 self._held = True
+                self._holder = label
                 return True
             finally:
                 if ticket in self._waiters:
@@ -114,9 +135,14 @@ class _ProgressGate:
             if not self._held:
                 raise RuntimeError("release unlocked gate")
             self._held = False
+            self._holder = "unknown"
             self._generation += 1
             self._progress_at = time.monotonic()
             self._condition.notify_all()
+
+    def holder(self) -> str:
+        with self._condition:
+            return self._holder
 
     def __enter__(self) -> _ProgressGate:
         self.acquire()
@@ -181,6 +207,12 @@ class Worker:
 
         with overlapping_database_writes(str(self.path)):
             conn = self.connection = _connect_existing(self.path)
+
+        def progress() -> int:
+            self.gate.progress()
+            return 0
+
+        conn.set_progress_handler(progress, 10000)
         try:
             conn.execute("BEGIN")
             if (
@@ -268,9 +300,11 @@ class Worker:
             self.connection.rollback()
 
     @contextmanager
-    def _exclusive(self) -> Iterator[None]:
-        if not self.gate.acquire(timeout=5):
-            raise DatabaseBusyError("V3 database worker busy")
+    def _exclusive(self, *, timeout: float, follow_progress: bool, label: str) -> Iterator[None]:
+        if not self.gate.acquire(timeout=timeout, follow_progress=follow_progress, label=label):
+            raise DatabaseBusyError(
+                f"V3 database worker busy (waiting: {label}; holder: {self.gate.holder()})"
+            )
         try:
             if not self.valid:
                 raise IncompatibleRun("inactive V3 database worker")
@@ -278,7 +312,13 @@ class Worker:
         finally:
             self.gate.release()
 
-    def read(self, operation: Callable[[sqlite3.Connection], T]) -> T:
+    def read(
+        self,
+        operation: Callable[[sqlite3.Connection], T],
+        *,
+        timeout: float = _STALL_TIMEOUT,
+        follow_progress: bool = True,
+    ) -> T:
         """Pin, detach and release in one visit to the owning thread."""
 
         def perform() -> T:
@@ -288,12 +328,12 @@ class Worker:
             finally:
                 self._finish(False)
 
-        with self._exclusive():
+        with self._exclusive(timeout=timeout, follow_progress=follow_progress, label=_site()):
             return self.pool.submit(perform).result()
 
     @contextmanager
     def write(self) -> Iterator[Transaction]:
-        with self._exclusive():
+        with self._exclusive(timeout=_STALL_TIMEOUT, follow_progress=True, label=_site()):
             token = Transaction(self)
             try:
                 self.pool.submit(self._begin, token).result()

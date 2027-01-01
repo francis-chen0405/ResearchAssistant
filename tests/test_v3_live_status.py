@@ -1,7 +1,7 @@
 """Offline V3 status inspection uses one saved, validated checkpoint."""
 
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from test_v3_restart import prepare
@@ -13,6 +13,7 @@ from researchassistant.contracts.models import RunStatus
 from researchassistant.contracts.v3_common import digest
 from researchassistant.contracts.v3_evidence import FinalOrder
 from researchassistant.runtime.application_runtime import CLIExitCode
+from researchassistant.storage.sqlite_policy import DatabaseBusyError
 from researchassistant.storage.store import open_read_only_store
 from researchassistant.storage.v3_transactions import optional_snapshot, read_checkpoint
 
@@ -37,6 +38,27 @@ def test_saved_v3_status_is_read_only_and_run_scoped(tmp_path: Path) -> None:
     with pytest.raises(KeyError):
         controller.snapshot(missing, identity.run_id)
     assert not missing.exists()
+
+
+def test_live_status_uses_bounded_active_worker_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from researchassistant.storage import v3_transactions
+
+    path = tmp_path / "research.sqlite"
+    path.touch()
+    run_id = uuid4()
+
+    def busy(path_arg: Path, run_arg: UUID, *, timeout: float, follow_progress: bool) -> None:
+        assert path_arg == path
+        assert run_arg == run_id
+        assert timeout == 5
+        assert follow_progress is False
+        raise DatabaseBusyError("worker busy")
+
+    monkeypatch.setattr(v3_transactions, "active_snapshot", busy)
+    with pytest.raises(DatabaseBusyError, match="worker busy"):
+        LiveResearchController(environment={}).snapshot(path, run_id)
 
 
 @pytest.mark.parametrize(

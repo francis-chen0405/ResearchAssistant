@@ -593,7 +593,7 @@ class LiveResearchController:
         try:
             from researchassistant.storage.v3_transactions import active_snapshot
 
-            active_read = active_snapshot(Path(resolved), run_id)
+            active_read = active_snapshot(Path(resolved), run_id, timeout=5, follow_progress=False)
             if active_read is not None:
                 manifest, saved, _ = active_read
                 return snapshot_from_v3_checkpoint(resolved, manifest, saved)

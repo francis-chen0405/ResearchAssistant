@@ -22,7 +22,10 @@ from researchassistant.storage.sqlite_policy import DatabaseBusyError
 from researchassistant.storage.v3_worker import lookup
 
 
-def test_polling_gate_timeout_during_cancellation_then_settlement(tmp_path: Path) -> None:
+def test_polling_gate_timeout_during_cancellation_then_settlement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("researchassistant.storage.v3_worker._STALL_TIMEOUT", 0.1)
     transport_entered, finish_transport = Event(), Event()
     poll_entered, finish_poll = Event(), Event()
     with owner(tmp_path / "poll-cancel.db") as budget:

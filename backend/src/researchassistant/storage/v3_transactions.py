@@ -330,7 +330,7 @@ class ActiveSnapshot:
 
 
 def active_snapshot(
-    path: Path, run_id: UUID
+    path: Path, run_id: UUID, *, timeout: float | None = None, follow_progress: bool = True
 ) -> tuple[store.RunManifest, ActiveSnapshot, str] | None:
     worker = lookup(path, run_id)
     if worker is None:
@@ -349,7 +349,9 @@ def active_snapshot(
             f"{worker.path}/{device}/{inode}",
         )
 
-    return worker.read(capture)
+    if timeout is None:
+        return worker.read(capture)
+    return worker.read(capture, timeout=timeout, follow_progress=follow_progress)
 
 
 def read_checkpoint(path: Path, run_id: UUID) -> Checkpoint:

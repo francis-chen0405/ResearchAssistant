@@ -5,7 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 
-from researchassistant.storage.v3_worker import _ProgressGate
+import pytest
+
+from researchassistant.storage.sqlite_policy import DatabaseBusyError
+from researchassistant.storage.v3_worker import Worker, _ProgressGate
 
 
 def _wait_for_queue(gate: _ProgressGate, count: int) -> None:
@@ -66,6 +69,31 @@ def test_stalled_holder_times_out_and_removes_waiter() -> None:
         assert not gate._waiters
     assert gate.acquire(timeout=0.05)
     gate.release()
+
+
+def test_short_poll_timeout_does_not_follow_progress() -> None:
+    gate = _ProgressGate()
+    with gate:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            waiter = pool.submit(gate.acquire, 0.15, follow_progress=False)
+            _wait_for_queue(gate, 1)
+            for _ in range(5):
+                Event().wait(0.04)
+                gate.progress()
+            assert not waiter.result(timeout=1)
+
+
+def test_busy_error_identifies_waiter_and_holder() -> None:
+    worker = Worker.__new__(Worker)
+    worker.gate = _ProgressGate()
+    worker.valid = True
+    assert worker.gate.acquire(label="holder.py:run:12")
+    try:
+        with pytest.raises(DatabaseBusyError, match="waiting: waiter.py:read:8; holder: holder.py"):
+            with worker._exclusive(timeout=0.01, follow_progress=True, label="waiter.py:read:8"):
+                pass
+    finally:
+        worker.gate.release()
 
 
 def test_restore_progress_extends_wait_without_releasing_gate(tmp_path: Path) -> None:

@@ -237,14 +237,16 @@ def build_study_lineage_notices(
 def _reported_sample_signature(text: str) -> tuple[frozenset[str], frozenset[str]]:
     """Require several non-year counts in substantive study prose, outside references."""
     body = re.split(r"(?im)^\s*(?:references|bibliography|works cited)\s*$", text[:100_000])[0]
-    passages = re.findall(
-        r"[^.!?\n]*(?:identified|collected|analy[sz]ed|found|results:)[^.!?\n]*", body, re.I
+    passages = (
+        passage
+        for passage in re.split(r"[.!?\n]", body)
+        if re.search(r"identified|collected|analy[sz]ed|found|results:", passage, re.I)
     )
     prose = " ".join(passages)
     numbers = frozenset(
         number
         for number in re.findall(r"(?<![\d.])\b[1-9]\d{2,}\b(?!\.\d)", prose)
-        if not 1800 <= int(number) <= 2100
+        if len(number) != 4 or not 1800 <= int(number) <= 2100
     )
     terms = frozenset(re.findall(r"\b[a-z]{4,}\b", prose.casefold()))
     return numbers, terms

@@ -4,8 +4,27 @@ from uuid import uuid4
 
 import pytest
 
-from researchassistant.evidence.study_lineage import build_study_lineage_notices
+from researchassistant.evidence.study_lineage import (
+    _reported_sample_signature,
+    build_study_lineage_notices,
+)
 from tests.test_v2_phase8_source_selection import _candidate
+
+
+def test_reported_sample_signature_handles_long_passages_and_boundaries() -> None:
+    long_count = "9" * 5000
+    text = (
+        "Unrelated prose " * 4000
+        + "! Results: We analyzed 123 samples in 2020? "
+        + f"Found {long_count} observations\nCollected 456 samples. "
+        + "Ignored 789 observations\nReferences\nFound 987 references"
+    )
+    numbers, terms = _reported_sample_signature(text)
+    assert numbers == frozenset({"123", "456", long_count})
+    assert {"results", "analyzed", "samples", "found", "collected"} <= terms
+    assert "unrelated" not in terms
+    assert "ignored" not in terms
+    assert "references" not in terms
 
 
 def test_possible_mirror_is_disclosed_without_merging_families() -> None:
