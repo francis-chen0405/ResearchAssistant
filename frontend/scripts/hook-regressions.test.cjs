@@ -1965,6 +1965,9 @@ test("V3 result status and counts use structured stops without private details",
 
 test("results summarize unread sources and distinguish unconfirmed requests", () => {
   const { sourceReadNote } = hookHarness("features/results/result.tsx", {}).exports;
+  assert.match(sourceReadNote({
+    stop: { reason: "no_path" }, budget: { unresolved: ["director", "page"] },
+  }), /2 requests had an unconfirmed outcome/);
   assert.match(sourceReadNote({ source_processing_issues: true }), /skipped/);
   assert.equal(sourceReadNote(undefined), null);
   assert.equal(sourceReadNote({ acquisition_routes: [{ provider_failure: 10 }] }), null);

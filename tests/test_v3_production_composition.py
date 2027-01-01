@@ -53,6 +53,8 @@ from researchassistant.storage.v3_transactions import read_checkpoint
         (True, False, False, False, False, "passed"),
         (True, True, True, False, False, "passed"),
         (False, True, True, True, False, "passed"),
+        pytest.param(True, True, True, False, False, "lost-both", id="lost-both"),
+        pytest.param(False, True, True, False, False, "lost-page", id="lost-page"),
         pytest.param(False, True, False, False, False, "batch-error", id="batch-error"),
         pytest.param(False, True, False, False, False, "ten-lost", id="ten-lost"),
         pytest.param(False, True, False, False, False, "lost-read", id="lost-read"),
@@ -71,6 +73,10 @@ def test_factory_to_offline_release(
     via_api: bool,
     review: str,
 ) -> None:
+    lost_director = review == "lost-both"
+    lost_page = review in {"lost-both", "lost-page"}
+    if lost_page:
+        review = "passed"
     batch_error = review == "batch-error"
     if batch_error:
         from researchassistant.research.v3_source_flow import SourceFlow
@@ -112,7 +118,7 @@ def test_factory_to_offline_release(
 
     def record_stop(owner: RoundCoordinator, reason: StopReason, detail: str) -> Stopping:
         event = original_stop(owner, reason, detail)
-        if event.reason == "strategy":
+        if event.reason == "strategy" or (lost_director and event.reason == "no_path"):
             stopped.set()
         return event
 
@@ -190,6 +196,8 @@ def test_factory_to_offline_release(
                 ]
             )
         elif kind == "DirectorDecision":
+            if lost_director:
+                raise httpx.ReadTimeout("lost director")
             answer = dict(
                 sufficient=False,
                 priorities=[],
@@ -280,6 +288,8 @@ def test_factory_to_offline_release(
 
     def empty_search(req: httpx.Request) -> httpx.Response:
         calls["openalex"] += 1
+        if lost_page:
+            raise httpx.ReadTimeout("lost provider")
         return httpx.Response(200, json={"meta": {"cost_usd": 0.001}, "results": []})
 
     def source(req: httpx.Request) -> httpx.Response:
@@ -544,14 +554,17 @@ def test_factory_to_offline_release(
         previous_view = build_director_view(result, previous_sources=director_view.assessed_sources)
         assert previous_view.observations and all(not o.new for o in previous_view.observations)
         assert not result.budget.holds and not result.budget.blocking_unresolved
-        assert len(result.budget.unresolved) == lost_read
+        assert len(result.budget.unresolved) == lost_read + int(lost_director) + int(lost_page)
         assert calls["lost"] == lost_read
         if lost_read:
             from researchassistant.storage.v3_metrics import unsuccessful_source_reads
 
             assert unsuccessful_source_reads(result) == 1
         expected = 1 + int(linked)
-        if expansion and stop:
+        if lost_director:
+            assert calls["DirectorDecision"] == 1
+            assert any(isinstance(e, Stopping) and e.reason == "no_path" for e in result.rounds)
+        elif expansion and stop:
             assert calls["DirectorDecision"] == 2
             invalid = [f for f in result.budget.finishes if f.state == "invalid_output"]
             assert len(invalid) == 1 and invalid[0].result_json is None
@@ -559,7 +572,9 @@ def test_factory_to_offline_release(
             assert invalid[0].validation_field == "priorities"
         assert calls["page"] == calls["/report"] + calls["/second/0"] == 1
         assert calls["openalex"] == int(multi)
-        if multi:
+        if lost_page:
+            assert result.budget.balance("provider/openalex/usd").committed > 0
+        elif multi:
             assert result.budget.balance("provider/openalex/usd").spent == Decimal("0.001")
         assert calls["/original"] == int(linked)
         assert calls["capture"] == len(result.completed_sources) == expected

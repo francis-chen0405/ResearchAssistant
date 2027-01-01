@@ -161,6 +161,7 @@ def test_exa_journal_and_replay(
                 execute_page(budget, action, request, adapter)
             ledger = read_checkpoint(budget.path, run_id).budget
             assert ledger.unresolved and ledger.finishes[0].state == "unknown"
+            assert not ledger.blocking_unresolved
             with pytest.raises(
                 SearchProviderError,
                 match="unavailable after interruption" if retain == "normalized" else "unresolved",
@@ -173,6 +174,7 @@ def test_exa_journal_and_replay(
                 execute_page(budget, action, request, adapter)
             ledger = read_checkpoint(budget.path, run_id).budget
             assert ledger.unresolved and ledger.finishes[0].state == "unknown"
+            assert ledger.blocking_unresolved
             with pytest.raises(
                 SearchProviderError,
                 match="unavailable after interruption" if retain == "normalized" else "unresolved",

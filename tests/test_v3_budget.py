@@ -449,8 +449,8 @@ def test_missing_usage_cancel_and_unknown(tmp_path: Path) -> None:
             page, concrete=lambda: page.bound, send=lambda _: ServiceResult(state="unknown")
         )
         assert snapshot(b).balance("provider/openalex/usd").committed == D("0.001")
-        with pytest.raises(AdmissionDenied, match="unknown_outcome"):
-            followup(b)
+        assert snapshot(b).unresolved and not snapshot(b).blocking_unresolved
+        followup(b)
         b.scheduler.stop_admission()
         with pytest.raises(V2CancellationRequested):
             b.dispatch_model(

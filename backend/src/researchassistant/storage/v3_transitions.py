@@ -28,6 +28,7 @@ from researchassistant.providers.v3_budget import (
     BudgetFinish,
     BudgetRelease,
     BudgetStart,
+    lost_planning,
     optional_followup,
 )
 
@@ -107,7 +108,9 @@ def validate_transition(replay: Replay, event: Event) -> None:
     lost_followup = any(
         optional_followup(replay.budget.starts[pid].quote.work) for pid in replay.budget.unknown
     )
-    if lost_followup and (
+    if any(
+        lost_planning(replay.budget.starts[pid].quote.work) for pid in replay.budget.unknown
+    ) and (
         isinstance(event, (OpenRound, SearchIntentRecord, ReviewIntent, ExpansionGrant))
         or isinstance(event, BudgetStart)
         and event.quote.work.stage in {"search_agent", "research_director"}

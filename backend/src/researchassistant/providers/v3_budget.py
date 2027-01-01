@@ -386,6 +386,20 @@ def optional_followup(work: Work) -> bool:
     return work.stage == "search_agent" and work.round_number > 1
 
 
+def lost_planning(work: Work) -> bool:
+    return work.stage == "research_director" or optional_followup(work)
+
+
+def isolated_unknown(work: Work, finish: BudgetFinish) -> bool:
+    """Keep the entire reservation. Never infer a decision or retry a lost call."""
+    return finish.state == "unknown" and (
+        work.stage in {"capture", "resolve"}
+        or lost_planning(work)
+        # A reported price outside the bound still requires reconciliation.
+        or (work.stage == "page" and finish.result_json is None)
+    )
+
+
 class BudgetSnapshot(BudgetProgress):
     holds: tuple[BudgetHold, ...]
     starts: tuple[BudgetStart, ...]
@@ -394,7 +408,7 @@ class BudgetSnapshot(BudgetProgress):
 
     @property
     def blocking_unresolved(self) -> tuple[UUID, ...]:
-        """Unsettled work blocks progress; terminal acquisition uncertainty does not."""
+        """Unsettled work blocks progress; isolated terminal losses do not."""
         starts = {s.physical_id: s for s in self.starts}
         finishes = {f.physical_id: f for f in self.finishes}
         return tuple(
@@ -403,11 +417,7 @@ class BudgetSnapshot(BudgetProgress):
             if not (
                 pid in starts
                 and pid in finishes
-                and finishes[pid].state == "unknown"
-                and (
-                    starts[pid].quote.work.stage in {"capture", "resolve"}
-                    or optional_followup(starts[pid].quote.work)
-                )
+                and isolated_unknown(starts[pid].quote.work, finishes[pid])
             )
         )
 
@@ -683,8 +693,7 @@ class BudgetLedger:
         return {
             pid
             for pid in self.unknown
-            if self.starts[pid].quote.work.stage not in {"capture", "resolve"}
-            and not optional_followup(self.starts[pid].quote.work)
+            if not isolated_unknown(self.starts[pid].quote.work, self.finishes[pid])
         }
 
     def apply(self, event: BudgetRecord) -> None:
@@ -999,7 +1008,10 @@ class BudgetLedger:
                 if not finish or (
                     finish.state == "unknown"
                     and q.work.stage not in {"capture", "resolve"}
-                    and not (event.reason == "unused_at_stop" and optional_followup(q.work))
+                    and not (
+                        (q.work.stage == "page" or event.reason in {"unused_at_stop", "cancelled"})
+                        and isolated_unknown(q.work, finish)
+                    )
                 ):
                     raise ValueError("cannot retire unresolved work")
                 receipts.append((q.work.stage, finish))

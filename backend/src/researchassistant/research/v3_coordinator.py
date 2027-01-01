@@ -215,14 +215,16 @@ class RoundCoordinator:
         ):
             self.stop("unknown", "Unresolved physical request")
             return None
-        from researchassistant.providers.v3_budget import optional_followup
+        from researchassistant.providers.v3_budget import lost_planning
 
         starts = {start.physical_id: start for start in cp.budget.starts}
         if any(
-            finish.state == "unknown" and optional_followup(starts[finish.physical_id].quote.work)
+            finish.state == "unknown" and lost_planning(starts[finish.physical_id].quote.work)
             for finish in cp.budget.finishes
         ):
-            self.stop("no_path", "Search Agent response was lost")
+            # Drain already authorized pages and source work. A lost decision
+            # cannot authorize another round or substitute for final review.
+            self.stop("no_path", "Planning response was lost")
             return None
         try:
             self.budget.scheduler.check_cancelled()
