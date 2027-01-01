@@ -675,3 +675,27 @@ def test_legacy_contextual_scout_request_replays(
         )
         assert resumed == old
         assert not resumed.requests[0].input_artifact.candidate_queries
+
+
+def test_scout_skips_alias_learned_on_assignment_and_keeps_sibling(tmp_path: Path) -> None:
+    path = tmp_path / "captured-alias.db"
+    with fixture.owner(path) as budget:
+        history, assignment, _ = sample(budget.run)
+        doi = "10.1017/ext.2025.4"
+        assignment = assignment.model_copy(
+            update={"source": assignment.source.model_copy(update={"work_id": f"doi:{doi}"})}
+        )
+        for event in (*history.gaps, *history.actions, assignment):
+            append(path, budget.run, event, NOW)
+        items = tuple(
+            _item(i, doi=identifier, provider=DiscoveryProvider.EXA).model_copy(
+                update={"run_id": budget.run.run_id, "round_number": 6}
+            )
+            for i, identifier in enumerate((doi, "10.1017/ext.2025.5"))
+        )
+        owner = history.actions[0].action_id
+        work = prepare_scout(budget, owner, items, capacity=1, enhanced=False)
+        assert work.plan.batches == ((items[1].item_id,),)
+        assert len(work.plan.ranks) == 2
+        assert prepare_scout(budget, owner, items, capacity=1, enhanced=False).plan == work.plan
+    assert read_checkpoint(path, budget.run.run_id).discovery == (work.plan,)

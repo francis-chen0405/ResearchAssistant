@@ -354,15 +354,25 @@ def active_snapshot(
     return worker.read(capture, timeout=timeout, follow_progress=follow_progress)
 
 
-def read_checkpoint(path: Path, run_id: UUID) -> Checkpoint:
+def _read_snapshot(path: Path, run_id: UUID) -> ActiveSnapshot:
     """One noncreating, schema-validated snapshot, including all committed siblings."""
     active = active_snapshot(path, run_id)
     if active is not None:
-        return active[1].state
+        return active[1]
     with store.open_read_only_store(path) as reader:
         if reader.compatibility.schema_version != V3_FINDINGS_SCHEMA_VERSION:
             raise IncompatibleRun("historical database has no V3 journal")
-        return _restore(reader.connection, _identity(reader.connection, run_id)).checkpoint()
+        return ActiveSnapshot(_restore(reader.connection, _identity(reader.connection, run_id)))
+
+
+def read_checkpoint(path: Path, run_id: UUID) -> Checkpoint:
+    return _read_snapshot(path, run_id).state
+
+
+def discovery_snapshot(path: Path, run_id: UUID) -> tuple[Checkpoint, set[str]]:
+    """Copy all known aliases from the same revision used to plan the shortlist."""
+    snapshot = _read_snapshot(path, run_id)
+    return snapshot.state, set(snapshot._visits.aliases)
 
 
 def append(path: Path, identity: V3Run, event: Event, created_at: datetime) -> Receipt:

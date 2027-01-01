@@ -483,7 +483,7 @@ def prepare_scout(
 ) -> ScoutWork:
     """Freeze this tranche before dispatch. Supply the same normalized pages on replay."""
     run = budget.run
-    state = journal.read_checkpoint(budget.path, run.run_id)
+    state, visited = journal.discovery_snapshot(budget.path, run.run_id)
     policy = policy or V2MetadataDiscoveryPolicy()
     action = next((a for a in state.history.actions if a.action_id == owner), None)
     if (
@@ -690,14 +690,8 @@ def prepare_scout(
             ),
             None,
         )
-        visited = {alias for p in state.pursuits if p.action for alias in p.target.aliases}
-        visited.update(
-            alias
-            for d in previous
-            for i, t in d.targets
-            if any(i in b for b in d.batches)
-            for alias in t.aliases
-        )
+        # Replay also learns identifiers from captured documents and redirects.
+        # Use its full index before allocating any Scout slots.
         by_target = dict(targets)
         blocked = set()
         for rank in ranks:
