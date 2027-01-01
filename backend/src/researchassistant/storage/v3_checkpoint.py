@@ -43,6 +43,7 @@ from researchassistant.contracts.v3_evidence import (
 )
 from researchassistant.contracts.v3_lookup import (
     CitationReceipt,
+    CitationTransportFailure,
     LookupIntent,
     LookupSkip,
     ParsedLookup,
@@ -1027,8 +1028,21 @@ class Replay:
                 intent = self.events["lookup/" + str(start.quote.work.owner)]
                 if not isinstance(intent, LookupIntent) or not event.result_json:
                     raise ValueError("citation response missing")
+                transport_failure = '"v3-citation-transport-failure-1"' in event.result_json
+                if transport_failure:
+                    failure = CitationTransportFailure.model_validate_json(event.result_json)
+                    bound = start.quote.work.bound
+                    if (
+                        bound.basis != "documented_free"
+                        or bound.max_cost_usd != 0
+                        or event.service_cost_usd != 0
+                        or event.state != "failed"
+                        or failure.request_sha256 != bound.request_sha256
+                    ):
+                        raise ValueError("invalid citation transport failure settlement")
                 if (
-                    any(
+                    not transport_failure
+                    and any(
                         s.name == f"citation.{intent.lookup.provider}.normalized_v1"
                         and s.value is True
                         for s in self.identity.settings.ranking
@@ -1036,16 +1050,25 @@ class Replay:
                     and '"v3-citation-receipt-1"' not in event.result_json
                 ):
                     raise ValueError("raw citation response is forbidden")
-                response = (
-                    CitationReceipt.model_validate_json(event.result_json)
-                    if '"v3-citation-receipt-1"' in event.result_json
-                    else Response.model_validate_json(event.result_json)
-                )
-                if response.provider != "openalex" and response.credits is not None:
+                if transport_failure:
+                    response = None
+                else:
+                    response = (
+                        CitationReceipt.model_validate_json(event.result_json)
+                        if '"v3-citation-receipt-1"' in event.result_json
+                        else Response.model_validate_json(event.result_json)
+                    )
+                if (
+                    response is not None
+                    and response.provider != "openalex"
+                    and response.credits is not None
+                ):
                     raise ValueError("foreign credit settlement")
                 fee = (
                     Decimal("0.0001") * response.credits
-                    if response.credits is not None
+                    if response is not None and response.credits is not None
+                    else Decimal(0)
+                    if response is None
                     else None
                     if response.provider == "openalex"
                     else Decimal(0)

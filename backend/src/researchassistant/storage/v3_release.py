@@ -54,7 +54,7 @@ def compile_release(state: Checkpoint) -> FinalOrder:
     if any(
         flag.name == "release.review_required_v1" and flag.value is True
         for flag in state.identity.settings.ranking
-    ) and (not inventory or state.budget.unresolved or not draft or status != "passed"):
+    ) and (not inventory or state.budget.blocking_unresolved or not draft or status != "passed"):
         raise ReviewBlocked("Verified evidence and a passed final review are required")
     lines = [
         "# Research brief",

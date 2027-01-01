@@ -251,7 +251,7 @@ def opportunities(checkpoint: Checkpoint, *, affordable: bool) -> Opportunities:
         if a.source.source_id not in checkpoint.completed_sources
     )
     pending.extend(f"analysis/{g}" for g in checkpoint.live.analysis_pending)
-    pending.extend(f"request/{p}" for p in checkpoint.budget.unresolved)
+    pending.extend(f"request/{p}" for p in checkpoint.budget.blocking_unresolved)
     pending = list(dict.fromkeys(pending))
     # Frozen batches that have not yet started are genuine candidates, even
     # when the remainder of a page is being screened one batch at a time.
@@ -384,7 +384,7 @@ def downstream_blocker(budget: RunBudget, cp: Checkpoint, minimum: Capacity) -> 
     n = minimum.scout.round_number
     with budget._transaction() as (conn, replay):
         live = replay.checkpoint()
-        if replay.budget.unknown:
+        if replay.budget.blocking_unknown:
             return "unresolved transport"
         hold = authorized_path_hold(live, n)
         if hold:

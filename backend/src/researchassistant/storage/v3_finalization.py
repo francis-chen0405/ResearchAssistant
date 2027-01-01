@@ -164,6 +164,6 @@ def final_unresolved_allowed(cp: Checkpoint) -> bool:
         pid in starts
         and pid in finishes
         and finishes[pid].state == "unknown"
-        and starts[pid].quote.work.stage in {"synthesizer", "reviewer"}
+        and starts[pid].quote.work.stage in {"synthesizer", "reviewer", "capture", "resolve"}
         for pid in cp.budget.unresolved
     )

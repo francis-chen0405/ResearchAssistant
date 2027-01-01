@@ -766,7 +766,7 @@ class SourceFlow:
                 )
                 budget.scheduler.notify()
                 return
-            if not finish or finish.state != "failed":
+            if not finish or finish.state not in {"failed", "unknown", "pre_dispatch_failure"}:
                 raise ValueError("capture failure lacks a terminal receipt")
             journal.publish(
                 conn,

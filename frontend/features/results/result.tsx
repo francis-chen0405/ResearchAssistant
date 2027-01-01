@@ -45,6 +45,15 @@ export function runStatus(snapshot: Pick<RunSnapshot, "classification" | "messag
   }
 }
 
+export function sourceReadNote(metrics: RunSnapshot["v3_metrics"]): string | null {
+  const missed = metrics?.unsuccessful_source_reads ?? 0;
+  const unknown = metrics?.acquisition_routes?.reduce((n, route) => n + (route.unknown_outcome ?? 0), 0) ?? 0;
+  const notes = [];
+  if (missed) notes.push(`Couldn’t read ${missed} ${missed === 1 ? "source" : "sources"}.`);
+  if (unknown) notes.push(`${unknown} ${unknown === 1 ? "request had" : "requests had"} an unconfirmed outcome. The maximum possible cost was reserved.`);
+  return notes.join(" ") || null;
+}
+
 function snapshotScope(snapshot: RunSnapshot, result: V2FinalResearchOutput | null): string {
   if (result) return scopeLabel(result.directions);
   return scopeLabel({
@@ -98,6 +107,7 @@ export function ResultView({
   const [target, setTarget] = useState<string | null>(null);
   const findings = useMemo(() => findingsByRelationship(v2Evidence), [v2Evidence]);
   const status = runStatus(snapshot);
+  const readNote = sourceReadNote(snapshot.v3_metrics);
   const date = formatShortDate(v2Result?.created_at);
   const say: Notify = notify ?? (() => {});
 
@@ -175,6 +185,7 @@ export function ResultView({
         </div>
       </header>
 
+      {readNote && <Banner tone="neutral" role="status">{readNote}</Banner>}
       {resultError && <Banner tone="warning" role="status">{resultError}</Banner>}
       {released && snapshot.attempt_diagnostic && !["planned", "running"].includes(snapshot.persisted_status ?? "") && (
         <Banner tone="neutral" role="status">

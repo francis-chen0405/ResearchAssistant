@@ -76,6 +76,10 @@ _NCBI_NEXT = 0.0
 _Result = TypeVar("_Result")
 
 
+class _UncertainAcademicCapture(Exception):
+    """Stop this source after a response of uncertain dispatch."""
+
+
 class _SavedRouteMismatch(Exception):
     """A candidate does not own the next recorded recovery slot."""
 
@@ -292,7 +296,7 @@ class AcademicFlow:
             if start.quote.work != work:
                 raise ValueError("changed scholarly lookup")
             finish = next((f for f in state.finishes if f.physical_id == start.physical_id), None)
-            if not finish or finish.state == "unknown":
+            if not finish:
                 raise _unknown_transport()
             if finish.state == "completed" and finish.result_json:
                 receipt = LookupReceipt.model_validate_json(finish.result_json)
@@ -338,8 +342,6 @@ class AcademicFlow:
                 )
 
         result = budget.dispatch_service(work, concrete=lambda: work.bound, send=send)
-        if result.state == "unknown":
-            raise _unknown_transport()
         return (
             LookupReceipt.model_validate_json(result.result_json)
             if result.state == "completed"
@@ -452,6 +454,20 @@ class AcademicFlow:
         *,
         fallback: V3FirecrawlAdapter | None = None,
     ) -> ServiceResult:
+        try:
+            return self._capture(budget, original, request, target, fallback=fallback)
+        except _UncertainAcademicCapture:
+            return ServiceResult(state="unknown", cost_usd=None)
+
+    def _capture(
+        self,
+        budget: RunBudget,
+        original: Work,
+        request: ScrapeRequest,
+        target: Target,
+        *,
+        fallback: V3FirecrawlAdapter | None = None,
+    ) -> ServiceResult:
         """Recover one version only, then release the unused primary reservation."""
         from researchassistant.research.v3_academic_accounting import release_replaced
         from researchassistant.storage.v3_transactions import read_checkpoint
@@ -501,10 +517,15 @@ class AcademicFlow:
             from researchassistant.storage.v3_transactions import read_checkpoint
 
             key = f"{original.owner}/resolve/{original.index * 16 + step}/1"
-            if any(
-                s.quote.work.key == key
-                for s in read_checkpoint(budget.path, budget.run.run_id).budget.starts
-            ):
+            ledger = read_checkpoint(budget.path, budget.run.run_id).budget
+            start = next((s for s in ledger.starts if s.quote.work.key == key), None)
+            if start:
+                finish = next(
+                    (f for f in ledger.finishes if f.physical_id == start.physical_id),
+                    None,
+                )
+                if finish and finish.state == "unknown":
+                    raise _UncertainAcademicCapture
                 step += 1
             if step >= 16:
                 raise ValueError("academic request exceeds work allowance")

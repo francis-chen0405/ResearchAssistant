@@ -140,3 +140,30 @@ def test_timeline_rounds_resume_and_settlement(tmp_path: Path) -> None:
         assert owner.reconcile()
         cp = owner.director.checkpoint()
         assert timeline(cp, evidence=True).finalizing
+
+
+def test_missed_reads_count_slots_without_recovered_captures() -> None:
+    from types import SimpleNamespace
+    from typing import cast
+    from uuid import uuid4
+
+    from researchassistant.storage.v3_checkpoint import Checkpoint
+    from researchassistant.storage.v3_metrics import unsuccessful_source_reads
+
+    owner = uuid4()
+    starts, finishes = [], []
+
+    def record(index: int, stage: str, state: str, captured: bool = False) -> None:
+        work = SimpleNamespace(owner=owner, index=index, stage=stage)
+        pid = uuid4()
+        starts.append(SimpleNamespace(physical_id=pid, quote=SimpleNamespace(work=work)))
+        finishes.append(SimpleNamespace(physical_id=pid, state=state, capture=captured))
+
+    for index in range(11):
+        record(index * 16, "resolve", "failed")
+        record(index, "capture", "failed")
+    record(1, "resolve", "completed", True)
+    record(3, "capture", "unknown")
+    record(11, "analyst", "failed")
+    budget = SimpleNamespace(starts=starts, finishes=finishes)
+    assert unsuccessful_source_reads(cast(Checkpoint, SimpleNamespace(budget=budget))) == 10

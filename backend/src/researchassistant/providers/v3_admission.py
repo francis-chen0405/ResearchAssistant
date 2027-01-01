@@ -228,7 +228,7 @@ class RunBudget:
         ):
             self.scheduler.check_cancelled()
             ledger = replay.budget
-            if ledger.unknown or ledger.inflight - self._active:
+            if ledger.blocking_unknown or ledger.inflight - self._active:
                 raise AdmissionDenied(
                     Shortfall(
                         reason="unknown_outcome",

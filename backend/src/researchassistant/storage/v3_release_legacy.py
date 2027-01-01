@@ -26,7 +26,7 @@ def compile_release(state: Checkpoint) -> FinalOrder:
         or final.reason in {"unknown", "cancelled", "invalid", "failure"}
         or state.release
         or state.budget.holds
-        or state.budget.unresolved
+        or state.budget.blocking_unresolved
         or actions != outcomes.keys()
         or not authorized <= actions
         or "cancelled" in outcomes.values()

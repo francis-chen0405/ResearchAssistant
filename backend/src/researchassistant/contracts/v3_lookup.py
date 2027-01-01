@@ -54,6 +54,14 @@ class CitationReceipt(V3Model):
     status: Status
 
 
+class CitationTransportFailure(V3Model):
+    """A free request failed without receiving a provider response."""
+
+    version: Literal["v3-citation-transport-failure-1"] = "v3-citation-transport-failure-1"
+    request_sha256: Digest
+    provider: Provider
+
+
 class ParsedLookup(V3Model):
     parser: Literal["v3-citation-parser-1"] = "v3-citation-parser-1"
     intent: LookupIntent

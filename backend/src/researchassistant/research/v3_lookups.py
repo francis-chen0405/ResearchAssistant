@@ -15,6 +15,7 @@ import httpx
 from researchassistant.contracts.v3_actions import SourceRef
 from researchassistant.contracts.v3_common import fingerprint
 from researchassistant.contracts.v3_lookup import (
+    CitationTransportFailure,
     Lookup,
     LookupIntent,
     LookupSkip,
@@ -74,6 +75,15 @@ def _send(
             timeout=12.0,
         )
     except (httpx.HTTPError, SearchProviderError):
+        if bound.basis == "documented_free" and bound.max_cost_usd == 0:
+            failure = CitationTransportFailure(
+                request_sha256=bound.request_sha256, provider=q.provider
+            )
+            return ServiceResult(
+                state="failed",
+                cost_usd=Decimal(0),
+                result_json=failure.model_dump_json(),
+            )
         return ServiceResult(state="unknown")
     if resp.status_code in (429, 503):
         retry = resp.headers.get("retry-after", "")

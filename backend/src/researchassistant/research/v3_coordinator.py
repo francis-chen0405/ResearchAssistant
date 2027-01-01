@@ -103,7 +103,7 @@ class RoundCoordinator:
                 stop = replay.events.get("Stopping")
                 if not isinstance(stop, Stopping) or stop.reason != "cancelled":
                     return
-                if replay.budget.inflight or replay.budget.unknown:
+                if replay.budget.inflight or replay.budget.blocking_unknown:
                     return
                 for hold in replay.checkpoint().budget.holds:
                     journal.publish(
@@ -192,7 +192,10 @@ class RoundCoordinator:
         cp = self.director.checkpoint()
         if any(isinstance(e, Stopping) for e in cp.rounds):
             return None
-        if any(f.state == "unknown" for f in cp.budget.finishes):
+        if any(
+            f.state == "unknown" and f.physical_id in cp.budget.blocking_unresolved
+            for f in cp.budget.finishes
+        ):
             self.stop("unknown", "Unresolved physical request")
             return None
         try:
@@ -227,7 +230,7 @@ class RoundCoordinator:
                 )
                 return None
             if not current.productive:
-                if not current.pending and not cp.budget.unresolved:
+                if not current.pending and not cp.budget.blocking_unresolved:
                     outcomes = {e.outcome for e in cp.rounds if isinstance(e, ActionDone)}
                     inaccessible = "access" in outcomes and outcomes <= {
                         "empty",
@@ -471,7 +474,7 @@ class RoundCoordinator:
                                 # A search failure does not imply absence of evidence.
                                 # A request whose receipt is unknown must stay unsettled.
                                 latest = self.director.checkpoint()
-                                unresolved = set(latest.budget.unresolved)
+                                unresolved = set(latest.budget.blocking_unresolved)
                                 if any(
                                     s.physical_id in unresolved and s.quote.work.owner == key
                                     for s in latest.budget.starts
@@ -570,7 +573,7 @@ class RoundCoordinator:
                 if future is not None and not future.done():
                     continue
                 cp = self.director.checkpoint()
-                unresolved = set(cp.budget.unresolved)
+                unresolved = set(cp.budget.blocking_unresolved)
                 if any(
                     s.physical_id in unresolved and s.quote.work.owner == action_id
                     for s in cp.budget.starts
@@ -758,7 +761,7 @@ class RoundCoordinator:
                     or any(
                         replay.budget.starts[p].quote.work.round_number == n
                         and replay.budget.starts[p].quote.work.stage != "research_director"
-                        for p in replay.budget.inflight | replay.budget.unknown
+                        for p in replay.budget.inflight | replay.budget.blocking_unknown
                     )
                 ):
                     continue
@@ -802,7 +805,7 @@ class RoundCoordinator:
             stop = replay.events.get("Stopping")
             if (
                 not isinstance(stop, Stopping)
-                or cp.budget.unresolved
+                or cp.budget.blocking_unresolved
                 or cp.live.analysis_pending
                 or len(cp.completed_sources) != len(cp.assignments)
                 or any(

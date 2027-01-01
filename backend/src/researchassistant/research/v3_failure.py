@@ -60,7 +60,7 @@ def record_failure_state(budget: RunBudget, exc: Exception) -> tuple[str, bool]:
         current, V2CancellationRequested
     )
     with journal.budget_transaction(budget.path, budget.run) as (conn, replay):
-        unknown = bool(replay.budget.unknown or replay.budget.inflight) or (
+        unknown = bool(replay.budget.blocking_unknown or replay.budget.inflight) or (
             isinstance(exc, AdmissionDenied) and exc.reason.reason == "unknown_outcome"
         )
         stop = replay.events.get("Stopping")

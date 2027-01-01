@@ -157,7 +157,7 @@ def pursue_sources(
             origin = next(a for a in cp.history.actions if a.action_id == assignment.origin_ids[0])
             if origin.kind == "search":
                 _resolve_attributed_doi(owner, parent, credentials, graph_client)
-                if owner.director.checkpoint().budget.unresolved:
+                if owner.director.checkpoint().budget.blocking_unresolved:
                     return tuple(dict.fromkeys(result))
             if origin.kind == "search" and permissions.citation_providers:
                 # Direct local references first; then one eligible method at a
@@ -167,11 +167,15 @@ def pursue_sources(
                     if any(isinstance(e, Stopping) for e in owner.director.checkpoint().rounds):
                         break
                     owner.expand(parent, relation, credentials, client=graph_client).result()
-                    if owner.director.checkpoint().budget.unresolved:
+                    if owner.director.checkpoint().budget.blocking_unresolved:
                         # No further dispatch after an uncertain lookup.
                         return tuple(dict.fromkeys(result))
             owned = tuple(p for p in owner.director.checkpoint().pursuits if p.parent == parent)
-        if any(f.state == "unknown" for f in owner.director.checkpoint().budget.finishes):
+        current = owner.director.checkpoint().budget
+        if any(
+            f.state == "unknown" and f.physical_id in current.blocking_unresolved
+            for f in current.finishes
+        ):
             return tuple(dict.fromkeys(result))
         children = _drain(sources, owned)
         result.extend(children)

@@ -685,3 +685,30 @@ def test_240_survivors_stop_at_affordable_prefix(tmp_path: Path) -> None:
             *(w for pair_ in ordered[:9] for w in pair_),
         )
         assert snapshot(b).balance("model/usd").held == D("0.195782")
+
+
+def test_interrupted_capture_restart_retains_exposure_and_does_not_redispatch(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "capture-interrupted.db"
+    with owner(path) as b:
+        rid = b.run.run_id
+        history, _, _ = sample(b.run)
+        for event in (*history.gaps, *history.actions):
+            append(path, b.run, event, NOW)
+        capture = service("capture").model_copy(update={"owner": history.actions[0].action_id})
+        assert b.choose((Plan(priority="capture", steps=(capture,)),), plan_id=uuid4()).hold
+        started = b._reserve(capture, None, uuid4())
+        assert snapshot(b).balance("acquisition/fixture/usd").committed == D("0.004")
+    with owner(path, run_id=rid) as resumed:
+        saved = snapshot(resumed)
+        finish = next(f for f in saved.finishes if f.physical_id == started.physical_id)
+        assert finish.state == "unknown"
+        assert saved.balance("acquisition/fixture/usd").committed == D("0.004")
+        assert not saved.blocking_unresolved
+        with pytest.raises(ValueError, match="already started"):
+            resumed._reserve(capture, None, uuid4())
+        other = service("capture")
+        assert resumed.choose((Plan(priority="capture", steps=(other,)),), plan_id=uuid4()).hold
+        over = service("capture")
+        assert not resumed.choose((Plan(priority="capture", steps=(over,)),), plan_id=uuid4()).hold

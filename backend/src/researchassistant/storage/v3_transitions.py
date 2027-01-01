@@ -260,7 +260,7 @@ def validate_transition(replay: Replay, event: Event) -> None:
                     }
                 )
             )
-            or cp.budget.unresolved
+            or cp.budget.blocking_unresolved
             or cp.budget.holds
             or cp.live.analysis_pending
             or len(cp.assignments) != len(cp.completed_sources)
@@ -386,7 +386,7 @@ def validate_transition(replay: Replay, event: Event) -> None:
     if isinstance(event, ActionDone):
         if not any(a.action_id == event.action_id for a in replay.history.actions) or any(
             replay.budget.starts[pid].quote.work.owner == event.action_id
-            for pid in replay.budget.inflight | replay.budget.unknown
+            for pid in replay.budget.inflight | replay.budget.blocking_unknown
         ):
             raise ValueError("unknown or unsettled action")
     if isinstance(event, RoundSettled):
@@ -403,7 +403,7 @@ def validate_transition(replay: Replay, event: Event) -> None:
             or any(
                 replay.budget.starts[p].quote.work.round_number == n
                 and replay.budget.starts[p].quote.work.stage != "research_director"
-                for p in replay.budget.inflight | replay.budget.unknown
+                for p in replay.budget.inflight | replay.budget.blocking_unknown
             )
             or event.progress != round_progress(replay.checkpoint(), n, opens[n - 1].baseline)
         ):

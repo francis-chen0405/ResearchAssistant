@@ -806,7 +806,22 @@ def _v3_run_scope(
                     v3_transactions.restore_terminal(path, value)
                 if checkpoint.identity != value or checkpoint.release is not None:
                     raise IncompatibleRun("changed or released V3 run")
-                if checkpoint.uncertain or checkpoint.budget.unresolved:
+                # The exclusive run lock proves no previous worker can still own
+                # these starts. Retain their full exposure and never resend them.
+                from researchassistant.providers.v3_budget import BudgetFinish
+
+                if checkpoint.budget.blocking_unresolved:
+                    with v3_transactions.budget_transaction(path, value) as (conn, replay):
+                        for pid in tuple(replay.budget.inflight):
+                            if replay.budget.starts[pid].quote.work.stage in {"capture", "resolve"}:
+                                v3_transactions.publish(
+                                    conn,
+                                    replay,
+                                    BudgetFinish(run=value.ref, physical_id=pid, state="unknown"),
+                                    clock(),
+                                )
+                    checkpoint = v3_transactions.read_checkpoint(path, run_id)
+                if checkpoint.uncertain or checkpoint.budget.blocking_unresolved:
                     raise IncompatibleRun("unresolved V3 transport requires reconciliation")
             yield value
 
@@ -1154,7 +1169,8 @@ def _run_v3_production(
                     RunStatus.CANCELLED
                     if stop.reason == "cancelled"
                     else RunStatus.FAILED
-                    if cp.budget.unresolved or stop.reason in {"unknown", "invalid", "failure"}
+                    if cp.budget.blocking_unresolved
+                    or stop.reason in {"unknown", "invalid", "failure"}
                     else RunStatus.BLOCKED
                 )
                 _set_run_state(str(db_path), run_id, status, Stage.DISCOVERY, clock, active_v3=True)

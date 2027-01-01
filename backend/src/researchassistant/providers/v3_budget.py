@@ -386,6 +386,22 @@ class BudgetSnapshot(BudgetProgress):
     finishes: tuple[BudgetFinish, ...]
     no_passage_releases: tuple[BudgetRelease, ...] = Field(default=(), exclude_if=lambda v: not v)
 
+    @property
+    def blocking_unresolved(self) -> tuple[UUID, ...]:
+        """Unsettled work blocks progress; terminal acquisition uncertainty does not."""
+        starts = {s.physical_id: s for s in self.starts}
+        finishes = {f.physical_id: f for f in self.finishes}
+        return tuple(
+            pid
+            for pid in self.unresolved
+            if not (
+                pid in starts
+                and pid in finishes
+                and finishes[pid].state == "unknown"
+                and starts[pid].quote.work.stage in {"capture", "resolve"}
+            )
+        )
+
     def progress(self) -> BudgetProgress:
         return BudgetProgress.model_validate(
             self.model_dump(include=set(BudgetProgress.model_fields))
@@ -653,6 +669,14 @@ class BudgetLedger:
         _, held = self.holds.pop(key)
         subtract(self.held, held.work.resources())
 
+    @property
+    def blocking_unknown(self) -> set[UUID]:
+        return {
+            pid
+            for pid in self.unknown
+            if self.starts[pid].quote.work.stage not in {"capture", "resolve"}
+        }
+
     def apply(self, event: BudgetRecord) -> None:
         if event.run != self.ref:
             raise ValueError("foreign budget owner")
@@ -662,7 +686,7 @@ class BudgetLedger:
         if isinstance(event, BudgetRelease):
             self.release(event)
             return
-        if self.unknown:
+        if self.blocking_unknown:
             raise ValueError("unresolved transport")
         if isinstance(event, BudgetRebind):
             self.rebind(event)
@@ -962,7 +986,9 @@ class BudgetLedger:
                 started = self.by_work.get(q.work.key.removesuffix("/1") + "/2", started)
             if started:
                 finish = self.finishes.get(started.physical_id)
-                if not finish or finish.state == "unknown":
+                if not finish or (
+                    finish.state == "unknown" and q.work.stage not in {"capture", "resolve"}
+                ):
                     raise ValueError("cannot retire unresolved work")
                 receipts.append((q.work.stage, finish))
         if event.reason == "capture_replaced":
@@ -1006,11 +1032,7 @@ class BudgetLedger:
                     s.quote.work.stage == "resolve"
                     and s.quote.work.owner == captures[0].owner
                     and s.quote.work.index // 16 == captures[0].index
-                    and (
-                        not (f := self.finishes.get(s.physical_id))
-                        or f.state == "unknown"
-                        or f.capture
-                    )
+                    and (not (f := self.finishes.get(s.physical_id)) or f.capture)
                     for s in self.starts.values()
                 )
             ):
@@ -1090,7 +1112,7 @@ class BudgetLedger:
                     or (
                         event.reason == "capture_failed"
                         and stage == "capture"
-                        and f.state == "failed"
+                        and f.state in {"failed", "unknown", "pre_dispatch_failure"}
                     )
                     or (
                         event.reason == "no_candidate"

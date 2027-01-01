@@ -80,6 +80,7 @@ class V3Metrics(V3Model):
     captures: int
     capture_attempts: int
     unusable_captures: int
+    unsuccessful_source_reads: int = 0
     sources_with_valid_candidates: int
     analyzed_sources: int
     withheld_findings: int
@@ -94,6 +95,26 @@ class V3Metrics(V3Model):
     timeline: V3Timeline | None = None
     discovery_providers: tuple[V3DiscoveryProviderMetrics, ...] = ()
     acquisition_routes: tuple[V3AcquisitionRouteMetrics, ...] = ()
+
+
+def unsuccessful_source_reads(state: Checkpoint) -> int:
+    """Count failed source slots once, excluding any recovered by another route."""
+    slots = {
+        start.physical_id: (work.owner, work.index // 16 if work.stage == "resolve" else work.index)
+        for start in state.budget.starts
+        if (work := start.quote.work).stage in {"capture", "resolve"}
+    }
+    missed: set[tuple[UUID, int]] = set()
+    recovered: set[tuple[UUID, int]] = set()
+    for finish in state.budget.finishes:
+        slot = slots.get(finish.physical_id)
+        if slot is None:
+            continue
+        if finish.capture:
+            recovered.add(slot)
+        elif finish.state in {"failed", "unknown", "pre_dispatch_failure"}:
+            missed.add(slot)
+    return len(missed - recovered)
 
 
 def acquisition_route_metrics(state: Checkpoint) -> tuple[V3AcquisitionRouteMetrics, ...]:
@@ -323,6 +344,7 @@ def metrics(
             | {f.capture.snapshot.snapshot_id for f in state.budget.finishes if f.capture}
         ),
         capture_attempts=len(capture_ids),
+        unsuccessful_source_reads=unsuccessful_source_reads(state),
         unusable_captures=len(unusable_captures(state)),
         sources_with_valid_candidates=len(
             {e.source.source_id for e in state.extractions if e.candidates}

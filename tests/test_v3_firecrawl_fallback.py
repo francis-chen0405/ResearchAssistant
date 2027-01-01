@@ -27,7 +27,6 @@ from researchassistant.providers.config import FirecrawlConfig, WigoloConfig
 from researchassistant.providers.firecrawl import FirecrawlAcquisitionAdapter
 from researchassistant.providers.model_choices import V3StageModelSelections
 from researchassistant.providers.v2_routing import V2RoutingConfig
-from researchassistant.providers.v3_admission import AdmissionDenied
 from researchassistant.providers.v3_budget import Plan, ServiceBound, Work
 from researchassistant.providers.v3_firecrawl import V3FirecrawlAdapter
 from researchassistant.research.v2_orchestrator import _v3_budget_scope
@@ -251,9 +250,8 @@ def test_firecrawl_is_separately_admitted_per_capture_and_replayed(
                 assert not read_checkpoint(path, run_id).budget.unresolved
             return
         if failure in {"timeout", "connection"}:
-            with pytest.raises(AdmissionDenied) as blocked:
-                capture_source(budget, work, primary, request, fallback=fallback)
-            assert blocked.value.reason.reason == "unknown_outcome"
+            result = capture_source(budget, work, primary, request, fallback=fallback)
+            assert result.state == "unknown"
             checkpoint = read_checkpoint(path, run_id)
             paid = next(
                 s for s in checkpoint.budget.starts if s.quote.work.bound.provider == "firecrawl"
@@ -262,9 +260,7 @@ def test_firecrawl_is_separately_admitted_per_capture_and_replayed(
                 f for f in checkpoint.budget.finishes if f.physical_id == paid.physical_id
             )
             assert finish.state == "unknown" and finish.service_cost_usd is None
-            with pytest.raises(AdmissionDenied) as replay:
-                capture_source(budget, work, primary, request, fallback=fallback)
-            assert replay.value.reason.reason == "unknown_outcome"
+            assert capture_source(budget, work, primary, request, fallback=fallback) == result
             assert len(calls) == 1
             return
         result = capture_source(budget, work, primary, request, fallback=fallback)

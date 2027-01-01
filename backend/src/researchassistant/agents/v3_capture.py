@@ -214,11 +214,11 @@ def _dispatch_capture(
         if start.quote.work != work:
             raise ValueError("changed capture request")
         for finish in state.budget.finishes:
-            if finish.physical_id == start.physical_id and finish.state == "unknown":
-                raise _unknown_transport()
             if finish.physical_id == start.physical_id and finish.state in {
                 "completed",
                 "failed",
+                "unknown",
+                "pre_dispatch_failure",
             }:
                 if finish.state == "completed" and not finish.capture:
                     raise ValueError("missing mapped capture")
@@ -392,8 +392,6 @@ def _dispatch_capture(
         )
 
     result = budget.dispatch_service(work, concrete=lambda: bound, send=send)
-    if result.state == "unknown":
-        raise _unknown_transport()
     return result
 
 

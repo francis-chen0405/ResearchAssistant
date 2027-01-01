@@ -1962,3 +1962,13 @@ test("V3 result status and counts use structured stops without private details",
   assert.match(rendered, /analyzed sources.*admitted findings/);
   assert.doesNotMatch(rendered, /private diagnostic/);
 });
+
+test("results summarize unread sources and distinguish unconfirmed requests", () => {
+  const { sourceReadNote } = hookHarness("features/results/result.tsx", {}).exports;
+  assert.equal(sourceReadNote(undefined), null);
+  assert.equal(sourceReadNote({ acquisition_routes: [{ provider_failure: 10 }] }), null);
+  assert.equal(sourceReadNote({ unsuccessful_source_reads: 10 }), "Couldn’t read 10 sources.");
+  const note = sourceReadNote({ unsuccessful_source_reads: 1, acquisition_routes: [{ unknown_outcome: 1 }] });
+  assert.match(note, /1 source\./);
+  assert.match(note, /1 request had an unconfirmed outcome/);
+});

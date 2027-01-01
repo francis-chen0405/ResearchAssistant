@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -14,7 +15,11 @@ from test_v3_execution_settings import settings
 from researchassistant.agents.v3_link_scout import prepare_link_scout
 from researchassistant.contracts.v3_actions import ActionHistory, Assignment
 from researchassistant.contracts.v3_evidence import Extraction
-from researchassistant.contracts.v3_lookup import CitationReceipt, ParsedLookup
+from researchassistant.contracts.v3_lookup import (
+    CitationReceipt,
+    CitationTransportFailure,
+    ParsedLookup,
+)
 from researchassistant.contracts.v3_pursuit import Target
 from researchassistant.contracts.v3_run import V3Run
 from researchassistant.contracts.v3_settings import V3Setting, V3Settings
@@ -29,7 +34,7 @@ SEED = Target(openalex="W12")
 
 @contextmanager
 def linked_report(
-    path: Path, monkeypatch: pytest.MonkeyPatch, rid: UUID
+    path: Path, monkeypatch: pytest.MonkeyPatch, rid: UUID, work_id: str = "openalex:W12"
 ) -> Iterator[tuple[RunBudget, Assignment]]:
     from test_v3_handoffs import sample
 
@@ -37,7 +42,7 @@ def linked_report(
 
     def identified(run: V3Run) -> tuple[ActionHistory, Assignment, Extraction]:
         h, a, e = sample(run)
-        source = a.source.model_copy(update={"work_id": "openalex:W12"})
+        source = a.source.model_copy(update={"work_id": work_id})
         return h, a.model_copy(update={"source": source}), e
 
     monkeypatch.setattr(fixtures, "sample", identified)
@@ -73,6 +78,73 @@ def test_selector_and_permissions() -> None:
         == "disabled"
     )
     assert choose_method(s, SEED, "cited", KEY).provider == "openalex"
+
+
+@pytest.mark.parametrize("error", [httpx.ReadTimeout, httpx.ConnectError])
+def test_free_transport_failure_replays_without_another_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[httpx.HTTPError]
+) -> None:
+    from researchassistant.contracts.v3_settings import V3ProviderBudget
+
+    def free_options() -> V3Settings:
+        config = options()
+        budgets = tuple(b for b in config.budgets.provider_budgets if b.provider != "pubmed")
+        return config.model_copy(
+            update={
+                "expansion_permissions": config.expansion_permissions.model_copy(
+                    update={"citation_providers": ("pubmed",)}
+                ),
+                "ranking": tuple(
+                    sorted(
+                        (
+                            V3Setting(name="citation.pubmed.normalized_v1", value=True),
+                            *config.ranking,
+                        ),
+                        key=lambda item: item.name,
+                    )
+                ),
+                "budgets": config.budgets.model_copy(
+                    update={
+                        "provider_budgets": tuple(
+                            sorted(
+                                (
+                                    *budgets,
+                                    V3ProviderBudget(
+                                        provider="pubmed", max_cost_usd=Decimal(0), max_requests=3
+                                    ),
+                                ),
+                                key=lambda b: b.provider,
+                            )
+                        )
+                    }
+                ),
+            }
+        )
+
+    monkeypatch.setattr(fixtures, "settings", free_options)
+    path, rid, sends = tmp_path / "free-citation.db", uuid4(), []
+
+    def send(request: httpx.Request) -> httpx.Response:
+        sends.append(request)
+        raise error("private transport detail")
+
+    client = httpx.Client(transport=httpx.MockTransport(send))
+    seed = Target(pmid="12345")
+    with linked_report(path, monkeypatch, rid, "pmid:12345") as (budget, assignment):
+        result = lookup(budget, assignment.source, seed, "citing", {}, client=client)
+        assert isinstance(result, ParsedLookup) and result.status == "provider_failure"
+        ledger = read_checkpoint(path, rid).budget
+        assert not ledger.unresolved
+        assert ledger.finishes[-1].state == "failed"
+        assert ledger.finishes[-1].service_cost_usd == 0
+        assert "private transport detail" not in ledger.finishes[-1].result_json
+        failure = CitationTransportFailure.model_validate_json(ledger.finishes[-1].result_json)
+        for change in ({"provider": "openalex"}, {"request_sha256": "b" * 64}):
+            with pytest.raises(ValueError):
+                receipt(result.intent, failure.model_copy(update=change).model_dump_json())
+    with owner(path, run_id=rid) as budget:
+        assert lookup(budget, assignment.source, seed, "citing", {}, client=client) == result
+    assert len(sends) == 1
 
 
 @pytest.mark.parametrize("mode", ["success", "empty", "rate", "unknown", "malformed"])

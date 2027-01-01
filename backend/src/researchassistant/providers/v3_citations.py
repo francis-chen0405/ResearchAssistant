@@ -12,6 +12,7 @@ from decimal import Decimal
 from researchassistant.contracts.v3_common import digest, fingerprint
 from researchassistant.contracts.v3_lookup import (
     CitationReceipt,
+    CitationTransportFailure,
     Lookup,
     LookupIntent,
     Method,
@@ -174,6 +175,21 @@ def lookup_work(intent: LookupIntent) -> Work:
 
 
 def receipt(intent: LookupIntent, value: str) -> ParsedLookup:
+    if '"v3-citation-transport-failure-1"' in value:
+        failure = CitationTransportFailure.model_validate_json(value)
+        if (
+            failure.provider != intent.lookup.provider
+            or failure.request_sha256 != intent.request_sha256
+            or intent.request_sha256 != request_hash(intent.lookup)
+            or METHODS[failure.provider].ceiling != 0
+        ):
+            raise ValueError("altered citation transport failure")
+        return ParsedLookup(
+            intent=intent,
+            response_sha256=fingerprint(failure),
+            targets=(),
+            status="provider_failure",
+        )
     if '"v3-citation-receipt-1"' in value:
         saved = CitationReceipt.model_validate_json(value)
         if (

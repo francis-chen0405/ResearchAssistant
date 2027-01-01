@@ -2,6 +2,7 @@
 
 import json
 from collections import Counter
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
@@ -33,6 +34,8 @@ from researchassistant.providers.v2_factory import (
     V2ProductionProviderBundle,
     build_v2_production_bundle,
 )
+from researchassistant.providers.v3_admission import RunBudget, ServiceResult
+from researchassistant.providers.v3_budget import ServiceBound, Work
 from researchassistant.research.v2_orchestrator import (
     _run_injected_v3_production,
     run_v3_production_pipeline,
@@ -49,6 +52,8 @@ from researchassistant.storage.v3_transactions import read_checkpoint
         (True, False, False, False, False, "passed"),
         (True, True, True, False, False, "passed"),
         (False, True, True, True, False, "passed"),
+        pytest.param(False, True, False, False, False, "ten-lost", id="ten-lost"),
+        pytest.param(False, True, False, False, False, "lost-read", id="lost-read"),
         pytest.param(False, True, False, False, False, "failed", id="failed-review"),
         pytest.param(False, True, False, False, False, "unknown", id="unknown-review"),
         pytest.param(False, True, True, False, True, "passed", id="desktop-api"),
@@ -64,6 +69,28 @@ def test_factory_to_offline_release(
     via_api: bool,
     review: str,
 ) -> None:
+    lost_read = {"lost-read": 1, "ten-lost": 10}.get(review, 0)
+    if lost_read:
+        review = "passed"
+        dispatch = RunBudget.dispatch_service
+
+        def lose_reads(
+            self: RunBudget,
+            work: Work,
+            *,
+            concrete: Callable[[], ServiceBound],
+            send: Callable[[ServiceBound], ServiceResult],
+        ) -> ServiceResult:
+            if work.stage == "capture" and work.index < lost_read:
+
+                def lost(_: ServiceBound) -> ServiceResult:
+                    calls["lost"] += 1
+                    return ServiceResult(state="unknown", result_json="timeout")
+
+                send = lost
+            return dispatch(self, work, concrete=concrete, send=send)
+
+        monkeypatch.setattr(RunBudget, "dispatch_service", lose_reads)
     linked = expansion and not stop
     stopped = Event()
     original_stop = RoundCoordinator.stop
@@ -117,6 +144,12 @@ def test_factory_to_offline_release(
                     )
                     for c in data["candidates"]
                 ],
+            )
+        elif kind == "V2SourceSelectionModelOutput" and lost_read:
+            answer = dict(
+                recommendations=[
+                    dict(source_id=data["candidates"][0]["item_id"], rationale="Relevant study")
+                ]
             )
         elif kind == "FindingsResponse":
             answer = dict(
@@ -215,7 +248,18 @@ def test_factory_to_offline_release(
             200,
             json={
                 "costDollars": {"total": 0.007},
-                "results": [{"url": "https://example.org/report", "title": "Exact Claim study"}],
+                "results": [{"url": "https://example.org/report", "title": "Exact Claim study"}]
+                + (
+                    [
+                        {
+                            "url": f"https://example.org/second/{i}",
+                            "title": f"Independent replication of Exact Claim in region {i}",
+                        }
+                        for i in range(9 if lost_read == 10 else 1)
+                    ]
+                    if lost_read
+                    else []
+                ),
             },
         )
 
@@ -428,6 +472,16 @@ def test_factory_to_offline_release(
             if f.result_json and "v3-page-physical-v1" in f.result_json
         )
 
+        if lost_read == 10:
+            from researchassistant.storage.store import read_run
+            from researchassistant.storage.v3_metrics import unsuccessful_source_reads
+
+            assert calls["lost"] == unsuccessful_source_reads(result) == 10
+            assert not result.budget.blocking_unresolved
+            assert not result.budget.holds
+            assert read_run(str(path), rid).status.value in {"blocked", "completed"}
+            assert read_checkpoint(path, rid) == result
+            return
         if review != "passed":
             from researchassistant.storage.store import read_run
             from researchassistant.storage.v3_projection import validated
@@ -462,7 +516,13 @@ def test_factory_to_offline_release(
         )
         previous_view = build_director_view(result, previous_sources=director_view.assessed_sources)
         assert previous_view.observations and all(not o.new for o in previous_view.observations)
-        assert not result.budget.holds and not result.budget.unresolved
+        assert not result.budget.holds and not result.budget.blocking_unresolved
+        assert len(result.budget.unresolved) == lost_read
+        assert calls["lost"] == lost_read
+        if lost_read:
+            from researchassistant.storage.v3_metrics import unsuccessful_source_reads
+
+            assert unsuccessful_source_reads(result) == 1
         expected = 1 + int(linked)
         if expansion and stop:
             assert calls["DirectorDecision"] == 2
@@ -470,7 +530,7 @@ def test_factory_to_offline_release(
             assert len(invalid) == 1 and invalid[0].result_json is None
             assert invalid[0].validation_code == "schema_validation_failure"
             assert invalid[0].validation_field == "priorities"
-        assert calls["page"] == calls["/report"] == 1
+        assert calls["page"] == calls["/report"] + calls["/second/0"] == 1
         assert calls["openalex"] == int(multi)
         if multi:
             assert result.budget.balance("provider/openalex/usd").spent == Decimal("0.001")
@@ -478,7 +538,7 @@ def test_factory_to_offline_release(
         assert calls["capture"] == len(result.completed_sources) == expected
         assert len(result.linked) == int(linked)
         assert calls["V2InitialPlannerConceptsOutput"] == 1
-        assert calls["V3ScoutBatch"] == expected and not calls["ScoutBatch"]
+        assert calls["V3ScoutBatch"] == expected + lost_read and not calls["ScoutBatch"]
         assert calls["FindingsResponse"] == calls["AnalysisResponse"] == expected
         assert calls["Draft"] == calls["ReviewResponse"] == 1
         assert result.release.review_status == "passed"

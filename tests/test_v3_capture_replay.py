@@ -397,14 +397,14 @@ def test_scholarly_recovery_is_mapped_and_replayed(
             plan_id=uuid5(work.owner, "capture/0"),
         ).hold
         if allowance == -1:
-            from researchassistant.providers.v3_admission import AdmissionDenied
-
             for _ in range(2):
-                with pytest.raises(AdmissionDenied) as blocked:
-                    flow.capture(b, work, request, target)
-                assert blocked.value.reason.reason == "unknown_outcome"
+                assert flow.capture(b, work, request, target).state == "unknown"
             assert len(calls) == 1
             assert read_checkpoint(path, run_id).budget.unresolved
+            source_flow = object.__new__(SourceFlow)
+            source_flow.owner = SimpleNamespace(budget=b)
+            source_flow._release_failed_capture(work)
+            assert not read_checkpoint(path, run_id).budget.holds
             return
         result = flow.capture(b, work, request, target)
         if allowance == 1:
