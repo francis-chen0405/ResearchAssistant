@@ -380,6 +380,11 @@ class BudgetProgress(V3Model):
     forecast_errors: tuple[tuple[UUID, Decimal, int], ...]
 
 
+def optional_followup(work: Work) -> bool:
+    """A lost later search decision cannot authorize further discovery."""
+    return work.stage == "search_agent" and work.round_number > 1
+
+
 class BudgetSnapshot(BudgetProgress):
     holds: tuple[BudgetHold, ...]
     starts: tuple[BudgetStart, ...]
@@ -398,7 +403,10 @@ class BudgetSnapshot(BudgetProgress):
                 pid in starts
                 and pid in finishes
                 and finishes[pid].state == "unknown"
-                and starts[pid].quote.work.stage in {"capture", "resolve"}
+                and (
+                    starts[pid].quote.work.stage in {"capture", "resolve"}
+                    or optional_followup(starts[pid].quote.work)
+                )
             )
         )
 
@@ -675,6 +683,7 @@ class BudgetLedger:
             pid
             for pid in self.unknown
             if self.starts[pid].quote.work.stage not in {"capture", "resolve"}
+            and not optional_followup(self.starts[pid].quote.work)
         }
 
     def apply(self, event: BudgetRecord) -> None:
@@ -987,7 +996,9 @@ class BudgetLedger:
             if started:
                 finish = self.finishes.get(started.physical_id)
                 if not finish or (
-                    finish.state == "unknown" and q.work.stage not in {"capture", "resolve"}
+                    finish.state == "unknown"
+                    and q.work.stage not in {"capture", "resolve"}
+                    and not (event.reason == "unused_at_stop" and optional_followup(q.work))
                 ):
                     raise ValueError("cannot retire unresolved work")
                 receipts.append((q.work.stage, finish))

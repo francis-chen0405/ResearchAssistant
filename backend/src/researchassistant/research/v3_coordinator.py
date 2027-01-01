@@ -147,7 +147,24 @@ class RoundCoordinator:
             ):
                 self.deferred_budget = True
                 return None
-            if not first and exc.reason == "invalid":
+            from researchassistant.providers.v3_budget import optional_followup
+
+            cp = self.director.checkpoint()
+            starts = {s.physical_id: s for s in cp.budget.starts}
+            lost_followup = any(
+                f.state == "unknown" and optional_followup(starts[f.physical_id].quote.work)
+                for f in cp.budget.finishes
+            )
+            critical_unknown = any(
+                f.state == "unknown" and f.physical_id in cp.budget.blocking_unresolved
+                for f in cp.budget.finishes
+            )
+            if not first and (
+                exc.reason == "invalid"
+                or exc.reason == "unknown"
+                and lost_followup
+                and not critical_unknown
+            ):
                 # An exhausted follow-up cannot authorize more searches.
                 # Existing work can still settle and release verified evidence.
                 self.stop("no_path", "Search Agent could not produce an executable query")
@@ -197,6 +214,15 @@ class RoundCoordinator:
             for f in cp.budget.finishes
         ):
             self.stop("unknown", "Unresolved physical request")
+            return None
+        from researchassistant.providers.v3_budget import optional_followup
+
+        starts = {start.physical_id: start for start in cp.budget.starts}
+        if any(
+            finish.state == "unknown" and optional_followup(starts[finish.physical_id].quote.work)
+            for finish in cp.budget.finishes
+        ):
+            self.stop("no_path", "Search Agent response was lost")
             return None
         try:
             self.budget.scheduler.check_cancelled()
@@ -830,9 +856,21 @@ class RoundCoordinator:
                         evidence_sha256=fingerprint(replay.budget.plans[hold.plan_id]),
                     )
                 )
+            from researchassistant.providers.v3_budget import optional_followup
+
+            lost_followup = any(
+                optional_followup(replay.budget.starts[pid].quote.work)
+                for pid in replay.budget.unknown
+            )
             final = FinalSettlement(
                 run=b.run.ref,
-                reason=stop.reason,
+                reason=(
+                    "no_path"
+                    if stop.reason == "unknown"
+                    and stop.detail == "Planning attempt did not produce an executable decision"
+                    and lost_followup
+                    else stop.reason
+                ),
                 unresolved_gaps=open_gaps(cp),
                 completed_sources=cp.completed_sources,
                 revision=replay.revision,

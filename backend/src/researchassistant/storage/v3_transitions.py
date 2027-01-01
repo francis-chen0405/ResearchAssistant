@@ -24,7 +24,12 @@ from researchassistant.contracts.v3_transition import (
     SearchIntentRecord,
     Stopping,
 )
-from researchassistant.providers.v3_budget import BudgetFinish, BudgetRelease, BudgetStart
+from researchassistant.providers.v3_budget import (
+    BudgetFinish,
+    BudgetRelease,
+    BudgetStart,
+    optional_followup,
+)
 
 if TYPE_CHECKING:
     from researchassistant.storage.v3_checkpoint import Checkpoint, Event, Replay
@@ -99,6 +104,15 @@ def validate_transition(replay: Replay, event: Event) -> None:
             raise ValueError("research already settled")
     elif isinstance(event, BudgetStart) and event.quote.work.stage in {"synthesizer", "reviewer"}:
         raise ValueError("final stages require a settled frontier")
+    lost_followup = any(
+        optional_followup(replay.budget.starts[pid].quote.work) for pid in replay.budget.unknown
+    )
+    if lost_followup and (
+        isinstance(event, (OpenRound, SearchIntentRecord, ReviewIntent, ExpansionGrant))
+        or isinstance(event, BudgetStart)
+        and event.quote.work.stage in {"search_agent", "research_director"}
+    ):
+        raise ValueError("lost follow-up cannot authorize further planning")
     if "Stopping" in events and isinstance(
         event, (OpenRound, SearchIntentRecord, ReviewIntent, Action, ExpansionGrant)
     ):
@@ -239,7 +253,15 @@ def validate_transition(replay: Replay, event: Event) -> None:
         cp = replay.checkpoint()
         if (
             not isinstance(stop, Stopping)
-            or stop.reason != event.reason
+            or (
+                stop.reason != event.reason
+                and not (
+                    stop.reason == "unknown"
+                    and stop.detail == "Planning attempt did not produce an executable decision"
+                    and event.reason == "no_path"
+                    and lost_followup
+                )
+            )
             or event.run != replay.ref
             or event.revision != replay.revision
             or event.completed_sources != cp.completed_sources

@@ -17,6 +17,7 @@ from researchassistant.contracts.v3_synthesis import (
 from researchassistant.contracts.v3_transition import FinalSettlement
 from researchassistant.evidence.v3_synthesis import assess_review, check_correction, synthesis_input
 from researchassistant.providers.llm import LLMStage
+from researchassistant.providers.v3_budget import optional_followup
 from researchassistant.providers.v3_final_binding import final_binding
 from researchassistant.storage.v3_checkpoint import Checkpoint
 from researchassistant.storage.v3_projection import validated
@@ -164,6 +165,9 @@ def final_unresolved_allowed(cp: Checkpoint) -> bool:
         pid in starts
         and pid in finishes
         and finishes[pid].state == "unknown"
-        and starts[pid].quote.work.stage in {"synthesizer", "reviewer", "capture", "resolve"}
+        and (
+            starts[pid].quote.work.stage in {"synthesizer", "reviewer", "capture", "resolve"}
+            or optional_followup(starts[pid].quote.work)
+        )
         for pid in cp.budget.unresolved
     )

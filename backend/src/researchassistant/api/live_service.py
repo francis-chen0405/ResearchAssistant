@@ -92,6 +92,7 @@ from researchassistant.contracts.v3_run import V3Run
 from researchassistant.platform_support.desktop_paths import application_data_dir
 from researchassistant.platform_support.desktop_settings import V3InterfaceSettings
 from researchassistant.platform_support.file_lock import FileLock
+from researchassistant.platform_support.idle_sleep import prevent_idle_sleep
 from researchassistant.providers.config import (
     CaptureConfig,
     ProviderConfigurationError,
@@ -748,6 +749,7 @@ class LiveResearchController:
         with self._lock:
             return any(not active.future.done() for active in self._active.values())
 
+    @prevent_idle_sleep()
     def _run(
         self,
         request: LiveRunRequest,

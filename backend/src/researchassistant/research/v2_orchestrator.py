@@ -808,12 +808,15 @@ def _v3_run_scope(
                     raise IncompatibleRun("changed or released V3 run")
                 # The exclusive run lock proves no previous worker can still own
                 # these starts. Retain their full exposure and never resend them.
-                from researchassistant.providers.v3_budget import BudgetFinish
+                from researchassistant.providers.v3_budget import BudgetFinish, optional_followup
 
                 if checkpoint.budget.blocking_unresolved:
                     with v3_transactions.budget_transaction(path, value) as (conn, replay):
                         for pid in tuple(replay.budget.inflight):
-                            if replay.budget.starts[pid].quote.work.stage in {"capture", "resolve"}:
+                            if replay.budget.starts[pid].quote.work.stage in {
+                                "capture",
+                                "resolve",
+                            } or optional_followup(replay.budget.starts[pid].quote.work):
                                 v3_transactions.publish(
                                     conn,
                                     replay,

@@ -619,3 +619,84 @@ def test_followup_does_not_double_count_its_protected_path(tmp_path: Path) -> No
         assert uuid5(owner.budget.run.run_id, "round/2") in observed
         assert uuid5(uuid5(review.authorization.review_id, "search"), "minimum") in observed
         assert not any(isinstance(e, Invalidation) for e in owner.director.checkpoint().reviews)
+
+
+@pytest.mark.parametrize("legacy_stop", ["none", "planning", "unrelated"])
+def test_lost_followup_stops_planning_and_releases_existing_evidence(
+    tmp_path: Path, legacy_stop: str
+) -> None:
+    path = tmp_path / "lost-followup.db"
+    rid = uuid4()
+    with session(path, rid) as (o, roles):
+        first = next_round(o, 1)
+        admit(o, first)
+        original = roles.generate
+
+        def lose_followup(request: LLMRequest) -> BaseModel:
+            if request.stage == LLMStage.SEARCH_AGENT:
+                roles.calls[request.stage] += 1
+                raise httpx.ReadTimeout("response lost")
+            return original(request)
+
+        roles.generate = lose_followup
+        if legacy_stop != "none":
+            original_stop = o.stop
+            stop_detail = (
+                "Planning attempt did not produce an executable decision"
+                if legacy_stop == "planning"
+                else "Unresolved physical request"
+            )
+            o.stop = lambda reason, detail: original_stop("unknown", stop_detail)
+        pending = o.advance(capacity(o.budget, 2))
+        assert pending and pending.result().authorization
+        pending = o.advance(capacity(o.budget, 2))
+        assert pending and pending.result() is None
+        cp = o.director.checkpoint()
+        assert len(cp.budget.unresolved) == 1
+        assert cp.budget.balance("model/usd").committed > 0
+        assert not cp.budget.blocking_unresolved
+        assert roles.calls[LLMStage.SEARCH_AGENT] == 1
+    with session(path, rid) as (o, roles):
+        assert o.advance(capacity(o.budget, 2)) is None
+        final = o.reconcile()
+        assert final and final.reason == ("unknown" if legacy_stop == "unrelated" else "no_path")
+        if legacy_stop == "unrelated":
+            with pytest.raises(ValueError, match="eligible settled evidence"):
+                o.release()
+        else:
+            assert o.release().publication
+        assert roles.calls[LLMStage.SEARCH_AGENT] == 0
+        cp = o.director.checkpoint()
+        assert len(cp.budget.unresolved) == 1
+        assert cp.budget.balance("model/usd").committed > 0
+
+
+def test_interrupted_followup_recovers_without_resending(tmp_path: Path) -> None:
+    path = tmp_path / "interrupted-followup.db"
+    rid = uuid4()
+    with session(path, rid) as (o, roles):
+        first = next_round(o, 1)
+        admit(o, first)
+        original = roles.generate
+
+        def interrupt(request: LLMRequest) -> BaseModel:
+            if request.stage == LLMStage.SEARCH_AGENT:
+                roles.calls[request.stage] += 1
+                raise KeyboardInterrupt("interrupted physical response")
+            return original(request)
+
+        roles.generate = interrupt
+        assert o.advance(capacity(o.budget, 2)).result().authorization
+        with pytest.raises(KeyboardInterrupt):
+            o.advance(capacity(o.budget, 2)).result()
+        assert len(o.director.checkpoint().budget.blocking_unresolved) == 1
+        assert roles.calls[LLMStage.SEARCH_AGENT] == 1
+    with session(path, rid) as (o, roles):
+        cp = o.director.checkpoint()
+        assert len(cp.budget.unresolved) == 1
+        assert not cp.budget.blocking_unresolved
+        assert o.advance(capacity(o.budget, 2)) is None
+        assert o.reconcile().reason == "no_path"
+        assert o.release().publication
+        assert roles.calls[LLMStage.SEARCH_AGENT] == 0
+        assert o.director.checkpoint().budget.balance("model/usd").committed > 0
