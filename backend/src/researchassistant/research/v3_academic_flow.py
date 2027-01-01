@@ -489,7 +489,7 @@ class AcademicFlow:
 
         def accepted(result: ServiceResult | None) -> ServiceResult | None:
             if result and result.capture:
-                release_replaced(budget, original, result.capture)
+                release_replaced(budget, original, result.capture, self.primary, request)
                 return result
             return None
 

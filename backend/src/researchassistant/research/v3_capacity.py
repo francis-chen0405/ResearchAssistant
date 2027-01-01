@@ -10,6 +10,7 @@ from uuid import uuid5
 from researchassistant.agents.v3_analysis import analyst_template
 from researchassistant.agents.v3_passages import extraction_request
 from researchassistant.agents.v3_search import Capacity, providers, round_plan_id
+from researchassistant.contracts.scraping import ScrapeRequest
 from researchassistant.contracts.v3_actions import SourceRef
 from researchassistant.contracts.v3_common import digest
 from researchassistant.contracts.v3_director import (
@@ -100,9 +101,13 @@ def scout_minimum(budget: RunBudget, checkpoint: Checkpoint, round_number: int) 
         raise MissingCapacityBound("one bounded Scout candidate exceeds the model route") from exc
 
 
+def round_capture_template() -> ScrapeRequest:
+    """Reserve the first local read before the search identifies a URL."""
+    return ScrapeRequest(url="https://example.org/", timeout_seconds=10)
+
+
 def production_capacity(budget: RunBudget, checkpoint: Checkpoint, adapter: object) -> Capacity:
     """Construct an actual one-candidate path for the configured local adapter."""
-    from researchassistant.contracts.scraping import ScrapeRequest
     from researchassistant.contracts.v3_actions import Action, Proposal
     from researchassistant.providers.acquisition import WigoloAcquisitionAdapter
     from researchassistant.providers.config import WigoloConfig
@@ -140,7 +145,7 @@ def production_capacity(budget: RunBudget, checkpoint: Checkpoint, adapter: obje
             adapter,
             action,
             0,
-            ScrapeRequest(url="https://example.org/", timeout_seconds=10),
+            round_capture_template(),
         )
 
     minimum = capacity(
@@ -482,7 +487,6 @@ def capture_work(
     """Bind one direct/local Wigolo capture to its exact acquisition input."""
     from decimal import Decimal
 
-    from researchassistant.contracts.scraping import ScrapeRequest
     from researchassistant.contracts.v3_actions import Action
     from researchassistant.contracts.v3_common import fingerprint
     from researchassistant.providers.acquisition import WigoloAcquisitionAdapter

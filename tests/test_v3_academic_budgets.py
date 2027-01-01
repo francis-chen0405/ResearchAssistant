@@ -38,8 +38,8 @@ def test_academic_budgets_require_credentials_and_paid_opt_in() -> None:
             academic_budgets({"OPENALEX_API_KEY": "fake", "OPENALEX_CONTENT_MAX_COST_USD": cost}, 4)
 
 
-@pytest.mark.parametrize("round_owned", [False, True])
-def test_openalex_tei_receipt_is_paid_once_and_replayed(tmp_path: Path, round_owned: bool) -> None:
+@pytest.mark.parametrize("reservation", ["dedicated", "round", "changed"])
+def test_openalex_tei_receipt_is_paid_once_and_replayed(tmp_path: Path, reservation: str) -> None:
     from uuid import uuid4, uuid5
 
     from test_v3_budget import pair, service
@@ -123,24 +123,46 @@ def test_openalex_tei_receipt_is_paid_once_and_replayed(tmp_path: Path, round_ow
             ),
         )
         extraction, analyst = pair(budget)
+        # The protected round slot predates selection of the actual paper.
+        template = primary.capture_input(
+            ScrapeRequest(url="https://example.org/", timeout_seconds=10), budget.run.raw_claim
+        )
+        protected = work.model_copy(
+            update={
+                "bound": work.bound.model_copy(update={"request_sha256": fingerprint(template)})
+            }
+        )
+        if reservation == "changed":
+            protected = work.model_copy(
+                update={"bound": work.bound.model_copy(update={"request_sha256": "a" * 64})}
+            )
         plan = (
             Plan(
                 priority="targeted",
                 steps=(
-                    service("page").model_copy(update={"round_number": 6}),
+                    service("page").model_copy(update={"round_number": 6, "owner": work.owner}),
                     model_work(budget, LLMStage.SCOUT),
-                    work,
+                    protected,
                     extraction,
                     analyst,
                 ),
             )
-            if round_owned
+            if reservation != "dedicated"
             else Plan(priority="capture", steps=(work, extraction, analyst))
         )
         assert budget.choose(
             (plan,),
-            plan_id=uuid4() if round_owned else uuid5(work.owner, "capture/0"),
+            plan_id=uuid4() if reservation != "dedicated" else uuid5(work.owner, "capture/0"),
         ).hold
+        if reservation == "changed":
+            with pytest.raises(ValueError, match="academic replacement changed"):
+                flow.capture(budget, work, request, target)
+            assert any(
+                q.work == protected
+                for h in read_checkpoint(path, run_id).budget.holds
+                for q in h.quotes
+            )
+            return
         result = flow.capture(budget, work, request, target)
         assert (
             result.capture and result.capture.snapshot.mapping.document.route == "openalex_content"
